@@ -135,21 +135,21 @@ msgstr "Forçar sobrescrita"
 msgid ""
 "If checked, returns and applies associations between the original text and "
 "the new translation."
-msgstr ""
+msgstr "Solicita e aplica as associações entre os sintagmas do original e a nova tradução."
 
 #: ai_translation_flow.sconfigincludeassociationsdisplayname
 msgid "Include association of translated text"
-msgstr ""
+msgstr "Associar o texto traduzido"
 
 #: ai_translation_flow.sconfigmarkaddedwordsdescription
 msgid ""
 "If checked, asks the translator to identify words supplied without a direct "
 "textual counterpart in the original."
-msgstr ""
+msgstr "Pede à IA que identifique as palavras acrescentadas sem correspondência direta no original."
 
 #: ai_translation_flow.sconfigmarkaddedwordsdisplayname
 msgid "Mark added words"
-msgstr ""
+msgstr "Marcar palavras acrescentadas"
 
 #: ai_translation_flow.sconfigmodeloverridedescription
 msgctxt "ai_translation_flow.sconfigmodeloverridedescription"
@@ -9744,3 +9744,309 @@ msgstr "Não foi possível memorizar o destino da exportação localmente: %s"
 msgctxt "tformabout.caption"
 msgid "About iBiblia"
 msgstr "Sobre o iBiblia"
+
+#: ai_providers.rsinvalidendpoint
+msgctxt "ai_providers.rsinvalidendpoint"
+msgid "Enter an HTTPS base URL, or an HTTP URL on this computer (localhost, 127.0.0.1 or [::1])."
+msgstr "Informe um endereço HTTPS ou um endereço HTTP deste computador (localhost, 127.0.0.1 ou [::1])."
+
+#: ai_providers.rsinvalidportal
+msgctxt "ai_providers.rsinvalidportal"
+msgid "Enter an HTTPS address for the API key page."
+msgstr "Informe um endereço HTTPS para a página de criação de chaves de API."
+
+#: ai_providers.rsinvalidprovidername
+msgctxt "ai_providers.rsinvalidprovidername"
+msgid "Enter a name for the provider."
+msgstr "Informe um nome para o provedor."
+
+#: ai_providers.rsinvalidprotocol
+msgctxt "ai_providers.rsinvalidprotocol"
+msgid "Choose Chat Completions or Responses for this provider."
+msgstr "Escolha Chat Completions ou Responses para este provedor."
+
+#: form_ai_provider.rsconfirm
+msgctxt "form_ai_provider.rsconfirm"
+msgid "OK"
+msgstr "OK"
+
+#: form_ai_provider.rsprovidertitle
+msgctxt "form_ai_provider.rsprovidertitle"
+msgid "Custom AI provider"
+msgstr "Provedor de IA personalizado"
+
+#: form_ai_provider.rsprovidername
+msgctxt "form_ai_provider.rsprovidername"
+msgid "Name in iBiblia"
+msgstr "Nome no iBiblia"
+
+#: form_ai_provider.rsbaseaddress
+msgctxt "form_ai_provider.rsbaseaddress"
+msgid "API base URL"
+msgstr "Endereço base da API"
+
+#: form_ai_provider.rsportal
+msgctxt "form_ai_provider.rsportal"
+msgid "API key portal URL (optional)"
+msgstr "Página de criação de chaves de API (opcional)"
+
+#: form_ai_provider.rsprotocol
+msgctxt "form_ai_provider.rsprotocol"
+msgid "API protocol"
+msgstr "Protocolo da API"
+
+#: form_ai_provider.rsoptionalkey
+msgctxt "form_ai_provider.rsoptionalkey"
+msgid "API key (optional)"
+msgstr "Chave de API (opcional)"
+
+#: form_ai_provider.rsnamerequired
+msgctxt "form_ai_provider.rsnamerequired"
+msgid "Enter a name for the provider."
+msgstr "Informe um nome para o provedor."
+
+#: form_ai_provider.rsaddressrequired
+msgctxt "form_ai_provider.rsaddressrequired"
+msgid "Enter the API base URL, including the version path if required."
+msgstr "Informe o endereço base da API, incluindo o caminho da versão se o provedor o exigir."
+
+#: form_ai_provider.rsnewaddresshint
+msgctxt "form_ai_provider.rsnewaddresshint"
+msgid "Changing the API address requires a separate credential for the new address."
+msgstr "Ao alterar o endereço da API, informe uma chave para o novo endereço se o serviço exigir autenticação."
+
+#: formllmoptions.rsprovider
+msgctxt "formllmoptions.rsprovider"
+msgid "Provider"
+msgstr "Provedor"
+
+#: formllmoptions.rsnewprovider
+msgctxt "formllmoptions.rsnewprovider"
+msgid "Add..."
+msgstr "Adicionar..."
+
+#: formllmoptions.rseditprovider
+msgctxt "formllmoptions.rseditprovider"
+msgid "Edit..."
+msgstr "Editar..."
+
+#: formllmoptions.rsremoveprovider
+msgctxt "formllmoptions.rsremoveprovider"
+msgid "Remove..."
+msgstr "Remover..."
+
+#: formllmoptions.rskeyportal
+msgctxt "formllmoptions.rskeyportal"
+msgid "Get API key..."
+msgstr "Obter chave de API..."
+
+#: formllmoptions.rsrefreshmodels
+msgctxt "formllmoptions.rsrefreshmodels"
+msgid "Refresh models"
+msgstr "Atualizar modelos"
+
+#: formllmoptions.rsuseprojectprovider
+msgctxt "formllmoptions.rsuseprojectprovider"
+msgid "Use project provider"
+msgstr "Usar provedor do projeto"
+
+#: formllmoptions.rsunavailableprovider
+#, object-pascal-format
+msgctxt "formllmoptions.rsunavailableprovider"
+msgid "Unavailable provider (%s)"
+msgstr "Provedor indisponível (%s)"
+
+#: formllmoptions.rsremovequestion
+#, object-pascal-format
+msgctxt "formllmoptions.rsremovequestion"
+msgid "Remove %s from this computer? Projects that use this provider will need to select or add it again. This change is saved when you click OK."
+msgstr "Remover %s deste computador? Os projetos que usam este provedor precisarão selecioná-lo ou adicioná-lo novamente. A remoção será salva ao clicar em OK."
+
+#: formllmoptions.rsaddresschanged
+msgctxt "formllmoptions.rsaddresschanged"
+msgid "Use this new API address and remove the previous profile? Projects using the previous address will need to select the new profile."
+msgstr "Usar este endereço de API e remover o perfil anterior? Nos projetos que usam o endereço anterior, será preciso selecionar o novo perfil."
+
+#: formllmoptions.rsduplicateprovider
+msgctxt "formllmoptions.rsduplicateprovider"
+msgid "A provider with this API address already exists. Select it and choose Edit."
+msgstr "Já existe um provedor com este endereço de API. Selecione-o e clique em Editar."
+
+#: formllmoptions.rsmachine
+msgctxt "formllmoptions.rsmachine"
+msgid "machine defaults"
+msgstr "padrões deste computador"
+
+#: formllmoptions.rsproject
+msgctxt "formllmoptions.rsproject"
+msgid "this project"
+msgstr "este projeto"
+
+#: formllmoptions.rsflow
+msgctxt "formllmoptions.rsflow"
+msgid "this flow"
+msgstr "este fluxo"
+
+#: formllmoptions.rsapplication
+msgctxt "formllmoptions.rsapplication"
+msgid "application defaults"
+msgstr "padrões do iBiblia"
+
+#: formllmoptions.rsnomodel
+msgctxt "formllmoptions.rsnomodel"
+msgid "no model selected"
+msgstr "nenhum modelo selecionado"
+
+#: formllmoptions.rsnoprovider
+msgctxt "formllmoptions.rsnoprovider"
+msgid "no provider selected"
+msgstr "nenhum provedor selecionado"
+
+#: formllmoptions.rsoptionalnokey
+msgctxt "formllmoptions.rsoptionalnokey"
+msgid "optional, none configured"
+msgstr "opcional, nenhuma configurada"
+
+#: formllmoptions.rseffective
+#, object-pascal-format
+msgctxt "formllmoptions.rseffective"
+msgid "Provider: %s (%s)  |  Model: %s (%s)"
+msgstr "Provedor: %s (%s)   ·   Modelo: %s (%s)"
+
+#: formllmoptions.rseffectivekey
+#, object-pascal-format
+msgctxt "formllmoptions.rseffectivekey"
+msgid "API key: %s"
+msgstr "Chave de API: %s"
+
+#: formllmoptions.rsconnectiontest
+msgctxt "formllmoptions.rsconnectiontest"
+msgid "Test connection"
+msgstr "Testar conexão"
+
+#: formllmoptions.rsflowtest
+msgctxt "formllmoptions.rsflowtest"
+msgid "Test this flow"
+msgstr "Testar este fluxo"
+
+#: formllmoptions.rslistlocal
+msgctxt "formllmoptions.rslistlocal"
+msgid "Showing built-in model suggestions. You can enter a model ID manually."
+msgstr "Exibindo sugestões do catálogo local. Você também pode digitar o identificador do modelo."
+
+#: formllmoptions.rslistmanual
+msgctxt "formllmoptions.rslistmanual"
+msgid "Enter the model ID supplied by this provider."
+msgstr "Digite o identificador do modelo fornecido por este provedor."
+
+#: formllmoptions.rscachedmodels
+#, object-pascal-format
+msgctxt "formllmoptions.rscachedmodels"
+msgid "Models from %s, retrieved %s. You can also enter a model ID."
+msgstr "Lista de %s, consultada em %s. Você também pode digitar o identificador do modelo."
+
+#: formllmoptions.rscatalogloading
+msgctxt "formllmoptions.rscatalogloading"
+msgid "Retrieving the model list..."
+msgstr "Consultando a lista de modelos..."
+
+#: formllmoptions.rscatalogerror
+#, object-pascal-format
+msgctxt "formllmoptions.rscatalogerror"
+msgid "Could not refresh models: %s. %s"
+msgstr "Falha ao atualizar os modelos: %s. %s"
+
+#: formllmoptions.rstesting
+msgctxt "formllmoptions.rstesting"
+msgid "Testing the current connection..."
+msgstr "Testando a conexão atual..."
+
+#: formllmoptions.rstestsuccess
+#, object-pascal-format
+msgctxt "formllmoptions.rstestsuccess"
+msgid "Connection successful with %s / %s."
+msgstr "Conexão bem-sucedida com %s / %s."
+
+#: formllmoptions.rsmodelhint
+msgctxt "formllmoptions.rsmodelhint"
+msgid "Choose a model from the list or type the exact model ID supplied by the provider."
+msgstr "Escolha um modelo da lista ou digite o identificador exato fornecido pelo provedor."
+
+#: formllmoptions.rskeybindingerror
+#, object-pascal-format
+msgctxt "formllmoptions.rskeybindingerror"
+msgid "%s: the entered API key does not belong to %s. Enter a key for this provider or use an inherited key."
+msgstr "%s: a chave informada pertence a outro provedor. Informe uma chave para %s ou use uma chave herdada."
+
+#: ai_model_discovery.sinvalidlist
+msgctxt "ai_model_discovery.sinvalidlist"
+msgid "The provider returned an invalid model list."
+msgstr "O provedor retornou uma lista de modelos inválida."
+
+#: ai_model_discovery.sinvalidpage
+msgctxt "ai_model_discovery.sinvalidpage"
+msgid "The provider returned an invalid model-list continuation."
+msgstr "O provedor retornou uma continuação inválida para a lista de modelos."
+
+#: ai_model_discovery.snotextmodels
+msgctxt "ai_model_discovery.snotextmodels"
+msgid "The provider returned no compatible text-generation models."
+msgstr "O provedor não retornou modelos compatíveis com geração de texto."
+
+#: ai_provider_http.sproviderhttperror
+#, object-pascal-format
+msgctxt "ai_provider_http.sproviderhttperror"
+msgid "The AI provider returned HTTP %d."
+msgstr "O provedor de IA respondeu com o erro HTTP %d."
+
+#: ai_provider_http.sproviderdenied
+#, object-pascal-format
+msgctxt "ai_provider_http.sproviderdenied"
+msgid "The AI provider rejected the credential or access to this resource (HTTP %d)."
+msgstr "O provedor de IA recusou a chave ou o acesso a este recurso (HTTP %d)."
+
+#: ai_provider_http.sproviderlimit
+#, object-pascal-format
+msgctxt "ai_provider_http.sproviderlimit"
+msgid "The AI provider rate limit or quota was reached (HTTP %d)."
+msgstr "O limite de solicitações ou a cota do provedor de IA foi atingido (HTTP %d)."
+
+#: ai_provider_http.sinvalidrequest
+msgctxt "ai_provider_http.sinvalidrequest"
+msgid "Invalid HTTP request."
+msgstr "Solicitação HTTP inválida."
+
+#: llmclient.saiproviderunknown
+msgctxt "llmclient.saiproviderunknown"
+msgid "Unknown AI provider."
+msgstr "Provedor de IA desconhecido."
+
+#: llmclient.saioutputtruncated
+msgctxt "llmclient.saioutputtruncated"
+msgid "The AI response was cut short."
+msgstr "O provedor interrompeu a resposta antes de concluí-la."
+
+#: llmclient.saioutputincomplete
+msgctxt "llmclient.saioutputincomplete"
+msgid "The AI response did not complete."
+msgstr "A resposta de IA ficou incompleta."
+
+#: llmclient.saiinvalidresponse
+msgctxt "llmclient.saiinvalidresponse"
+msgid "The AI provider returned an invalid response."
+msgstr "O provedor de IA retornou uma resposta inválida."
+
+#: llmclient.saiprovidererror
+msgctxt "llmclient.saiprovidererror"
+msgid "The AI provider returned an error."
+msgstr "O provedor de IA retornou um erro."
+
+#: llmclient.sainousabletext
+msgctxt "llmclient.sainousabletext"
+msgid "The AI provider returned no usable text."
+msgstr "O provedor de IA não retornou texto utilizável."
+
+#: ai_options_worker.rsemptyreply
+msgctxt "ai_options_worker.rsemptyreply"
+msgid "The provider returned an empty response."
+msgstr "O provedor retornou uma resposta vazia."

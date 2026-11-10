@@ -86,6 +86,7 @@ type
   public
     constructor Create(Control: TTestControl);
     function Name: string;
+    function OutputFormat: TLLMOutputFormat;
     procedure PrepareRequest(AVerse: TVerse; out Messages: array of TLLMMessage);
     function BuildMessages(AVerse: TVerse): TLLMMessageArray;
     function ParseResponse(const RawContent: string; AVerse: TVerse): TAIFlowResult;
@@ -201,6 +202,11 @@ constructor TFakeFlow.Create(Control: TTestControl);
 begin
   inherited Create;
   FControl := Control;
+end;
+
+function TFakeFlow.OutputFormat: TLLMOutputFormat;
+begin
+  Result := lofText;
 end;
 
 function TFakeFlow.Name: string;

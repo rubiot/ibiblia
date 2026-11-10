@@ -8,13 +8,14 @@ uses ai_credential_store;
 
 type
   TAICommonSetting = (aisModel, aisMaxParallel, aisMaxRetries, aisRetryDelay,
-    aisAutoSaveInterval);
+    aisAutoSaveInterval, aisProvider);
   TAISettingValues = array[TAICommonSetting] of string;
   TAISettingSource = (asoDefault, asoGlobal, asoProject, asoFlow);
   TAISettingSources = array[TAICommonSetting] of TAISettingSource;
 
 const
   AI_KEY_INHERIT_CONFIG = 'ai.common.inherit.api_key';
+  AI_INHERIT_PROJECT_PROVIDER = '@project';
 
 function AISettingConfigKey(Setting: TAICommonSetting): string;
 function AISettingLegacyKey(Setting: TAICommonSetting): string;
@@ -26,12 +27,12 @@ function AIProviderForModel(const Model: string): string;
 
 implementation
 
-uses SysUtils, llmclient;
+uses SysUtils, llmclient, ai_providers;
 
 const
   SettingSuffixes: array[TAICommonSetting] of string = ('model',
-    'max_parallel', 'max_retries', 'retry_delay', 'autosave_interval');
-  SettingDefaults: TAISettingValues = ('', '2', '3', '1000', '10');
+    'max_parallel', 'max_retries', 'retry_delay', 'autosave_interval', 'provider');
+  SettingDefaults: TAISettingValues = ('', '2', '3', '1000', '10', '');
 
 function AISettingConfigKey(Setting: TAICommonSetting): string;
 begin
@@ -63,11 +64,11 @@ begin
 end;
 
 function CanonicalAIProvider(const Provider: string): string;
+var Definition: TAIProviderDefinition;
 begin
-  if SameText(Trim(Provider), 'OpenAI') then Result := 'OpenAI'
-  else if SameText(Trim(Provider), 'Google') then Result := 'Google'
-  else if SameText(Trim(Provider), 'DeepSeek') then Result := 'DeepSeek'
-  else Result := '';
+  Result := Trim(Provider);
+  if TryBuiltinAIProvider(Result, Definition) then Result := Definition.Id
+  else if not IsCustomProviderId(Result) then Result := '';
 end;
 
 function AIProviderForModel(const Model: string): string;

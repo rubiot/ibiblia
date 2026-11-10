@@ -223,10 +223,7 @@ begin
   if MaxParallel <= 0 then MaxParallel := Settings.MaxParallel;
   if Assigned(FContext) then FContext.CancelCurrentBatch;
   MarkPendingNodes(WorkItems);
-  Result.Manager := TAIProcessingManager.Create(Connection.Model,
-    Connection.ApiKey, MaxParallel);
-  Result.Manager.ConfigureResolvedConnection(Connection.Provider,
-    Connection.Model, Connection.ApiKey);
+  Result.Manager := TAIProcessingManager.Create(Connection,MaxParallel);
   Result.Manager.MaxRetries := Settings.MaxRetries;
   Result.Manager.RetryBaseDelay := Settings.RetryDelay;
   Result.Manager.AutoSaveInterval := Settings.AutoSaveInterval;

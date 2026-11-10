@@ -46,11 +46,110 @@ type
     procedure InvalidExecutionParametersAreRejected;
     procedure NonpositiveAutoSaveIntervalRemainsSupported;
     procedure BatchPreparationFreezesResolvedExecutionSettings;
+    procedure ExplicitProviderControlsManualModelAndProtocol;
+    procedure CustomEndpointChangesInvalidateKeys;
+    procedure RejectsUnsafeProviderAddresses;
   end;
 
 implementation
 
-uses sqlite3conn, sqldb;
+uses sqlite3conn, sqldb, ai_providers;
+
+procedure TAIEffectiveSettingsTests.ExplicitProviderControlsManualModelAndProtocol;
+var D: TAIProviderDefinition; Draft: TAIProjectAISettings; C: TAIResolvedConnection;
+  Opened: TAIGlobalSettings; Id: string;
+begin
+  D := Default(TAIProviderDefinition);
+  D.DisplayName := 'Test server';
+  D.BaseURL := 'http://localhost:4141/v1/';
+  Id := FGlobal.PutProvider(D);
+  FGlobal.SetValue(aisProvider, Id);
+  FGlobal.SetValue(aisModel, 'gpt-6-astra');
+  FGlobal.Save;
+  Opened := TAIGlobalSettings.Create(FGlobal.FileName, FStore);
+  try
+    Draft := ReadProjectAISettings(FConfig);
+    C := ResolveAIConnection(Draft, Opened);
+    AssertEquals(Id, C.Provider);
+    AssertEquals('', C.ApiKey);
+    AssertEquals('http://localhost:4141/v1', C.Definition.BaseURL);
+    AssertFalse(C.UseResponses);
+    C := ResolveDraftAIConnection(Draft, Opened, AI_INHERIT_PROJECT_PROVIDER,
+      'unregistered-flow-model', '', '');
+    AssertEquals(Id, C.Provider);
+    AssertEquals(Ord(asoGlobal), Ord(C.ProviderSource));
+    AssertEquals(Ord(asoFlow), Ord(C.ModelSource));
+    AssertEquals('', C.ApiKey);
+    Draft.Inherit[aisModel] := False;
+    Draft.Values[aisModel] := 'unlisted-model';
+    Draft.Values[aisProvider] := 'DeepSeek';
+    Opened.StageCredential('DeepSeek', 'test-only');
+    StageProjectAISettings(FConfig, Draft);
+    C := ResolveAIConnection(FConfig, Opened);
+    AssertEquals('DeepSeek', C.Provider);
+    AssertEquals('unlisted-model', C.Model);
+    C := ResolveDraftAIConnection(Draft, Opened, 'OpenAI', 'gpt-6-astra',
+      'test-only-flow', 'OpenAI');
+    AssertTrue(C.UseResponses);
+    AssertEquals(Ord(asoFlow), Ord(C.CredentialSource));
+    C := ResolveDraftAIConnection(Draft, Opened, 'OpenAI', 'undocumented-deployment',
+      'test-only-flow', 'OpenAI');
+    AssertTrue(C.UseResponses);
+    AssertFalse(C.UseNativeJSON);
+    C := ResolveDraftAIConnection(Draft, Opened, 'OpenAI', 'gpt-4o-mini',
+      'test-only-flow', 'OpenAI');
+    AssertFalse(C.UseResponses);
+  finally
+    Opened.Free;
+  end;
+end;
+
+procedure TAIEffectiveSettingsTests.CustomEndpointChangesInvalidateKeys;
+var D: TAIProviderDefinition; OldId, NewId: string; Opened: TAIGlobalSettings;
+begin
+  D := Default(TAIProviderDefinition);
+  D.DisplayName := 'Server';
+  D.BaseURL := 'https://example.test/v1';
+  OldId := FGlobal.PutProvider(D);
+  FGlobal.StageCredential(OldId, 'test-only');
+  FGlobal.Save;
+  D.DisplayName := 'Renamed';
+  AssertEquals(OldId, FGlobal.PutProvider(D));
+  AssertEquals('test-only', FGlobal.ResolveCredential(OldId));
+  D.BaseURL := 'https://another.test/v1';
+  NewId := FGlobal.PutProvider(D);
+  FGlobal.RemoveProvider(OldId);
+  AssertTrue(OldId <> NewId);
+  AssertEquals('', FGlobal.ResolveCredential(NewId));
+  FGlobal.Save;
+  Opened := TAIGlobalSettings.Create(FGlobal.FileName, FStore);
+  try
+    AssertFalse(Opened.TryGetProvider(OldId, D));
+    AssertTrue(Opened.TryGetProvider(NewId, D));
+    AssertFalse(Opened.HasCredential(NewId));
+  finally
+    Opened.Free;
+  end;
+end;
+
+procedure TAIEffectiveSettingsTests.RejectsUnsafeProviderAddresses;
+const Bad: array[0..7] of string = ('http://example.test', 'http://localhost.evil.test',
+  'https://user:secret@example.test', 'ftp://localhost', 'https://host.invalid?key=x',
+  'http://127.0.0.1@host.invalid', 'http://[::1]:0', 'http://localhost\@host.invalid');
+var S: string; Raised: Boolean;
+begin
+  for S in Bad do
+  begin
+    Raised := False;
+    try
+      ValidateProviderBaseURL(S);
+    except
+      on E: EConvertError do Raised := True;
+    end;
+    AssertTrue(S, Raised);
+  end;
+  AssertEquals('http://[::1]:123/v1', NormalizeProviderBaseURL('HTTP://[::1]:123/v1/'));
+end;
 
 procedure TAIEffectiveSettingsTests.CreateProjectFile(const FileName: string);
 var

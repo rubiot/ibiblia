@@ -1,0 +1,252 @@
+unit ai_generation_transport_test;
+
+{$mode objfpc}{$H+}
+
+interface
+
+uses Classes, SysUtils, fpcunit, testregistry, fpjson, llmclient, ai_providers;
+
+type
+  TAIGenerationTransportTests = class(TTestCase)
+  published
+    procedure ResponsesReadsOnlyCompletedAssistantTextAndUsage;
+    procedure ChatFormatFollowsFlowAndModelCapabilities;
+    procedure FastResponseUsesOpenAIProtocolForLunaAndTerra;
+    procedure FastResponseDisablesThinkingForDeepSeekFlash;
+    procedure GeminiPreservesRolesAndReadsVisibleParts;
+    procedure CustomRoutesKeepTheirConfiguredProtocolAndHost;
+    procedure IncompleteRefusedOrEmptyOutputCannotBeApplied;
+    procedure FlowsDeclareExpectedFormat;
+    procedure RemotePlaintextIsRejectedBeforeNetwork;
+  end;
+
+implementation
+
+uses jsonparser, ai_provider_http, ai_flows, ai_translation_flow,
+  ai_association_flow;
+
+type
+  TFixtureClient = class(TProviderLLMClient)
+  public
+    URL, Reply: string;
+    Request: TJSONObject;
+    destructor Destroy; override;
+    function HttpPostJson(const Target, Body: string; const ExtraHeaders: array of string): string; override;
+  end;
+
+destructor TFixtureClient.Destroy;
+begin
+  Request.Free;
+  inherited Destroy;
+end;
+
+function TFixtureClient.HttpPostJson(const Target, Body: string; const ExtraHeaders: array of string): string;
+begin
+  URL := Target;
+  FreeAndNil(Request);
+  Request := TJSONObject(GetJSON(Body));
+  Result := Reply;
+end;
+
+function MakeClient(const ProviderID: string; Responses, NativeJSON: Boolean;
+  const Model: string = 'fixture'): TFixtureClient;
+var Def: TAIProviderDefinition;
+begin
+  if not TryBuiltinAIProvider(ProviderID,Def) then
+    raise EArgumentException.Create('Test requires a built-in provider');
+  Result := TFixtureClient.CreateForProvider(Def,Model,'',Responses,NativeJSON,30);
+end;
+
+function Input: TLLMMessageArray;
+begin
+  SetLength(Result,3);
+  Result[0].Role := 'system'; Result[0].Content := 'Return JSON when asked.';
+  Result[1].Role := 'assistant'; Result[1].Content := 'A previous answer';
+  Result[2].Role := 'user'; Result[2].Content := 'Translate this verse';
+end;
+
+const
+  CHAT_REPLY = '{"choices":[{"message":{"content":"rio","reasoning_content":"separate"}}],"usage":{"prompt_tokens":5,"completion_tokens":2}}';
+  RESPONSES_REPLY = '{"object":"response","status":"completed","error":null,"incomplete_details":null,"output":[{"type":"reasoning"},'+
+    '{"type":"message","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"I will translate."}]},'+
+    '{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"r"},{"type":"output_text","text":"io"}]}],'+
+    '"usage":{"input_tokens":4,"output_tokens":3,"total_tokens":7}}';
+
+procedure TAIGenerationTransportTests.ResponsesReadsOnlyCompletedAssistantTextAndUsage;
+var Client: TFixtureClient; R: TLLMResponse;
+begin
+  Client := MakeClient('OpenAI',True,True);
+  try
+    Client.Reply := RESPONSES_REPLY;
+    R := Client.Generate(Input,lofJSON);
+    AssertEquals('https://api.openai.com/v1/responses',Client.URL);
+    AssertEquals('rio',R.Content);
+    AssertEquals(4,R.Usage.PromptTokens);
+    AssertEquals(3,R.Usage.CompletionTokens);
+    AssertEquals(7,R.Usage.TotalTokens);
+    AssertFalse(Client.Request.Get('store',True));
+    AssertNull(Client.Request.Find('messages'));
+    AssertEquals('assistant',Client.Request.Arrays['input'].Objects[1].Get('role',''));
+    AssertEquals('json_object',Client.Request.Objects['text'].Objects['format'].Get('type',''));
+    Client.Generate(Input,lofText);
+    AssertNull(Client.Request.Find('text'));
+    Client.Reply := '{"status":"completed","output":[{"type":"message","role":"assistant",'+
+      '"content":[{"type":"output_text","text":"legacy"}]}]}';
+    R := Client.Generate(Input,lofText);
+    AssertEquals('legacy',R.Content);
+  finally Client.Free end;
+end;
+
+procedure TAIGenerationTransportTests.ChatFormatFollowsFlowAndModelCapabilities;
+const Providers: array[0..1] of string = ('OpenAI','DeepSeek');
+var Provider: string; Native: Boolean; Client: TFixtureClient; R: TLLMResponse;
+begin
+  for Provider in Providers do
+    for Native := False to True do
+    begin
+      Client := MakeClient(Provider,False,Native);
+      try
+        Client.Reply := CHAT_REPLY;
+        R := Client.Generate(Input,lofText);
+        if Provider = 'OpenAI' then AssertEquals('https://api.openai.com/v1/chat/completions',Client.URL)
+        else AssertEquals('https://api.deepseek.com/chat/completions',Client.URL);
+        AssertEquals('rio',R.Content);
+        AssertEquals(7,R.Usage.TotalTokens);
+        AssertNull(Client.Request.Find('response_format'));
+        Client.Generate(Input,lofJSON);
+        AssertEquals(Native,Client.Request.Find('response_format') <> nil);
+        AssertEquals('assistant',Client.Request.Arrays['messages'].Objects[1].Get('role',''));
+      finally Client.Free end;
+    end;
+end;
+
+procedure TAIGenerationTransportTests.FastResponseUsesOpenAIProtocolForLunaAndTerra;
+const Models: array[0..1] of string = ('gpt-6-luna','gpt-6.1-terra');
+var Model: string; Responses: Boolean; Client: TFixtureClient;
+begin
+  for Model in Models do
+    for Responses := False to True do
+    begin
+      Client := MakeClient('OpenAI',Responses,GetModelInfo(Model).SupportsStructOutput,Model);
+      try
+        if Responses then Client.Reply := RESPONSES_REPLY else Client.Reply := CHAT_REPLY;
+        Client.PreferFastResponse := True;
+        Client.Generate(Input,lofJSON);
+        if Responses then
+        begin
+          AssertEquals('none',Client.Request.Objects['reasoning'].Get('effort',''));
+          AssertNull(Client.Request.Find('reasoning_effort'));
+          AssertEquals('json_object',Client.Request.Objects['text'].Objects['format'].Get('type',''));
+        end
+        else
+        begin
+          AssertEquals('none',Client.Request.Get('reasoning_effort',''));
+          AssertNull(Client.Request.Find('reasoning'));
+          AssertEquals('json_object',Client.Request.Objects['response_format'].Get('type',''));
+        end;
+        Client.PreferFastResponse := False;
+        Client.Generate(Input,lofJSON);
+        AssertNull(Client.Request.Find('reasoning'));
+        AssertNull(Client.Request.Find('reasoning_effort'));
+      finally Client.Free end;
+    end;
+end;
+
+procedure TAIGenerationTransportTests.FastResponseDisablesThinkingForDeepSeekFlash;
+var Client: TFixtureClient;
+begin
+  Client := MakeClient('DeepSeek',False,True,'deepseek-flash');
+  try
+    Client.Reply := CHAT_REPLY;
+    Client.PreferFastResponse := True;
+    Client.Generate(Input,lofJSON);
+    AssertEquals('disabled',Client.Request.Objects['thinking'].Get('type',''));
+    AssertEquals('json_object',Client.Request.Objects['response_format'].Get('type',''));
+    Client.PreferFastResponse := False;
+    Client.Generate(Input,lofJSON);
+    AssertNull(Client.Request.Find('thinking'));
+  finally Client.Free end;
+end;
+
+procedure TAIGenerationTransportTests.GeminiPreservesRolesAndReadsVisibleParts;
+var Client: TFixtureClient; R: TLLMResponse;
+begin
+  Client := MakeClient('Google',False,True);
+  try
+    Client.Reply := '{"candidates":[{"content":{"parts":[{"thought":true,"text":"private"},'+
+      '{"text":"r"},{"text":"io"}]}}],"usageMetadata":{"promptTokenCount":8,"candidatesTokenCount":3,"thoughtsTokenCount":3,"totalTokenCount":14}}';
+    R := Client.Generate(Input,lofText);
+    AssertEquals('https://generativelanguage.googleapis.com/v1beta/models/fixture:generateContent',Client.URL);
+    AssertEquals('rio',R.Content);
+    AssertEquals(6,R.Usage.CompletionTokens);
+    AssertEquals(14,R.Usage.TotalTokens);
+    AssertNull(Client.Request.Find('generationConfig'));
+    AssertEquals('Return JSON when asked.',Client.Request.Objects['systemInstruction'].Arrays['parts'].Objects[0].Get('text',''));
+    AssertEquals('model',Client.Request.Arrays['contents'].Objects[0].Get('role',''));
+    AssertEquals('user',Client.Request.Arrays['contents'].Objects[1].Get('role',''));
+    Client.Generate(Input,lofJSON);
+    AssertEquals('application/json',Client.Request.Objects['generationConfig'].Get('responseMimeType',''));
+  finally Client.Free end;
+end;
+
+procedure TAIGenerationTransportTests.CustomRoutesKeepTheirConfiguredProtocolAndHost;
+var Def: TAIProviderDefinition; Client: TFixtureClient; Protocol: TAIProviderProtocol;
+begin
+  for Protocol := appOpenAIChat to appOpenAIResponses do
+  begin
+    Def := Default(TAIProviderDefinition);
+    Def.Id := 'custom-fixture'; Def.BaseURL := 'http://127.0.0.1:9977/fixture/v1/';
+    Def.Protocol := Protocol;
+    Client := TFixtureClient.CreateForProvider(Def,'not-an-openai-id','',False,True,200);
+    try
+      if Protocol = appOpenAIChat then Client.Reply := CHAT_REPLY else Client.Reply := RESPONSES_REPLY;
+      Client.Generate(Input,lofText);
+      if Protocol = appOpenAIChat then AssertEquals('http://127.0.0.1:9977/fixture/v1/chat/completions',Client.URL)
+      else AssertEquals('http://127.0.0.1:9977/fixture/v1/responses',Client.URL);
+      AssertEquals(Def.Id,Client.Provider);
+    finally Client.Free end;
+  end;
+end;
+
+procedure TAIGenerationTransportTests.IncompleteRefusedOrEmptyOutputCannotBeApplied;
+const Replies: array[0..4] of string = (
+  '{"status":"incomplete","output":[{"type":"message","content":[{"type":"output_text","text":"partial"}]}]}',
+  '{"status":"completed","output":[{"type":"message","content":[{"type":"refusal","refusal":"no"}]}]}',
+  '{"error":{"message":"private contents"}}','{}','invalid private contents');
+var Client: TFixtureClient; Reply: string;
+begin
+  Client := MakeClient('OpenAI',True,True);
+  try
+    for Reply in Replies do
+    begin
+      Client.Reply := Reply;
+      try
+        Client.Generate(Input,lofText);
+        Fail('Invalid response should fail');
+      except on E: EConvertError do AssertEquals(0,Pos('private contents',E.Message)) end;
+    end;
+  finally Client.Free end;
+end;
+
+procedure TAIGenerationTransportTests.FlowsDeclareExpectedFormat;
+var Flow: IAIVerseFlow;
+begin
+  Flow := TAIAssociationFlow.Create;
+  AssertTrue(Flow.OutputFormat = lofJSON);
+  Flow := TAITranslationFlow.Create;
+  AssertTrue(Flow.OutputFormat = lofText);
+  Flow := TAITranslationFlow.Create('Translate',False,True);
+  AssertTrue(Flow.OutputFormat = lofJSON);
+end;
+
+procedure TAIGenerationTransportTests.RemotePlaintextIsRejectedBeforeNetwork;
+begin
+  try
+    ProviderRequest('http://example.invalid/models','GET','private-fixture','',False,20);
+    Fail('Remote HTTP should be rejected');
+  except on E: EConvertError do AssertEquals(0,Pos('private-fixture',E.Message)) end;
+end;
+
+initialization
+  RegisterTest(TAIGenerationTransportTests);
+end.

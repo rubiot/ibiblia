@@ -95,6 +95,7 @@ type
   IAIVerseFlow = interface
     ['{3D2F7A7E-7E15-4F5C-9AA9-6F5C4BA1D0B2}']
     function Name: string;
+    function OutputFormat: TLLMOutputFormat;
     // Prepare messages for the LLM request (should be pure / no side effects)
     procedure PrepareRequest(Verse: TVerse; out Messages: array of TLLMMessage); overload; // discouraged (fixed len)
     function BuildMessages(Verse: TVerse): TLLMMessageArray; // preferred dynamic builder

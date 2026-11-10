@@ -1,0 +1,99 @@
+object AIProviderForm: TAIProviderForm
+  Width = 560
+  Height = 410
+  ClientHeight = 410
+  ClientWidth = 560
+  Constraints.MinWidth = 470
+  Constraints.MinHeight = 410
+  Position = poOwnerFormCenter
+  ShowHint = True
+  object NameLabel: TLabel
+    Left = 20
+    Top = 16
+    FocusControl = ProviderName
+  end
+  object ProviderName: TEdit
+    Left = 20
+    Top = 37
+    Width = 520
+    Height = 28
+    Anchors = [akLeft, akTop, akRight]
+    TabOrder = 0
+  end
+  object AddressLabel: TLabel
+    Left = 20
+    Top = 83
+    FocusControl = Address
+  end
+  object Address: TEdit
+    Left = 20
+    Top = 104
+    Width = 520
+    Height = 28
+    Anchors = [akLeft, akTop, akRight]
+    TabOrder = 1
+    OnChange = AddressChanged
+  end
+  object ProtocolLabel: TLabel
+    Left = 20
+    Top = 150
+    FocusControl = Protocol
+  end
+  object Protocol: TComboBox
+    Left = 20
+    Top = 171
+    Width = 520
+    Height = 28
+    Anchors = [akLeft, akTop, akRight]
+    TabOrder = 2
+    Style = csDropDownList
+  end
+  object KeyLabel: TLabel
+    Left = 20
+    Top = 217
+    FocusControl = ApiKey
+  end
+  object ApiKey: TEdit
+    Left = 20
+    Top = 238
+    Width = 520
+    Height = 28
+    Anchors = [akLeft, akTop, akRight]
+    TabOrder = 3
+    PasswordChar = '*'
+    EchoMode = emPassword
+  end
+  object PortalLabel: TLabel
+    Left = 20
+    Top = 284
+    FocusControl = Portal
+  end
+  object Portal: TEdit
+    Left = 20
+    Top = 305
+    Width = 520
+    Height = 28
+    Anchors = [akLeft, akTop, akRight]
+    TabOrder = 4
+  end
+  object Confirm: TButton
+    Left = 328
+    Top = 362
+    Width = 100
+    Height = 32
+    Anchors = [akRight, akBottom]
+    Default = True
+    TabOrder = 5
+    OnClick = AcceptClick
+  end
+  object CancelBtn: TButton
+    Left = 440
+    Top = 362
+    Width = 100
+    Height = 32
+    Anchors = [akRight, akBottom]
+    Cancel = True
+    ModalResult = 2
+    TabOrder = 6
+  end
+end

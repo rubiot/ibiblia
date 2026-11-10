@@ -7,7 +7,7 @@ unit llmclient;
 interface
 
 uses
-  Classes, SysUtils, fpjson;
+  Classes, SysUtils, fpjson, ai_providers;
 
 type
   { Enum for LLM backends }
@@ -17,6 +17,8 @@ type
     Backend: TLLMBackend;
     SupportsStructOutput: Boolean;
   end;
+
+  TLLMOutputFormat = (lofText, lofJSON);
 
   TLLMMessage = record
     Role: string;
@@ -45,13 +47,12 @@ type
     FProvider: string;
     FTimeout: Integer;
     FPreferFastResponse: Boolean;
-    procedure ClearUsage(out Usage: TLLMUsage); virtual;
-    procedure ParseUsage(const JsonResponse: TJSONObject; out Usage: TLLMUsage); virtual;
     // Utility: Perform HTTP POST and return response as string
     function HttpPostJson(const Url, JsonBody: string; const ExtraHeaders: array of string): string; virtual; abstract;
   public
     constructor Create(const AModel, AApiKey: string; ATimeout: Integer = 60000);
     function AskChatCompletions(const Messages: array of TLLMMessage): TLLMResponse; virtual; abstract;
+    function Generate(const Messages: array of TLLMMessage; Format: TLLMOutputFormat): TLLMResponse; virtual;
     property Model: string read FModel;
     property ApiKey: string read FApiKey;
     property Provider: string read FProvider;
@@ -59,44 +60,39 @@ type
     property PreferFastResponse: Boolean read FPreferFastResponse write FPreferFastResponse;
   end;
 
-  { Base class for OpenAI-compatible backends }
-  TOpenAICompatibleBackend = class(TBaseLLMClient)
+  TProviderLLMClient = class(TBaseLLMClient)
+  private
+    FDefinition: TAIProviderDefinition;
+    FProtocol: TAIProviderProtocol;
+    FNativeJSON: Boolean;
+    procedure BindProvider(const Definition: TAIProviderDefinition; UseResponses, UseNativeJSON: Boolean);
   protected
-    function GetCompletionsUrl: string; virtual; abstract;
-    procedure ParseUsage(const JsonResponse: TJSONObject; out Usage: TLLMUsage); override;
-    procedure ParseCompletionsResponse(const JsonResponse: TJSONObject; out Response: TLLMResponse); virtual;
+    constructor CreateBuiltin(const ProviderID, AModel, AApiKey: string; ATimeout: Integer);
   public
+    constructor CreateForProvider(const Definition: TAIProviderDefinition;
+      const AModel, AApiKey: string; UseResponses, UseNativeJSON: Boolean; ATimeout: Integer);
     function HttpPostJson(const Url, JsonBody: string; const ExtraHeaders: array of string): string; override;
     function AskChatCompletions(const Messages: array of TLLMMessage): TLLMResponse; override;
+    function Generate(const Messages: array of TLLMMessage; Format: TLLMOutputFormat): TLLMResponse; override;
   end;
 
-  { OpenAI backend implementation }
+  TOpenAICompatibleBackend = class(TProviderLLMClient);
+
   TOpenAIBackend = class(TOpenAICompatibleBackend)
-  protected
-    function GetCompletionsUrl: string; override;
   public
     constructor Create(const AModel, AApiKey: string; ATimeout: Integer = 60000);
   end;
-
-  { DeepSeek backend implementation }
   TDeepSeekBackend = class(TOpenAICompatibleBackend)
-  protected
-    function GetCompletionsUrl: string; override;
-    procedure ParseCompletionsResponse(const JsonResponse: TJSONObject; out Response: TLLMResponse); override;
+  public
+    constructor Create(const AModel, AApiKey: string; ATimeout: Integer = 60000);
+  end;
+  TGoogleBackend = class(TProviderLLMClient)
   public
     constructor Create(const AModel, AApiKey: string; ATimeout: Integer = 60000);
   end;
 
-  { Google backend implementation }
-  TGoogleBackend = class(TBaseLLMClient)
-  protected
-    procedure ParseUsage(const JsonResponse: TJSONObject; out Usage: TLLMUsage); override;
-  public
-    constructor Create(const AModel, AApiKey: string; ATimeout: Integer = 60000);
-    function HttpPostJson(const Url, JsonBody: string; const ExtraHeaders: array of string): string; override;
-    function AskChatCompletions(const Messages: array of TLLMMessage): TLLMResponse; override;
-  end;
-
+function CreateBackend(const Definition: TAIProviderDefinition; const Model, ApiKey: string;
+  UseResponses, UseNativeJSON: Boolean; Timeout: Integer = 60000): TBaseLLMClient; overload;
 function CreateBackend(const Provider, Model, ApiKey: string; Timeout: Integer = 60000): TBaseLLMClient; overload;
 function CreateBackend(const Model: string; const ApiKey: string; Timeout: Integer = 60000): TBaseLLMClient; overload; // Legacy support
 function GetModelInfo(const Model: string): TLLMModelInfo;
@@ -119,7 +115,15 @@ procedure EnsureSSLInitialized;
 implementation
 
 uses
-  jsonparser, fphttpclient, tls_runtime, ai_debug;
+  jsonparser, httpprotocol, tls_runtime, ai_debug, ai_provider_http;
+
+resourcestring
+  SAIProviderUnknown = 'Unknown AI provider.';
+  SAIOutputTruncated = 'The AI response was cut short.';
+  SAIOutputIncomplete = 'The AI response did not complete.';
+  SAIInvalidResponse = 'The AI provider returned an invalid response.';
+  SAIProviderError = 'The AI provider returned an error.';
+  SAINoUsableText = 'The AI provider returned no usable text.';
 
 type
   TLLMModelEntry = record
@@ -129,11 +133,17 @@ type
 
 const
   MODEL_REGISTRY_FILE_NAME = 'iBiblia.models.json';
-  DEFAULT_MODEL_INFO: array[0..14] of TLLMModelEntry = (
+  DEFAULT_MODEL_INFO: array[0..20] of TLLMModelEntry = (
+    (Name: 'deepseek-flash'; Info: (Backend: lbDeepSeek; SupportsStructOutput: True)),
+    (Name: 'deepseek-v4-flash'; Info: (Backend: lbDeepSeek; SupportsStructOutput: True)),
+    (Name: 'deepseek-v4-pro'; Info: (Backend: lbDeepSeek; SupportsStructOutput: True)),
+    (Name: 'gemini-3.1-flash-lite-preview'; Info: (Backend: lbGoogle; SupportsStructOutput: True)),
+    (Name: 'gpt-6-astra';       Info: (Backend: lbOpenAI; SupportsStructOutput: False)),
+    (Name: 'gpt-6.1-sol';       Info: (Backend: lbOpenAI; SupportsStructOutput: False)),
+    (Name: 'gpt-6.1-terra';     Info: (Backend: lbOpenAI; SupportsStructOutput: True)),
+    (Name: 'gpt-6-luna';        Info: (Backend: lbOpenAI; SupportsStructOutput: True)),
+    (Name: 'gpt-6-sol';         Info: (Backend: lbOpenAI; SupportsStructOutput: False)),
     (Name: 'gpt-4o-mini';       Info: (Backend: lbOpenAI;   SupportsStructOutput: True)),
-    (Name: 'gpt-6-luna';        Info: (Backend: lbOpenAI;   SupportsStructOutput: True)),
-    (Name: 'gpt-6.1-terra';     Info: (Backend: lbOpenAI;   SupportsStructOutput: True)),
-    (Name: 'deepseek-flash';    Info: (Backend: lbDeepSeek; SupportsStructOutput: True)),
     (Name: 'o1';                Info: (Backend: lbOpenAI;   SupportsStructOutput: True)),
     (Name: 'o1-mini';           Info: (Backend: lbOpenAI;   SupportsStructOutput: False)),
     (Name: 'o3-mini';           Info: (Backend: lbOpenAI;   SupportsStructOutput: True)),
@@ -315,35 +325,6 @@ begin
     (Usage.TotalTokens > 0);
 end;
 
-procedure TBaseLLMClient.ClearUsage(out Usage: TLLMUsage);
-begin
-  Usage.PromptTokens := 0;
-  Usage.CompletionTokens := 0;
-  Usage.TotalTokens := 0;
-end;
-
-procedure TBaseLLMClient.ParseUsage(const JsonResponse: TJSONObject; out Usage: TLLMUsage);
-begin
-  if JsonResponse = nil then ;
-  ClearUsage(Usage);
-end;
-
-procedure TOpenAICompatibleBackend.ParseUsage(const JsonResponse: TJSONObject; out Usage: TLLMUsage);
-var
-  usageObj: TJSONObject;
-begin
-  ClearUsage(Usage);
-  if (JsonResponse = nil) or (JsonResponse.Find('usage') = nil) then
-    Exit;
-
-  usageObj := JsonResponse.Objects['usage'];
-  Usage.PromptTokens := usageObj.Get('prompt_tokens', 0);
-  Usage.CompletionTokens := usageObj.Get('completion_tokens', 0);
-  Usage.TotalTokens := usageObj.Get('total_tokens', 0);
-  if Usage.TotalTokens = 0 then
-    Usage.TotalTokens := Usage.PromptTokens + Usage.CompletionTokens;
-end;
-
 { TBaseLLMClient }
 
 constructor TBaseLLMClient.Create(const AModel, AApiKey: string; ATimeout: Integer = 60000);
@@ -470,309 +451,268 @@ begin
   EnsureBundledTLSInitialized;
 end;
 
-{ TOpenAICompatibleBackend }
-
-function TOpenAICompatibleBackend.HttpPostJson(const Url, JsonBody: string; const ExtraHeaders: array of string): string;
-var
-  client: TFPHTTPClient;
-  i: Integer;
-  stream: TStringStream;
-  responseStream: TStringStream;
+function TBaseLLMClient.Generate(const Messages: array of TLLMMessage;
+  Format: TLLMOutputFormat): TLLMResponse;
 begin
-  // Ensure SSL is initialized (thread-safe)
-  EnsureSSLInitialized;
-  client := TIBibliaHTTPSClient.Create(nil);
-  client.IOTimeout := FTimeout;
-  client.ConnectTimeout := FTimeout;
-  stream := TStringStream.Create(JsonBody);
-  responseStream := TStringStream.Create('');
-  try
-    client.AddHeader('Content-Type', 'application/json');
-    if FApiKey <> '' then
-      client.AddHeader('Authorization', 'Bearer ' + FApiKey);
-    for i := 0 to High(ExtraHeaders) do
-      if ExtraHeaders[i] <> '' then
-        client.AddHeader(ExtraHeaders[i], '');
-    stream.Position := 0;
-    client.RequestBody := stream;
-    client.Post(Url, responseStream);
-    responseStream.Position := 0;
-    Result := responseStream.DataString;
-  finally
-    stream.Free;
-    responseStream.Free;
-    client.Free;
+  Result := AskChatCompletions(Messages);
+end;
+
+procedure TProviderLLMClient.BindProvider(const Definition: TAIProviderDefinition;
+  UseResponses, UseNativeJSON: Boolean);
+begin
+  FDefinition := Definition;
+  FDefinition.BaseURL := NormalizeProviderBaseURL(Definition.BaseURL);
+  FProvider := Definition.Id;
+  FProtocol := Definition.Protocol;
+  if Definition.IsBuiltin and SameText(Definition.Id,'OpenAI') then
+    if UseResponses then FProtocol := appOpenAIResponses else FProtocol := appOpenAIChat;
+  FNativeJSON := UseNativeJSON;
+end;
+
+constructor TProviderLLMClient.CreateForProvider(const Definition: TAIProviderDefinition;
+  const AModel, AApiKey: string; UseResponses, UseNativeJSON: Boolean; ATimeout: Integer);
+begin
+  inherited Create(AModel,AApiKey,ATimeout);
+  BindProvider(Definition,UseResponses,UseNativeJSON);
+end;
+
+constructor TProviderLLMClient.CreateBuiltin(const ProviderID, AModel, AApiKey: string; ATimeout: Integer);
+var Definition: TAIProviderDefinition;
+begin
+  inherited Create(AModel,AApiKey,ATimeout);
+  if not TryBuiltinAIProvider(ProviderID,Definition) then
+    raise EArgumentException.Create(SAIProviderUnknown);
+  BindProvider(Definition,False,GetModelInfo(AModel).SupportsStructOutput);
+end;
+
+constructor TOpenAIBackend.Create(const AModel, AApiKey: string; ATimeout: Integer);
+begin inherited CreateBuiltin('OpenAI',AModel,AApiKey,ATimeout) end;
+
+constructor TDeepSeekBackend.Create(const AModel, AApiKey: string; ATimeout: Integer);
+begin inherited CreateBuiltin('DeepSeek',AModel,AApiKey,ATimeout) end;
+
+constructor TGoogleBackend.Create(const AModel, AApiKey: string; ATimeout: Integer);
+begin inherited CreateBuiltin('Google',AModel,AApiKey,ATimeout) end;
+
+function CreateBackend(const Definition: TAIProviderDefinition; const Model, ApiKey: string;
+  UseResponses, UseNativeJSON: Boolean; Timeout: Integer): TBaseLLMClient;
+begin
+  Result := TProviderLLMClient.CreateForProvider(Definition,Model,ApiKey,UseResponses,UseNativeJSON,Timeout);
+end;
+
+function TProviderLLMClient.HttpPostJson(const Url, JsonBody: string;
+  const ExtraHeaders: array of string): string;
+begin
+  Result := ProviderRequest(Url,'POST',FApiKey,JsonBody,FProtocol = appGemini,FTimeout);
+end;
+
+function TProviderLLMClient.AskChatCompletions(const Messages: array of TLLMMessage): TLLMResponse;
+begin
+  // Callers that predate explicit output formats selected JSON through their prompt.
+  if MessagesContainWord(Messages,'json') then Result := Generate(Messages,lofJSON)
+  else Result := Generate(Messages,lofText);
+end;
+
+procedure BuildGeminiInput(Request: TJSONObject; const Messages: array of TLLMMessage);
+var Contents, Instructions: TJSONArray; M: TLLMMessage; Role: string;
+begin
+  Contents := TJSONArray.Create;
+  Request.Add('contents',Contents);
+  Instructions := nil;
+  for M in Messages do
+    if SameText(M.Role,'system') or SameText(M.Role,'developer') then
+    begin
+      if Instructions = nil then
+      begin
+        Instructions := TJSONArray.Create;
+        Request.Add('systemInstruction',TJSONObject.Create(['parts',Instructions]));
+      end;
+      Instructions.Add(TJSONObject.Create(['text',M.Content]));
+    end
+    else
+    begin
+      if SameText(M.Role,'assistant') then Role := 'model' else Role := 'user';
+      Contents.Add(TJSONObject.Create(['role',Role,'parts',
+        TJSONArray.Create([TJSONObject.Create(['text',M.Content])])]));
+    end;
+end;
+
+function ArrayField(Obj: TJSONObject; const Name: string): TJSONArray;
+var Data: TJSONData;
+begin
+  Result := nil;
+  Data := Obj.Find(Name);
+  if Data is TJSONArray then Result := TJSONArray(Data);
+end;
+
+function ObjectField(Obj: TJSONObject; const Name: string): TJSONObject;
+var Data: TJSONData;
+begin
+  Result := nil;
+  Data := Obj.Find(Name);
+  if Data is TJSONObject then Result := TJSONObject(Data);
+end;
+
+function ObjectAt(Items: TJSONArray; I: Integer): TJSONObject;
+begin
+  Result := nil;
+  if Assigned(Items) and (I < Items.Count) and (Items[I] is TJSONObject) then
+    Result := TJSONObject(Items[I]);
+end;
+
+procedure ParseChat(Obj: TJSONObject; var Response: TLLMResponse);
+var Choice, Message: TJSONObject;
+begin
+  Choice := ObjectAt(ArrayField(Obj,'choices'),0);
+  if Choice = nil then Exit;
+  if SameText(Choice.Get('finish_reason',''),'length') then
+    raise EConvertError.Create(SAIOutputTruncated);
+  Message := ObjectField(Choice,'message');
+  if Message = nil then Exit;
+  Response.Content := Message.Get('content','');
+  Response.Reasoning := Message.Get('reasoning_content','');
+end;
+
+procedure ParseResponses(Obj: TJSONObject; var Response: TLLMResponse);
+var Items, Parts: TJSONArray; Item, Part: TJSONObject; I,J: Integer; Status: string;
+begin
+  Status := Obj.Get('status','');
+  if (Status <> '') and (Status <> 'completed') then
+    raise EConvertError.Create(SAIOutputIncomplete);
+  Items := ArrayField(Obj,'output');
+  if Items = nil then Exit;
+  for I := 0 to Items.Count-1 do
+  begin
+    Item := ObjectAt(Items,I);
+    if (Item = nil) or (Item.Get('type','') <> 'message') or
+      (Item.Get('role','assistant') <> 'assistant') or
+      (Item.Get('phase','') = 'commentary') then Continue;
+    Parts := ArrayField(Item,'content');
+    if Parts = nil then Continue;
+    for J := 0 to Parts.Count-1 do
+    begin
+      Part := ObjectAt(Parts,J);
+      if (Part <> nil) and (Part.Get('type','') = 'output_text') then
+        Response.Content := Response.Content+Part.Get('text','');
+    end;
   end;
 end;
 
-procedure TOpenAICompatibleBackend.ParseCompletionsResponse(const JsonResponse: TJSONObject; out Response: TLLMResponse);
-var
-  choices: TJSONArray;
-  msg: TJSONObject;
-  errObj: TJSONObject;
-  errMsg: string;
+procedure ParseGemini(Obj: TJSONObject; var Response: TLLMResponse);
+var Candidate, Content, Part: TJSONObject; Parts: TJSONArray; I: Integer;
 begin
-  Response.Content := '';
-  Response.Reasoning := '';
-  ParseUsage(JsonResponse, Response.Usage);
-  if JsonResponse.Find('choices') <> nil then
+  Candidate := ObjectAt(ArrayField(Obj,'candidates'),0);
+  if Candidate = nil then Exit;
+  if SameText(Candidate.Get('finishReason',''),'MAX_TOKENS') then
+    raise EConvertError.Create(SAIOutputTruncated);
+  Content := ObjectField(Candidate,'content');
+  if Content = nil then Exit;
+  Parts := ArrayField(Content,'parts');
+  if Parts = nil then Exit;
+  for I := 0 to Parts.Count-1 do
   begin
-    choices := TJSONArray(JsonResponse.Arrays['choices']);
-    if (choices.Count > 0) and (choices.Objects[0].Find('message') <> nil) then
-    begin
-      msg := TJSONObject(choices.Objects[0].Objects['message']);
-      Response.Content := msg.Get('content', '');
-      Response.Reasoning := ''; // Default reasoning is empty
-    end
-    else
-      raise Exception.Create('API response has empty choices: ' + JsonResponse.AsJSON);
-  end
-  else
-  begin
-    // API returned an error object instead of a completion
-    if JsonResponse.Find('error') <> nil then
-    begin
-      errObj := JsonResponse.Objects['error'];
-      if Assigned(errObj) then
-        errMsg := errObj.Get('message', JsonResponse.AsJSON)
-      else
-        errMsg := JsonResponse.Get('error', JsonResponse.AsJSON);
-      raise Exception.Create('API error: ' + errMsg);
-    end
-    else
-      raise Exception.Create('Unexpected API response (no choices): ' + JsonResponse.AsJSON);
+    Part := ObjectAt(Parts,I);
+    if (Part <> nil) and not Part.Get('thought',False) then
+      Response.Content := Response.Content+Part.Get('text','');
   end;
 end;
 
-function TOpenAICompatibleBackend.AskChatCompletions(const Messages: array of TLLMMessage): TLLMResponse;
-var
-  url, body, resp: string;
-  req, respjson: TJSONObject;
-  arr: TJSONArray;
-  info: TLLMModelInfo;
+function TProviderLLMClient.Generate(const Messages: array of TLLMMessage;
+  Format: TLLMOutputFormat): TLLMResponse;
+var Request, Obj, Usage: TJSONObject; Raw, ErrorField: TJSONData;
+    URL, ModelName, Reply: string; NativeJSON: Boolean;
 begin
-  url := GetCompletionsUrl;
-  info := GetModelInfo(FModel);
-  req := TJSONObject.Create;
+  Result := Default(TLLMResponse);
+  NativeJSON := (Format = lofJSON) and FNativeJSON;
+  Request := TJSONObject.Create;
   try
-    req.Add('model', FModel);
-    arr := MessagesToJSONArray(Messages);
-    req.Add('messages', arr);
-    req.Add('stream', False);
-    if PreferFastResponse then
+    case FProtocol of
+      appOpenAIChat:
+        begin
+          URL := FDefinition.BaseURL+'/chat/completions';
+          Request.Add('model',FModel);
+          Request.Add('messages',MessagesToJSONArray(Messages));
+          Request.Add('stream',False);
+          if NativeJSON then Request.Add('response_format',TJSONObject.Create(['type','json_object']));
+        end;
+      appOpenAIResponses:
+        begin
+          URL := FDefinition.BaseURL+'/responses';
+          Request.Add('model',FModel);
+          Request.Add('input',MessagesToJSONArray(Messages));
+          Request.Add('store',False);
+          if NativeJSON then Request.Add('text',TJSONObject.Create(['format',TJSONObject.Create(['type','json_object'])]));
+        end;
+      appGemini:
+        begin
+          ModelName := FModel;
+          if ModelName.StartsWith('models/') then Delete(ModelName,1,7);
+          URL := FDefinition.BaseURL+'/models/'+HTTPEncode(ModelName)+':generateContent';
+          BuildGeminiInput(Request,Messages);
+          if NativeJSON then Request.Add('generationConfig',TJSONObject.Create(['responseMimeType','application/json']));
+        end;
+    end;
+    if PreferFastResponse and FDefinition.IsBuiltin then
     begin
       if (FProvider = 'OpenAI') and
-         ((FModel = 'gpt-6-luna') or (FModel = 'gpt-6.1-terra')) then
-        req.Add('reasoning_effort', 'none')
-      else if (FProvider = 'DeepSeek') and (FModel = 'deepseek-flash') then
-        req.Add('thinking', TJSONObject.Create(['type', 'disabled']));
-    end;
-    // Only request json_object mode when the model supports it AND the prompt
-    // actually mentions JSON — APIs (e.g. DeepSeek) reject the combination otherwise.
-    if info.SupportsStructOutput and MessagesContainWord(Messages, 'json') then
-      req.Add('response_format', TJSONObject.Create(['type', 'json_object']));
-    body := req.AsJSON;
-  finally
-    req.Free;
-  end;
-  try
-    resp := HttpPostJson(url, body, []);
-    respjson := TJSONObject(GetJSON(resp));
-    try
-      ParseCompletionsResponse(respjson, Result);
-    finally
-      respjson.Free;
-    end;
-  except
-    on E: Exception do
-      raise;
-  end;
-end;
-
-{ TOpenAIBackend }
-
-constructor TOpenAIBackend.Create(const AModel, AApiKey: string; ATimeout: Integer = 60000);
-begin
-  inherited Create(AModel, AApiKey, ATimeout);
-  FProvider := 'OpenAI';
-end;
-
-function TOpenAIBackend.GetCompletionsUrl: string;
-begin
-  Result := 'https://api.openai.com/v1/chat/completions';
-end;
-
-{ TDeepSeekBackend }
-
-constructor TDeepSeekBackend.Create(const AModel, AApiKey: string; ATimeout: Integer = 60000);
-begin
-  inherited Create(AModel, AApiKey, ATimeout);
-  FProvider := 'DeepSeek';
-end;
-
-function TDeepSeekBackend.GetCompletionsUrl: string;
-begin
-  Result := 'https://api.deepseek.com/v1/chat/completions';
-end;
-
-procedure TDeepSeekBackend.ParseCompletionsResponse(const JsonResponse: TJSONObject; out Response: TLLMResponse);
-var
-  choices: TJSONArray;
-  msg: TJSONObject;
-begin
-  inherited ParseCompletionsResponse(JsonResponse, Response);
-  if JsonResponse.Find('choices') <> nil then
-  begin
-    choices := TJSONArray(JsonResponse.Arrays['choices']);
-    if (choices.Count > 0) and (choices.Objects[0].Find('message') <> nil) then
-    begin
-      msg := TJSONObject(choices.Objects[0].Objects['message']);
-      if msg.Find('reasoning_content') <> nil then
-        Response.Reasoning := msg.Get('reasoning_content', '');
-    end;
-  end;
-end;
-
-{ TGoogleBackend }
-
-constructor TGoogleBackend.Create(const AModel, AApiKey: string; ATimeout: Integer = 60000);
-begin
-  inherited Create(AModel, AApiKey, ATimeout);
-  FProvider := 'Google';
-end;
-
-procedure TGoogleBackend.ParseUsage(const JsonResponse: TJSONObject; out Usage: TLLMUsage);
-var
-  usageObj: TJSONObject;
-begin
-  ClearUsage(Usage);
-  if (JsonResponse = nil) or (JsonResponse.Find('usageMetadata') = nil) then
-    Exit;
-
-  usageObj := JsonResponse.Objects['usageMetadata'];
-  Usage.PromptTokens := usageObj.Get('promptTokenCount', 0);
-  Usage.CompletionTokens := usageObj.Get('candidatesTokenCount', 0);
-  if Usage.CompletionTokens = 0 then
-    Usage.CompletionTokens := usageObj.Get('outputTokenCount', 0);
-  Usage.TotalTokens := usageObj.Get('totalTokenCount', 0);
-  if Usage.TotalTokens = 0 then
-    Usage.TotalTokens := Usage.PromptTokens + Usage.CompletionTokens;
-end;
-
-function TGoogleBackend.HttpPostJson(const Url, JsonBody: string; const ExtraHeaders: array of string): string;
-var
-  client: TFPHTTPClient;
-  i: Integer;
-  stream: TStringStream;
-  responseStream: TStringStream;
-  postUrl: string;
-begin
-  // Ensure SSL is initialized (thread-safe)
-  EnsureSSLInitialized;
-  client := TIBibliaHTTPSClient.Create(nil);
-  client.IOTimeout := FTimeout;
-  client.ConnectTimeout := FTimeout;
-  stream := TStringStream.Create(JsonBody);
-  responseStream := TStringStream.Create('');
-  postUrl := Url;
-  if FApiKey <> '' then
-    postUrl := Url + '?key=' + FApiKey;
-  try
-    client.AddHeader('Content-Type', 'application/json');
-    for i := 0 to High(ExtraHeaders) do
-      if ExtraHeaders[i] <> '' then
-        client.AddHeader(ExtraHeaders[i], '');
-    stream.Position := 0;
-    client.RequestBody := stream;
-    client.Post(postUrl, responseStream);
-    responseStream.Position := 0;
-    Result := responseStream.DataString;
-  finally
-    stream.Free;
-    responseStream.Free;
-    client.Free;
-  end;
-end;
-
-function TGoogleBackend.AskChatCompletions(const Messages: array of TLLMMessage): TLLMResponse;
-var
-  url, body, resp, combinedContent: string;
-  req, respjson, genConfig, part, content: TJSONObject;
-  contents, parts: TJSONArray;
-  info: TLLMModelInfo;
-  i: Integer;
-  candidates: TJSONArray;
-begin
-  url := 'https://generativelanguage.googleapis.com/v1beta/models/' + FModel + ':generateContent';
-  info := GetModelInfo(FModel);
-  req := TJSONObject.Create;
-  try
-    contents := TJSONArray.Create;
-    content := TJSONObject.Create;
-    parts := TJSONArray.Create;
-    combinedContent := '';
-    for i := 0 to High(Messages) do
-    begin
-      if combinedContent <> '' then
-        combinedContent := combinedContent + #13#10;
-      combinedContent := combinedContent + Messages[i].Content;
-    end;
-    part := TJSONObject.Create;
-    part.Add('text', combinedContent);
-    parts.Add(part);
-    content.Add('parts', parts);
-    contents.Add(content);
-    req.Add('contents', contents);
-
-    genConfig := TJSONObject.Create;
-    if info.SupportsStructOutput then
-      genConfig.Add('response_mime_type', 'application/json');
-    req.Add('generationConfig', genConfig);
-
-    body := req.AsJSON;
-  finally
-    req.Free;
-  end;
-  try
-    resp := HttpPostJson(url, body, []);
-    respjson := TJSONObject(GetJSON(resp));
-    try
-      if respjson.Find('candidates') <> nil then
+        ((FModel = 'gpt-6-luna') or (FModel = 'gpt-6.1-terra')) then
       begin
-        candidates := TJSONArray(respjson.Arrays['candidates']);
-        if (candidates.Count > 0) and (candidates.Objects[0].Find('content') <> nil) then
-        begin
-          content := TJSONObject(candidates.Objects[0].Objects['content']);
-          if content.Find('parts') <> nil then
-          begin
-            parts := TJSONArray(content.Arrays['parts']);
-            if (parts.Count > 0) and (parts.Objects[0].Find('text') <> nil) then
-              Result.Content := parts.Objects[0].Get('text', '')
-            else
-              raise Exception.Create('Google API: no text in parts: ' + respjson.AsJSON);
-          end
-          else
-            raise Exception.Create('Google API: no parts in content: ' + respjson.AsJSON);
-        end
+        if FProtocol = appOpenAIResponses then
+          Request.Add('reasoning', TJSONObject.Create(['effort', 'none']))
         else
-          raise Exception.Create('Google API: empty candidates: ' + respjson.AsJSON);
+          Request.Add('reasoning_effort', 'none');
       end
-      else
-      begin
-        if respjson.Find('error') <> nil then
-          raise Exception.Create('Google API error: ' + respjson.Objects['error'].Get('message', respjson.AsJSON))
-        else
-          raise Exception.Create('Google API unexpected response: ' + respjson.AsJSON);
-      end;
-      Result.Reasoning := '';
-      ParseUsage(respjson, Result.Usage);
-    finally
-      respjson.Free;
+      else if (FProvider = 'DeepSeek') and (FModel = 'deepseek-flash') then
+        Request.Add('thinking', TJSONObject.Create(['type', 'disabled']));
     end;
+    Reply := HttpPostJson(URL,Request.AsJSON,[]);
+  finally Request.Free end;
+
+  try
+    Raw := GetJSON(Reply);
   except
-    on E: Exception do
-      raise;
+    on E: EJSONParser do raise EConvertError.Create(SAIInvalidResponse);
   end;
+  try
+    if not (Raw is TJSONObject) then raise EConvertError.Create(SAIInvalidResponse);
+    Obj := TJSONObject(Raw);
+    ErrorField := Obj.Find('error');
+    if Assigned(ErrorField) and (ErrorField.JSONType <> jtNull) then
+      raise EConvertError.Create(SAIProviderError);
+    case FProtocol of
+      appOpenAIChat: ParseChat(Obj,Result);
+      appOpenAIResponses: ParseResponses(Obj,Result);
+      appGemini: ParseGemini(Obj,Result);
+    end;
+    if Trim(Result.Content) = '' then raise EConvertError.Create(SAINoUsableText);
+    if FProtocol = appGemini then Usage := ObjectField(Obj,'usageMetadata')
+    else Usage := ObjectField(Obj,'usage');
+    if Usage = nil then Exit;
+    case FProtocol of
+      appOpenAIChat:
+        begin
+          Result.Usage.PromptTokens := Usage.Get('prompt_tokens',0);
+          Result.Usage.CompletionTokens := Usage.Get('completion_tokens',0);
+          Result.Usage.TotalTokens := Usage.Get('total_tokens',0);
+        end;
+      appOpenAIResponses:
+        begin
+          Result.Usage.PromptTokens := Usage.Get('input_tokens',0);
+          Result.Usage.CompletionTokens := Usage.Get('output_tokens',0);
+          Result.Usage.TotalTokens := Usage.Get('total_tokens',0);
+        end;
+      appGemini:
+        begin
+          Result.Usage.PromptTokens := Usage.Get('promptTokenCount',0);
+          Result.Usage.CompletionTokens := Usage.Get('candidatesTokenCount',0)+Usage.Get('thoughtsTokenCount',0);
+          if Result.Usage.CompletionTokens = 0 then
+            Result.Usage.CompletionTokens := Usage.Get('outputTokenCount',0);
+          Result.Usage.TotalTokens := Usage.Get('totalTokenCount',0);
+        end;
+    end;
+    if Result.Usage.TotalTokens = 0 then
+      Result.Usage.TotalTokens := Result.Usage.PromptTokens + Result.Usage.CompletionTokens;
+  finally Raw.Free end;
 end;
 
 end.

@@ -19,6 +19,8 @@ uses
   ai_credential_flow_test,
   ai_global_settings_test,
   ai_effective_settings_test,
+  ai_generation_transport_test,
+  ai_model_discovery_test,
   llm_options_form_test,
   flow_examples_form_test,
   project_patch_applier_test,

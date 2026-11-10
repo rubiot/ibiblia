@@ -7,7 +7,8 @@ interface
 uses
   ui_style, Classes, SysUtils, LResources, Forms, Controls, Graphics, Dialogs,
   StdCtrls, ExtCtrls, ComCtrls, Project, llmclient, ai_flows, ai_flow_config,
-  ai_credential_store, ai_settings_types, ai_global_settings, ai_effective_settings
+  ai_credential_store, ai_settings_types, ai_global_settings, ai_effective_settings,
+  ai_providers, ai_options_worker
   {$IFDEF WINDOWS}, Windows{$ENDIF};
 
 type
@@ -59,9 +60,10 @@ type
     lblGlobalDescription: TLabel;
     lblGlobalModel: TLabel;
     cbGlobalModel: TComboBox;
-    leGlobalOpenAI: TLabeledEdit;
-    leGlobalDeepSeek: TLabeledEdit;
-    leGlobalGoogle: TLabeledEdit;
+    leGlobalKey: TLabeledEdit;
+    cbGlobalProvider, cbProjectProvider: TComboBox;
+    lblGlobalProvider, lblProjectProvider, lblConnection, lblCatalog: TLabel;
+    btnNewProvider, btnEditProvider, btnRemoveProvider, btnModels, btnPortal: TButton;
     leGlobalMaxParallel: TLabeledEdit;
     leGlobalMaxRetries: TLabeledEdit;
     gbGlobalAdvanced: TGroupBox;
@@ -96,10 +98,39 @@ type
     FLoadingSettings: Boolean;
     FInheritControls: array[TAICommonSetting] of TCheckBox;
     FSourceLabels: array[TAICommonSetting] of TLabel;
-    FGlobalKeyEdits: array[0..2] of TLabeledEdit;
-    FLoadedGlobalKeys: array[0..2] of string;
+    FShownGlobalProvider, FShownGlobalKey: string;
+    FProviderIds: TStringList;
+    FTimer: TTimer;
+    FCatalogTask, FTestTask: IAIOptionsTask;
+    FCatalogContext, FTestContext: TAIResolvedConnection;
+    FContextPage: TTabSheet;
+    FHaveCatalogContext, FAutoPending, FDialogOpen: Boolean;
+    FCatalogSource, FPortal: string;
+    FFlowKeyBindings, FKeyErrors: array[TAICredentialScope] of string;
     FFlowTabs: array of TFlowTabControls;
     FLoadedApiKeys: array[TAICredentialScope] of string;
+    function ActiveFlowIndex: Integer;
+    function ActiveModelControl: TComboBox;
+    function ProviderId(Combo: TComboBox): string;
+    procedure FillProviders(Combo: TComboBox; const Selected: string; InheritedChoice: Boolean);
+    procedure ReloadProviderChoices(const GlobalId: string);
+    procedure LoadGlobalKey;
+    procedure ProviderChanged(Sender: TObject);
+    procedure ManageProvider(Sender: TObject);
+    procedure OpenPortal(Sender: TObject);
+    procedure CheckModels(Sender: TObject);
+    procedure RefreshCatalog(Force: Boolean);
+    procedure PollTasks(Sender: TObject);
+    procedure OptionsShown(Sender: TObject);
+    procedure OptionsHidden(Sender: TObject);
+    procedure FlowFieldsChanged(Sender: TObject);
+    procedure KeyExit(Sender: TObject);
+    function CurrentProvider: string;
+    function FlowProviderId(Index: Integer): string;
+    function ProviderName(const Id: string): string;
+    procedure ShowModelNames(Names: TStrings);
+    procedure ShowConnection;
+
     procedure LoadGlobalSettings;
     procedure CaptureGlobalSettings;
     procedure CaptureProjectSettings;
@@ -154,6 +185,8 @@ type
     function GetFlowTabByFlowId(const AFlowId: string): TFlowTabControls;
     function GetFlowTabIndexByFlowId(const AFlowId: string): Integer;
   public
+    function DraftConnection(RequireModel: Boolean = True): TAIResolvedConnection;
+    procedure ValidateCredentialBindings;
     procedure SetProject(AProject: TProject; const AGlobalFileName: string = '';
       const AStore: IAICredentialStore = nil);
   public
@@ -224,12 +257,12 @@ resourcestring
 implementation
 
 uses
-  ai_association_flow, ai_translation_flow, FormFlowExamples;
+  ai_association_flow, ai_translation_flow, FormFlowExamples, form_ai_provider,
+  ai_model_discovery, LCLIntf;
 
 { TFrmLLMOptions }
 
-const
-  GlobalCredentialProviders: array[0..2] of string = ('OpenAI', 'DeepSeek', 'Google');
+{$I formllmoptions_provider.inc}
 
 function TFrmLLMOptions.SettingControl(Setting: TAICommonSetting;
   Global: Boolean): TWinControl;
@@ -237,6 +270,7 @@ begin
   Result := nil;
   if Global then
     case Setting of
+      aisProvider: Result := cbGlobalProvider;
       aisModel: Result := cbGlobalModel;
       aisMaxParallel: Result := leGlobalMaxParallel;
       aisMaxRetries: Result := leGlobalMaxRetries;
@@ -245,6 +279,7 @@ begin
     end
   else
     case Setting of
+      aisProvider: Result := cbProjectProvider;
       aisModel: Result := cbModel;
       aisMaxParallel: Result := leMaxParallel;
       aisMaxRetries: Result := leMaxRetries;
@@ -258,6 +293,7 @@ function TFrmLLMOptions.ReadSettingText(Setting: TAICommonSetting;
 var Control: TWinControl;
 begin
   Control := SettingControl(Setting, Global);
+  if Setting = aisProvider then Exit(ProviderId(TComboBox(Control)));
   if Control is TComboBox then Result := TComboBox(Control).Text
   else Result := TLabeledEdit(Control).Text;
 end;
@@ -267,6 +303,12 @@ procedure TFrmLLMOptions.WriteSettingText(Setting: TAICommonSetting;
 var Control: TWinControl;
 begin
   Control := SettingControl(Setting, Global);
+  if Setting = aisProvider then
+  begin
+    if (TComboBox(Control).Items.Count = 0) or not SameText(ProviderId(TComboBox(Control)),Value) then
+      FillProviders(TComboBox(Control), Value, False);
+    Exit
+  end;
   if Control is TComboBox then
   begin
     if TComboBox(Control).Text <> Value then TComboBox(Control).Text := Value;
@@ -275,54 +317,40 @@ begin
 end;
 
 procedure TFrmLLMOptions.LoadGlobalSettings;
-var
-  Setting: TAICommonSetting;
-  I: Integer;
-  Secret, ErrorMessage, Value: string;
+var Setting: TAICommonSetting; Value: string;
 begin
   for Setting in TAICommonSetting do
   begin
     Value := FGlobalSettings.ReadValue(Setting);
-    if Value = '' then Value := AISettingDefault(Setting);
-    WriteSettingText(Setting, True, Value);
-  end;
-  for I := 0 to High(FGlobalKeyEdits) do
-  begin
-    if FGlobalSettings.TryResolveCredential(GlobalCredentialProviders[I],
-      Secret, ErrorMessage) then
+    if Setting = aisProvider then
     begin
-      FGlobalKeyEdits[I].EditLabel.Caption := GlobalCredentialProviders[I] + ' - ' + rsLabelApiKey;
-      FGlobalKeyEdits[I].Hint := rsGlobalKeyHint;
+      if Value = '' then Value := AIProviderForModel(cbGlobalModel.Text);
+      if (Value = '') and (cbGlobalModel.Text = '') then Value := 'OpenAI';
+      FillProviders(cbGlobalProvider, Value, False);
     end
-    else
-    begin
-      FGlobalKeyEdits[I].EditLabel.Caption := GlobalCredentialProviders[I] + ' - ' + rsMissingApiKey;
-      FGlobalKeyEdits[I].Hint := ErrorMessage;
+    else begin
+      if Value = '' then Value := AISettingDefault(Setting);
+      WriteSettingText(Setting, True, Value);
     end;
-    FLoadedGlobalKeys[I] := Secret;
-    FGlobalKeyEdits[I].Text := Secret;
   end;
+  LoadGlobalKey;
 end;
 
 procedure TFrmLLMOptions.CaptureGlobalSettings;
-var Setting: TAICommonSetting; I: Integer;
+var Setting: TAICommonSetting;
 begin
   if not Assigned(FGlobalSettings) then Exit;
   for Setting in TAICommonSetting do
     FGlobalSettings.SetValue(Setting, ReadSettingText(Setting, True));
-  for I := 0 to High(FGlobalKeyEdits) do
-    if Trim(FGlobalKeyEdits[I].Text) <> FLoadedGlobalKeys[I] then
-    begin
-      FGlobalSettings.StageCredential(GlobalCredentialProviders[I],
-        FGlobalKeyEdits[I].Text);
-      FLoadedGlobalKeys[I] := Trim(FGlobalKeyEdits[I].Text);
-      FGlobalKeyEdits[I].EditLabel.Caption := GlobalCredentialProviders[I] + ' - ' + rsLabelApiKey;
-      FGlobalKeyEdits[I].Hint := rsGlobalKeyHint;
-    end;
+  if (FShownGlobalProvider <> '') and (Trim(leGlobalKey.Text) <> FShownGlobalKey) then
+  begin
+    FGlobalSettings.StageCredential(FShownGlobalProvider, leGlobalKey.Text);
+    FShownGlobalKey := Trim(leGlobalKey.Text);
+  end;
 end;
 
 procedure TFrmLLMOptions.CaptureProjectSettings;
-var Setting: TAICommonSetting; Model: string;
+var Setting: TAICommonSetting;
 begin
   if not Assigned(FProject) then Exit;
   for Setting in TAICommonSetting do
@@ -334,17 +362,15 @@ begin
     FProjectSettings.ApiKey := Trim(leApiKey.Text);
     FProjectSettings.ApiKeyConfigured := FProjectSettings.ApiKey <> '';
     FProjectSettings.ApiKeyError := '';
-    Model := FProjectSettings.Values[aisModel];
-    if FProjectSettings.Inherit[aisModel] then
-      Model := FGlobalSettings.ReadValue(aisModel);
-    FProjectSettings.ApiKeyProvider := AIProviderForModel(Model);
+    FProjectSettings.ApiKeyProvider := ProviderId(cbProjectProvider);
   end;
 end;
 
 procedure TFrmLLMOptions.RefreshProjectSettings;
 var
   Setting: TAICommonSetting;
-  Provider, Model, Value: string;
+  Provider, Value: string;
+  Definition: TAIProviderDefinition;
   WasLoading: Boolean;
 begin
   if not Assigned(FProject) or not Assigned(FGlobalSettings) then Exit;
@@ -368,29 +394,40 @@ begin
       end
       else
       begin
-        WriteSettingText(Setting, False, FProjectSettings.Values[Setting]);
+        Value := FProjectSettings.Values[Setting];
+        if (Setting = aisProvider) and (Value = '') then Value := AIProviderForModel(cbModel.Text);
+        WriteSettingText(Setting, False, Value);
         FSourceLabels[Setting].Caption := rsUsingProject;
       end;
     end;
     chkInheritKey.Checked := FProjectSettings.InheritApiKey;
     leApiKey.Enabled := not FProjectSettings.InheritApiKey;
-    Model := ReadSettingText(aisModel, False);
-    Provider := AIProviderForModel(Model);
+    Provider := ProviderId(cbProjectProvider);
     if FProjectSettings.InheritApiKey then
     begin
       leApiKey.Text := '';
       leApiKey.EditLabel.Caption := rsLabelApiKey;
-      lblKeySource.Caption := Format(rsGlobalKeySource, [Provider]);
+      lblKeySource.Caption := Format(rsGlobalKeySource, [ProviderName(Provider)]);
       if Provider = '' then
       begin
         leApiKey.Hint := rsChooseModelForKey;
         lblKeySource.Caption := rsChooseModelForKey;
       end
+      else if not FGlobalSettings.TryGetProvider(Provider, Definition) then
+      begin
+        leApiKey.Hint := ProviderName(Provider);
+        lblKeySource.Caption := leApiKey.Hint;
+      end
       else if FGlobalSettings.HasCredential(Provider) then
-        leApiKey.Hint := Format(rsKeyConfigured, [Provider])
+        leApiKey.Hint := Format(rsKeyConfigured, [ProviderName(Provider)])
+      else if not Definition.IsBuiltin then
+      begin
+        leApiKey.Hint := rsOptionalNoKey;
+        lblKeySource.Caption := Format(rsEffectiveKey, [rsOptionalNoKey]);
+      end
       else
       begin
-        leApiKey.Hint := Format(rsKeyNotConfigured, [Provider]);
+        leApiKey.Hint := Format(rsKeyNotConfigured, [ProviderName(Provider)]);
         lblKeySource.Caption := leApiKey.Hint;
       end;
     end
@@ -436,6 +473,7 @@ begin
     FProjectSettings.Inherit[Setting] := FInheritControls[Setting].Checked;
   end;
   FProjectSettings.InheritApiKey := chkInheritKey.Checked;
+  FAutoPending := True;
   RefreshProjectSettings;
   UpdateTestEnabled;
 end;
@@ -447,6 +485,7 @@ begin
   CaptureProjectSettings;
   for Setting in TAICommonSetting do FProjectSettings.Inherit[Setting] := True;
   FProjectSettings.InheritApiKey := True;
+  FAutoPending := True;
   RefreshProjectSettings;
   UpdateTestEnabled;
 end;
@@ -472,13 +511,14 @@ begin
     if Connection.ApiKey = '' then CredentialPreview := rsNoKeyToCopy
     else CredentialPreview := Format(rsMaskedKey, [Connection.Provider]);
     Preview := rsCopyGlobalPreview + LineEnding + LineEnding +
-      rsLabelModel + ': ' + Common.Model + LineEnding + CredentialPreview + LineEnding +
+      rsProvider + ': ' + ProviderName(Common.Provider) + LineEnding + rsLabelModel + ': ' + Common.Model + LineEnding + CredentialPreview + LineEnding +
       rsLabelMaxParallel + ': ' + IntToStr(Common.MaxParallel) + LineEnding +
       rsLabelMaxRetries + ': ' + IntToStr(Common.MaxRetries) + LineEnding +
       rsRetryDelay + ': ' + IntToStr(Common.RetryDelay) + LineEnding +
       rsAutoSave + ': ' + IntToStr(Common.AutoSaveInterval) + LineEnding + LineEnding +
       rsCopyGlobalStaged;
     if MessageDlg(rsCopyGlobalTitle, Preview, mtConfirmation, [mbYes, mbNo], 0) <> mrYes then Exit;
+    FGlobalSettings.SetValue(aisProvider, Common.Provider);
     FGlobalSettings.SetValue(aisModel, Common.Model);
     FGlobalSettings.SetValue(aisMaxParallel, IntToStr(Common.MaxParallel));
     FGlobalSettings.SetValue(aisMaxRetries, IntToStr(Common.MaxRetries));
@@ -505,6 +545,13 @@ begin
   tsProject.Caption := rsProjectTab;
   lblGlobalDescription.Caption := rsGlobalDescription;
   lblProjectDescription.Caption := rsProjectDescription;
+  lblGlobalProvider.Caption := rsProvider;
+  lblProjectProvider.Caption := rsProvider;
+  btnNewProvider.Caption := rsNewProvider;
+  btnEditProvider.Caption := rsEditProvider;
+  btnRemoveProvider.Caption := rsRemoveProvider;
+  btnPortal.Caption := rsKeyPortal;
+  btnModels.Caption := rsRefreshModels;
   LabelModel.Caption := rsLabelModel;
   lblGlobalModel.Caption := rsLabelModel;
   leApiKey.EditLabel.Caption := rsLocalApiKey;
@@ -546,10 +593,18 @@ end;
 procedure TFrmLLMOptions.FormCreate(Sender: TObject);
 var
   Setting: TAICommonSetting;
-  I: Integer;
 begin
   ApplyFormStyle(Self);
   FLoadingSettings := True;
+  FProviderIds := TStringList.Create;
+  FTimer := TTimer.Create(Self);
+  FTimer.Enabled := False;
+  FTimer.Interval := 175;
+  FTimer.OnTimer := @PollTasks;
+  OnShow := @OptionsShown;
+  OnHide := @OptionsHidden;
+  FInheritControls[aisProvider] := chkInheritModel;
+  FSourceLabels[aisProvider] := lblModelSource;
   FInheritControls[aisModel] := chkInheritModel;
   FInheritControls[aisMaxParallel] := chkInheritParallel;
   FInheritControls[aisMaxRetries] := chkInheritRetries;
@@ -560,9 +615,13 @@ begin
   FSourceLabels[aisMaxRetries] := lblRetriesSource;
   FSourceLabels[aisRetryDelay] := lblRetryDelaySource;
   FSourceLabels[aisAutoSaveInterval] := lblAutoSaveSource;
-  FGlobalKeyEdits[0] := leGlobalOpenAI;
-  FGlobalKeyEdits[1] := leGlobalDeepSeek;
-  FGlobalKeyEdits[2] := leGlobalGoogle;
+  cbGlobalProvider.OnChange := @ProviderChanged;
+  cbProjectProvider.OnChange := @ProviderChanged;
+  btnModels.OnClick := @CheckModels;
+  btnPortal.OnClick := @OpenPortal;
+  btnNewProvider.OnClick := @ManageProvider;
+  btnEditProvider.OnClick := @ManageProvider;
+  btnRemoveProvider.OnClick := @ManageProvider;
   ReloadModelRegistry;
   FillSupportedModelNames(cbModel.Items);
   FillSupportedModelNames(cbGlobalModel.Items);
@@ -585,13 +644,11 @@ begin
   leGlobalMaxRetries.OnChange := @OnGlobalFieldsChanged;
   leGlobalRetryDelay.OnChange := @OnGlobalFieldsChanged;
   leGlobalAutoSave.OnChange := @OnGlobalFieldsChanged;
-  for I := 0 to High(FGlobalKeyEdits) do
-  begin
-    FGlobalKeyEdits[I].PasswordChar := '*';
-    FGlobalKeyEdits[I].OnChange := @OnGlobalFieldsChanged;
-    FGlobalKeyEdits[I].Hint := rsGlobalKeyHint;
-    FGlobalKeyEdits[I].ShowHint := True;
-  end;
+  leGlobalKey.PasswordChar := '*';
+  leGlobalKey.OnChange := @OnGlobalFieldsChanged;
+  leGlobalKey.OnExit := @KeyExit;
+  leApiKey.OnExit := @KeyExit;
+  leGlobalKey.ShowHint := True;
   pcFlows.OnChange := @OnSettingsPageChanged;
   InitializeFlowTabs;
   RefreshLocalizedCaptions;
@@ -607,7 +664,10 @@ begin
     for Setting in TAICommonSetting do Values[Setting] := FGlobalSettings.ReadValue(Setting);
     ValidateAISettingValues(Values);
     if Assigned(FProject) then
+    begin
       ResolveCommonAISettings(FProjectSettings, FGlobalSettings);
+      ValidateCredentialBindings;
+    end;
     FGlobalSettings.Save;
     SaveToProject;
     ModalResult := mrOK;
@@ -618,71 +678,23 @@ begin
 end;
 
 procedure TFrmLLMOptions.btnTestClick(Sender: TObject);
-var
-  client: TBaseLLMClient;
-  resp: TLLMResponse;
-  testPrompt: string;
-  msgs: array[0..1] of TLLMMessage;
-  oldCursor: TCursor;
-  Draft: TAIProjectAISettings;
-  Connection: TAIResolvedConnection;
-  Setting: TAICommonSetting;
 begin
-  testPrompt := rsFallbackTestPrompt;
-  oldCursor := Screen.Cursor;
-  Screen.Cursor := crHourGlass;
-  btnTest.Enabled := False;
   try
-    Application.ProcessMessages;
-    CaptureGlobalSettings;
-    CaptureProjectSettings;
-    Draft := FProjectSettings;
-    if not Assigned(FProject) or (pcFlows.ActivePage = tsGlobal) then
-    begin
-      Draft := Default(TAIProjectAISettings);
-      for Setting in TAICommonSetting do Draft.Inherit[Setting] := True;
-      Draft.InheritApiKey := True;
-    end;
-    Connection := ResolveAIConnection(Draft, FGlobalSettings);
-    client := CreateBackend(Connection.Provider, Connection.Model, Connection.ApiKey);
-    try
-      msgs[0].Role := 'system';
-      msgs[0].Content := rsSystemPrompt;
-      msgs[1].Role := 'user';
-      msgs[1].Content := testPrompt;
-      resp := client.AskChatCompletions(msgs);
-      if Pos('error', LowerCase(resp.Content)) > 0 then
-        MessageDlg(rsTestResultTitle, Copy(resp.Content, 1, 1000), mtError, [mbOK], 0)
-      else
-        MessageDlg(rsTestResultTitle, Copy(resp.Content, 1, 1000), mtInformation, [mbOK], 0);
-    finally
-      client.Free;
-    end;
+    FTestContext := DraftConnection;
+    FTestTask := StartAIOptionsTask(aoTestConnection, FTestContext);
+    btnTest.Enabled := False;
+    lblConnection.Caption := rsTesting;
+    FTimer.Enabled := True;
   except
-    on E: Exception do
-      MessageDlg(rsTestFailedTitle, E.Message, mtError, [mbOK], 0);
+    on E: Exception do MessageDlg(rsTestFailedTitle, E.Message, mtError, [mbOK], 0);
   end;
-  Screen.Cursor := oldCursor;
-  UpdateTestEnabled;
 end;
 
 procedure TFrmLLMOptions.UpdateTestEnabled;
 begin
-  if not Assigned(FGlobalSettings) then
-  begin
-    btnTest.Enabled := False;
-    Exit;
-  end;
-  if not Assigned(FProject) or (pcFlows.ActivePage = tsGlobal) then
-  begin
-    btnTest.Caption := rsGlobalTest;
-    btnTest.Enabled := Trim(cbGlobalModel.Text) <> '';
-  end
-  else
-  begin
-    btnTest.Caption := rsProjectTest;
-    btnTest.Enabled := Trim(cbModel.Text) <> '';
-  end;
+  if FLoadingSettings or not Assigned(FGlobalSettings) then Exit;
+  ShowConnection;
+  RefreshCatalog(False);
 end;
 
 procedure TFrmLLMOptions.OnFieldsChanged(Sender: TObject);
@@ -695,6 +707,7 @@ end;
 
 procedure TFrmLLMOptions.OnSettingsPageChanged(Sender: TObject);
 begin
+  FAutoPending := True;
   UpdateTestEnabled;
 end;
 
@@ -713,7 +726,16 @@ begin
     Edit.Hint := ErrorMessage;
   end;
   Edit.ShowHint := True;
+  FKeyErrors[Scope] := ErrorMessage;
   FLoadedApiKeys[Scope] := Result;
+  FFlowKeyBindings[Scope] := '';
+  if Result <> '' then
+    try
+      FFlowKeyBindings[Scope] := ProjectCredentialProvider(FProject.AIConfig,
+        Scope, FProjectSettings.Values[aisModel]);
+    except
+      on E: EAICredentialError do FKeyErrors[Scope] := E.Message;
+    end;
 end;
 
 procedure TFrmLLMOptions.SaveCredential(Scope: TAICredentialScope;
@@ -721,7 +743,10 @@ procedure TFrmLLMOptions.SaveCredential(Scope: TAICredentialScope;
 begin
   { Opening options on another computer must not clear an unavailable reference. }
   if Trim(Edit.Text) <> FLoadedApiKeys[Scope] then
-    FProject.SetAIKey(Scope, Edit.Text);
+    FProject.SetAIKey(Scope, Edit.Text, FFlowKeyBindings[Scope])
+  else if (Trim(Edit.Text) <> '') and (FFlowKeyBindings[Scope] <> '') and
+    not SameText(FProject.GetInfo(AICredentialProviderKey(Scope)), FFlowKeyBindings[Scope]) then
+    FProject.SetInfo(AICredentialProviderKey(Scope), FFlowKeyBindings[Scope]);
 end;
 
 procedure TFrmLLMOptions.LoadFromProject;
@@ -876,6 +901,7 @@ begin
   TabControls.chkUseOverride := TCheckBox.Create(AParent);
   with TabControls.chkUseOverride do
   begin
+    Name := 'UseFlowConnection';
     Parent := AParent;
     Left := 16;
     Top := YPos;
@@ -911,6 +937,7 @@ begin
   TabControls.CbProvider := TComboBox.Create(TabControls.gbOverride);
   with TabControls.CbProvider do
   begin
+    Name := 'FlowProvider';
     Parent := TabControls.gbOverride;
     Left := 16;
     Top := 44;
@@ -921,7 +948,7 @@ begin
     ShowHint := True;
     Tag := TabIdx;
     OnChange := @OnFlowProviderChange;
-    FillSupportedProviders(Items);
+
   end;
 
   lbl := TLabel.Create(TabControls.gbOverride);
@@ -937,6 +964,7 @@ begin
   TabControls.CbModel := TComboBox.Create(TabControls.gbOverride);
   with TabControls.CbModel do
   begin
+    Name := 'FlowModel';
     Parent := TabControls.gbOverride;
     Left := 16;
     Top := 104;
@@ -945,12 +973,13 @@ begin
     Style := csDropDown;
     Hint := ai_association_flow.SConfigModelOverrideDescription;
     ShowHint := True;
-    FillSupportedModelNames(Items);
+    OnChange := @FlowFieldsChanged;
   end;
 
   TabControls.EditApiKey := TLabeledEdit.Create(TabControls.gbOverride);
   with TabControls.EditApiKey do
   begin
+    Name := 'FlowKey';
     Parent := TabControls.gbOverride;
     Left := 16;
     Top := 160;
@@ -961,6 +990,8 @@ begin
     LabelPosition := lpAbove;
     LabelSpacing := 3;
     PasswordChar := '*';
+    OnChange := @FlowFieldsChanged;
+    OnExit := @KeyExit;
     Hint := ai_association_flow.SConfigApiKeyOverrideDescription;
     ShowHint := True;
   end;
@@ -1220,52 +1251,18 @@ end;
 procedure TFrmLLMOptions.SetFlowProviderValues(TabIdx: Integer;
   const AProvider, AModel, AApiKey: string);
 begin
-  if (TabIdx < 0) or (TabIdx > High(FFlowTabs)) then Exit;
-
-  if Assigned(FFlowTabs[TabIdx].CbProvider) then
-    FFlowTabs[TabIdx].CbProvider.Text := AProvider;
-
-  if Assigned(FFlowTabs[TabIdx].CbModel) then
-  begin
-    FFlowTabs[TabIdx].CbModel.Items.BeginUpdate;
-    try
-      FFlowTabs[TabIdx].CbModel.Items.Clear;
-      FillSupportedModelNames(FFlowTabs[TabIdx].CbModel.Items, AProvider);
-    finally
-      FFlowTabs[TabIdx].CbModel.Items.EndUpdate;
-    end;
-    FFlowTabs[TabIdx].CbModel.Text := AModel;
-  end;
-
-  if Assigned(FFlowTabs[TabIdx].EditApiKey) then
-    FFlowTabs[TabIdx].EditApiKey.Text := AApiKey;
+  if (AProvider = '') and (AModel <> '') and not SameText(AModel, cbModel.Text) then
+    FillProviders(FFlowTabs[TabIdx].CbProvider, AIProviderForModel(AModel), True)
+  else FillProviders(FFlowTabs[TabIdx].CbProvider, AProvider, True);
+  FFlowTabs[TabIdx].CbModel.Text := AModel;
+  FFlowTabs[TabIdx].EditApiKey.Text := AApiKey;
 end;
 
 procedure TFrmLLMOptions.OnFlowProviderChange(Sender: TObject);
-var
-  cbProvider, LcbModel: TComboBox;
-  tabIdx: Integer;
-  provider: string;
 begin
-  if not (Sender is TComboBox) then Exit;
-  cbProvider := TComboBox(Sender);
-  tabIdx := cbProvider.Tag;
-  if (tabIdx < 0) or (tabIdx > High(FFlowTabs)) then Exit;
-
-  provider := cbProvider.Text;
-  LcbModel := FFlowTabs[tabIdx].CbModel;
-  if Assigned(LcbModel) then
-  begin
-    LcbModel.Items.BeginUpdate;
-    try
-      LcbModel.Items.Clear;
-      FillSupportedModelNames(LcbModel.Items, provider);
-      if LcbModel.Items.Count > 0 then
-        LcbModel.ItemIndex := 0;
-    finally
-      LcbModel.Items.EndUpdate;
-    end;
-  end;
+  if FLoadingSettings then Exit;
+  FAutoPending := True;
+  UpdateTestEnabled;
 end;
 
 procedure TFrmLLMOptions.LoadFlowConfig(const AFlowId: string);
@@ -1379,12 +1376,16 @@ procedure TFrmLLMOptions.SaveFlowConfig(const AFlowId: string);
 var
   tabControls: TFlowTabControls;
   tabIdx: Integer;
+  SelectedProvider: string;
 begin
   if not Assigned(FProject) then Exit;
 
   tabIdx := GetFlowTabIndexByFlowId(AFlowId);
   if tabIdx < 0 then Exit;
   tabControls := FFlowTabs[tabIdx];
+  SelectedProvider := ProviderId(tabControls.CbProvider);
+  if (SelectedProvider = AI_INHERIT_PROJECT_PROVIDER) and not tabControls.chkUseOverride.Checked
+    and (tabControls.CbModel.Text = '') and (tabControls.EditApiKey.Text = '') then SelectedProvider := '';
 
   FProject.SetInfo(
     GetFlowOverrideEnabledConfigKey(AFlowId),
@@ -1402,7 +1403,7 @@ begin
     FProject.SetInfo(AI_ASSOCIATION_CONFIG_KEY_USE_INDICES,
       BoolToStr(tabControls.ChkUseIndices.Checked, True));
     if Assigned(tabControls.CbProvider) then
-      FProject.SetInfo(AI_ASSOCIATION_CONFIG_KEY_PROVIDER, tabControls.CbProvider.Text);
+      FProject.SetInfo(AI_ASSOCIATION_CONFIG_KEY_PROVIDER, SelectedProvider);
     if Assigned(tabControls.CbModel) then
       FProject.SetInfo(AI_ASSOCIATION_CONFIG_KEY_MODEL, tabControls.CbModel.Text);
     if Assigned(tabControls.EditApiKey) then
@@ -1426,7 +1427,7 @@ begin
       FProject.SetInfo(AI_TRANSLATION_CONFIG_KEY_MARK_ADDED_WORDS,
         BoolToStr(tabControls.ChkMarkAddedWords.Checked, True));
     if Assigned(tabControls.CbProvider) then
-      FProject.SetInfo(AI_TRANSLATION_CONFIG_KEY_PROVIDER, tabControls.CbProvider.Text);
+      FProject.SetInfo(AI_TRANSLATION_CONFIG_KEY_PROVIDER, SelectedProvider);
     if Assigned(tabControls.CbModel) then
       FProject.SetInfo(AI_TRANSLATION_CONFIG_KEY_MODEL, tabControls.CbModel.Text);
     if Assigned(tabControls.EditApiKey) then
@@ -1458,6 +1459,8 @@ begin
   if not (Sender is TCheckBox) then Exit;
   chk := TCheckBox(Sender);
   UpdateFlowOverrideControls(chk.Tag);
+  FAutoPending := True;
+  UpdateTestEnabled;
 end;
 
 procedure TFrmLLMOptions.UpdateFlowOverrideControls(TabIdx: Integer);
@@ -1696,6 +1699,7 @@ procedure TFrmLLMOptions.SetProject(AProject: TProject;
   const AGlobalFileName: string; const AStore: IAICredentialStore);
 var Setting: TAICommonSetting; I: Integer;
 begin
+  OptionsHidden(nil);
   FProject := AProject;
   FLoadingSettings := True;
   try
@@ -1740,6 +1744,8 @@ end;
 
 destructor TFrmLLMOptions.Destroy;
 begin
+  OptionsHidden(nil);
+  FProviderIds.Free;
   FreeAndNil(FGlobalSettings);
   inherited Destroy;
 end;

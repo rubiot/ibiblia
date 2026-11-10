@@ -6,7 +6,7 @@ interface
 
 uses
   SysUtils, ai_settings_types, ai_global_settings, ai_credential_store,
-  project_config, ai_flows;
+  project_config, ai_flows, ai_providers;
 
 type
   TAIProjectAISettings = record
@@ -25,7 +25,9 @@ type
 
   TAIResolvedConnection = record
     Provider, Model, ApiKey: string;
-    ModelSource, CredentialSource: TAISettingSource;
+    Definition: TAIProviderDefinition;
+    UseResponses, UseNativeJSON: Boolean;
+    ProviderSource, ModelSource, CredentialSource: TAISettingSource;
   end;
 
 function ReadProjectAISettings(Config: TProjectConfig): TAIProjectAISettings;
@@ -36,6 +38,9 @@ function ResolveCommonAISettings(const Draft: TAIProjectAISettings;
   Global: TAIGlobalSettings): TAICommonSettings; overload;
 function ResolveCommonAISettings(Config: TProjectConfig;
   Global: TAIGlobalSettings = nil): TAICommonSettings; overload;
+function ResolveDraftAIConnection(const Draft: TAIProjectAISettings; Global: TAIGlobalSettings;
+  const FlowProvider, FlowModel, FlowKey, FlowKeyProvider: string;
+  RequireModel: Boolean = True): TAIResolvedConnection;
 function ResolveAIConnection(const Draft: TAIProjectAISettings;
   Global: TAIGlobalSettings): TAIResolvedConnection; overload;
 function ResolveAIConnection(Config: TProjectConfig; Global: TAIGlobalSettings = nil;
@@ -47,7 +52,7 @@ procedure MigrateLegacyAISettings(Config: TProjectConfig);
 
 implementation
 
-uses ai_flow_config, ai_association_flow;
+uses Classes, ai_flow_config, ai_association_flow, llmclient;
 
 resourcestring
   SAIConfigurationMissing = 'Configure the AI model and API key in LLM Options before processing.';
@@ -94,14 +99,17 @@ begin
     ExplicitProvider := Trim(Config.ReadString(Prefix + 'provider'));
     if ExplicitProvider <> '' then
     begin
+      if ExplicitProvider = AI_INHERIT_PROJECT_PROVIDER then Exit('');
       Result := CanonicalAIProvider(ExplicitProvider);
       if Result = '' then raise EAICredentialError.Create(SAIUnsupportedProvider);
       Exit;
     end;
     if Trim(Config.ReadString(Prefix + 'model')) <> '' then
-      Model := Config.ReadString(Prefix + 'model');
+      Exit(AIProviderForModel(Config.ReadString(Prefix + 'model')));
   end;
-  Result := AIProviderForModel(Model);
+  ExplicitProvider := ReadLocalValue(Config, aisProvider);
+  if ExplicitProvider <> '' then Result := CanonicalAIProvider(ExplicitProvider)
+  else Result := AIProviderForModel(Model);
 end;
 
 function ReadProjectAISettings(Config: TProjectConfig): TAIProjectAISettings;
@@ -116,6 +124,7 @@ begin
     if Flag = '' then Result.Inherit[Setting] := Result.Values[Setting] = ''
     else Result.Inherit[Setting] := IsTrue(Flag);
   end;
+  Result.Inherit[aisProvider] := Result.Inherit[aisModel];
   Result.InheritApiKey := True;
   if not Assigned(Config) then Exit;
   Result.ApiKeyConfigured := Config.AICredentials.HasConfiguredCredential(acsCommon);
@@ -136,7 +145,7 @@ var Setting: TAICommonSetting; Value: Integer;
 begin
   for Setting in TAICommonSetting do
   begin
-    if (Setting = aisModel) or (Trim(Values[Setting]) = '') then Continue;
+    if (Setting in [aisModel, aisProvider]) or (Trim(Values[Setting]) = '') then Continue;
     if not TryStrToInt(Trim(Values[Setting]), Value) then
       raise EAICredentialError.CreateFmt(SAIInvalidParameter, [AISettingConfigKey(Setting)]);
     if ((Setting = aisMaxParallel) and (Value <= 0)) or
@@ -156,7 +165,8 @@ begin
     for Setting in TAICommonSetting do
     begin
       Values[Setting] := '';
-      if not Draft.Inherit[Setting] then
+      if ((Setting = aisProvider) and not Draft.Inherit[aisModel]) or
+         ((Setting <> aisProvider) and not Draft.Inherit[Setting]) then
       begin
         Values[Setting] := Trim(Draft.Values[Setting]);
         Result.Sources[Setting] := asoProject;
@@ -171,12 +181,17 @@ begin
           Result.Sources[Setting] := asoDefault;
         end;
       end;
-      if (Setting <> aisModel) and (Values[Setting] = '') then
+      if not (Setting in [aisModel, aisProvider]) and (Values[Setting] = '') then
         raise EAICredentialError.CreateFmt(SAIInvalidParameter, [AISettingConfigKey(Setting)]);
     end;
     ValidateAISettingValues(Values);
     Result.Model := Values[aisModel];
-    Result.Provider := AIProviderForModel(Result.Model);
+    Result.Provider := Values[aisProvider];
+    if Result.Provider = '' then
+    begin
+      Result.Provider := AIProviderForModel(Result.Model);
+      Result.Sources[aisProvider] := Result.Sources[aisModel];
+    end;
     Result.MaxParallel := StrToInt(Values[aisMaxParallel]);
     Result.MaxRetries := StrToInt(Values[aisMaxRetries]);
     Result.RetryDelay := StrToInt(Values[aisRetryDelay]);
@@ -192,35 +207,71 @@ begin
   Result := ResolveCommonAISettings(ReadProjectAISettings(Config), Global);
 end;
 
-function ResolveConnection(const Draft: TAIProjectAISettings;
-  Global: TAIGlobalSettings; Flow: IAIVerseFlow;
-  const FlowKeyProvider: string): TAIResolvedConnection;
-var Common: TAICommonSettings; FlowKey, FlowProvider: string;
+function RouteToResponses(const Definition: TAIProviderDefinition; const Model: string): Boolean;
+var Known: TStringList; ModelName: string;
 begin
+  Result := Definition.Protocol = appOpenAIResponses;
+  if not Result or not SameText(Definition.Id, 'OpenAI') then Exit;
+  { Preserve Chat Completions for older registered deployments. New OpenAI
+    generations and unlisted identifiers use the Responses API. }
+  ModelName := LowerCase(Model);
+  if (Pos('gpt-4', ModelName) = 1) or (Pos('gpt-3', ModelName) = 1) or
+     (Pos('o1', ModelName) = 1) or (Pos('o3', ModelName) = 1) then Exit(False);
+  if Pos('gpt-', ModelName) = 1 then Exit;
+  Known := TStringList.Create;
+  try
+    FillSupportedModelNames(Known, 'OpenAI');
+    Result := Known.IndexOf(Model) < 0;
+  finally
+    Known.Free;
+  end;
+end;
+
+function ResolveDraftAIConnection(const Draft: TAIProjectAISettings; Global: TAIGlobalSettings;
+  const FlowProvider, FlowModel, FlowKey, FlowKeyProvider: string;
+  RequireModel: Boolean): TAIResolvedConnection;
+var Common: TAICommonSettings;
+begin
+  if not Assigned(Global) then
+  begin
+    Global := TAIGlobalSettings.Create;
+    try
+      Exit(ResolveDraftAIConnection(Draft, Global, FlowProvider, FlowModel,
+        FlowKey, FlowKeyProvider, RequireModel));
+    finally
+      Global.Free;
+    end;
+  end;
   Common := ResolveCommonAISettings(Draft, Global);
   Result := Default(TAIResolvedConnection);
   Result.Model := Common.Model;
   Result.ModelSource := Common.Sources[aisModel];
-  FlowKey := '';
-  FlowProvider := '';
-  if Assigned(Flow) then
+  Result.Provider := Common.Provider;
+  Result.ProviderSource := Common.Sources[aisProvider];
+  if Trim(FlowModel) <> '' then
   begin
-    if Trim(Flow.ModelOverride) <> '' then
+    Result.Model := Trim(FlowModel);
+    Result.ModelSource := asoFlow;
+    if (FlowProvider = '') and not SameText(Result.Model, Common.Model) then
     begin
-      Result.Model := Trim(Flow.ModelOverride);
-      Result.ModelSource := asoFlow;
+      Result.Provider := AIProviderForModel(Result.Model);
+      Result.ProviderSource := asoFlow;
     end;
-    FlowProvider := Trim(Flow.ProviderOverride);
-    FlowKey := Trim(Flow.ApiKeyOverride);
   end;
-  Result.Provider := AIProviderForModel(Result.Model);
-  if FlowProvider <> '' then
+  if (Trim(FlowProvider) <> '') and (FlowProvider <> AI_INHERIT_PROJECT_PROVIDER) then
   begin
-    Result.Provider := CanonicalAIProvider(FlowProvider);
-    if Result.Provider = '' then raise EAICredentialError.Create(SAIUnsupportedProvider);
+    Result.Provider := Trim(FlowProvider);
+    Result.ProviderSource := asoFlow;
   end;
-  if (Result.Model = '') or (Result.Provider = '') then
+  if (RequireModel and (Result.Model = '')) or (Result.Provider = '') then
     raise EAICredentialError.Create(SAIConfigurationMissing);
+  if not Global.TryGetProvider(Result.Provider, Result.Definition) then
+    raise EAICredentialError.Create(SAIUnsupportedProvider);
+  Result.Provider := Result.Definition.Id;
+  Result.UseResponses := RouteToResponses(Result.Definition, Result.Model);
+  Result.UseNativeJSON := Result.Definition.IsBuiltin and
+    SameText(AIProviderForModel(Result.Model), Result.Provider) and
+    GetModelInfo(Result.Model).SupportsStructOutput;
   if FlowKey <> '' then
   begin
     if FlowKeyProvider = '' then raise EAICredentialError.Create(SAIUnboundCredential);
@@ -237,7 +288,7 @@ begin
       raise EAICredentialError.Create(SAIUnboundCredential);
     if not SameText(Draft.ApiKeyProvider, Result.Provider) then
       raise EAICredentialError.CreateFmt(SAICredentialProviderMismatch, [Result.Provider]);
-    if (Draft.ApiKeyError <> '') or (Trim(Draft.ApiKey) = '') then
+    if (Draft.ApiKeyError <> '') or (Result.Definition.IsBuiltin and (Trim(Draft.ApiKey) = '')) then
       raise EAICredentialError.Create(SAIProjectKeyMissing);
     Result.ApiKey := Trim(Draft.ApiKey);
     Result.CredentialSource := asoProject;
@@ -247,7 +298,7 @@ begin
     Result.ApiKey := Global.ResolveCredential(Result.Provider);
     Result.CredentialSource := asoGlobal;
   end;
-  if Result.ApiKey = '' then raise EAICredentialError.Create(SAIConfigurationMissing);
+  if Result.Definition.IsBuiltin and (Result.ApiKey = '') then raise EAICredentialError.Create(SAIConfigurationMissing);
 end;
 
 function ResolveAIConnection(const Draft: TAIProjectAISettings;
@@ -257,7 +308,7 @@ begin
   OwnGlobal := not Assigned(Global);
   if OwnGlobal then Global := TAIGlobalSettings.Create;
   try
-    Result := ResolveConnection(Draft, Global, nil, '');
+    Result := ResolveDraftAIConnection(Draft, Global, '', '', '', '');
   finally
     if OwnGlobal then Global.Free;
   end;
@@ -277,7 +328,10 @@ begin
     begin
       KeyProvider := ProjectCredentialProvider(Config, Scope, Draft.Values[aisModel]);
     end;
-    Result := ResolveConnection(Draft, Global, Flow, KeyProvider);
+    if Assigned(Flow) then
+      Result := ResolveDraftAIConnection(Draft, Global, Flow.ProviderOverride,
+        Flow.ModelOverride, Flow.ApiKeyOverride, KeyProvider)
+    else Result := ResolveDraftAIConnection(Draft, Global, '', '', '', '');
   finally
     if OwnGlobal then Global.Free;
   end;
@@ -309,6 +363,12 @@ begin
   BindProjectAICredentials(Config);
   for Setting in TAICommonSetting do
   begin
+    if Setting = aisProvider then
+    begin
+      if not Draft.Inherit[aisModel] then
+        Config.WriteString(AISettingConfigKey(Setting), Trim(Draft.Values[Setting]));
+      Continue;
+    end;
     Config.WriteString(AISettingInheritanceKey(Setting), BoolToStr(Draft.Inherit[Setting], True));
     if not Draft.Inherit[Setting] then
       Config.WriteString(AISettingConfigKey(Setting), Trim(Draft.Values[Setting]));

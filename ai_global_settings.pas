@@ -4,21 +4,31 @@ unit ai_global_settings;
 
 interface
 
-uses Classes, SysUtils, ai_settings_types, ai_credential_store;
+uses Classes, SysUtils, ai_settings_types, ai_credential_store, ai_providers;
 
 type
+  TProviderState = record
+    Definition: TAIProviderDefinition;
+    Reference, Secret, PreparedReference: string;
+    Pending, DefinitionChanged, Removed: Boolean;
+  end;
+
   TAIGlobalSettings = class
   private
     FFileName: string;
     FStore: IAICredentialStore;
     FValues, FOriginalValues: TAISettingValues;
-    FReferences: array[0..2] of string;
-    FPending: array[0..2] of Boolean;
-    FSecrets, FPreparedReferences: array[0..2] of string;
+    FProviders: array of TProviderState;
+    function FindProvider(const Provider: string): Integer;
+    function ProviderIndex(const Provider: string): Integer;
     procedure Load;
   public
     constructor Create(const AFileName: string = '';
       const AStore: IAICredentialStore = nil);
+    procedure ListProviders(List: TStrings);
+    function TryGetProvider(const Id: string; out Definition: TAIProviderDefinition): Boolean;
+    function PutProvider(const Definition: TAIProviderDefinition): string;
+    procedure RemoveProvider(const Id: string);
     function ReadValue(Setting: TAICommonSetting): string;
     procedure SetValue(Setting: TAICommonSetting; const Value: string);
     function HasCredential(const Provider: string): Boolean;
@@ -37,7 +47,7 @@ uses IniFiles
   {$IFDEF MSWINDOWS}, Windows{$ENDIF};
 
 const
-  Providers: array[0..2] of string = ('OpenAI', 'Google', 'DeepSeek');
+  ProviderSection = 'provider.';
   OptionsSection = 'options';
   CredentialsSection = 'credentials';
 
@@ -49,13 +59,65 @@ resourcestring
   SGlobalStoreUnavailable = 'Persistent local credential storage is unavailable. The previous global LLM settings and credentials have been preserved.';
   SGlobalCredentialVerificationFailed = 'The new global AI key could not be verified in local credential storage. The previous global LLM settings and credentials have been preserved.';
 
-function ProviderIndex(const Provider: string): Integer;
-var Canonical: string; I: Integer;
+function TAIGlobalSettings.FindProvider(const Provider: string): Integer;
+var I: Integer;
 begin
-  Canonical := CanonicalAIProvider(Provider);
-  for I := Low(Providers) to High(Providers) do
-    if Canonical = Providers[I] then Exit(I);
-  raise EAICredentialError.Create(SGlobalProviderInvalid);
+  for I := 0 to High(FProviders) do
+    if SameText(FProviders[I].Definition.Id, Provider) then Exit(I);
+  Result := -1;
+end;
+
+function TAIGlobalSettings.ProviderIndex(const Provider: string): Integer;
+begin
+  Result := FindProvider(Provider);
+  if (Result < 0) or FProviders[Result].Removed then
+    raise EAICredentialError.Create(SGlobalProviderInvalid);
+end;
+
+procedure TAIGlobalSettings.ListProviders(List: TStrings);
+var I: Integer;
+begin
+  List.Clear;
+  for I := 0 to High(FProviders) do
+    if not FProviders[I].Removed then List.Add(FProviders[I].Definition.Id);
+end;
+
+function TAIGlobalSettings.TryGetProvider(const Id: string;
+  out Definition: TAIProviderDefinition): Boolean;
+var I: Integer;
+begin
+  Definition := Default(TAIProviderDefinition);
+  I := FindProvider(Id);
+  Result := (I >= 0) and not FProviders[I].Removed;
+  if Result then Definition := FProviders[I].Definition;
+end;
+
+function TAIGlobalSettings.PutProvider(const Definition: TAIProviderDefinition): string;
+var D: TAIProviderDefinition; I: Integer;
+begin
+  if Definition.IsBuiltin then raise EAICredentialError.Create(SGlobalProviderInvalid);
+  D := CustomProviderDefinition(Definition);
+  Result := D.Id;
+  I := FindProvider(D.Id);
+  if I < 0 then
+  begin
+    I := Length(FProviders);
+    SetLength(FProviders, I + 1);
+  end;
+  FProviders[I].Definition := D;
+  FProviders[I].DefinitionChanged := True;
+  FProviders[I].Removed := False;
+end;
+
+procedure TAIGlobalSettings.RemoveProvider(const Id: string);
+var I: Integer;
+begin
+  I := ProviderIndex(Id);
+  if FProviders[I].Definition.IsBuiltin then raise EAICredentialError.Create(SGlobalProviderInvalid);
+  FProviders[I].Removed := True;
+  FProviders[I].Pending := True;
+  FProviders[I].Secret := '';
+  FProviders[I].DefinitionChanged := True;
 end;
 
 function DefaultSettingsFileName: string;
@@ -87,8 +149,12 @@ begin
 end;
 
 procedure TAIGlobalSettings.Load;
-var Ini: TMemIniFile; Setting: TAICommonSetting; I: Integer;
+var Ini: TMemIniFile; Setting: TAICommonSetting; I, Count: Integer;
+  Sections: TStringList; Sect, Id: string; D: TAIProviderDefinition;
 begin
+  SetLength(FProviders, Length(BuiltinProviderIds));
+  for I := 0 to High(BuiltinProviderIds) do
+    TryBuiltinAIProvider(BuiltinProviderIds[I], FProviders[I].Definition);
   if not FileExists(FFileName) then Exit;
   try
     Ini := TMemIniFile.Create(FFileName);
@@ -97,8 +163,33 @@ begin
         FValues[Setting] := Ini.ReadString(OptionsSection,
           AISettingConfigKey(Setting), '');
       FOriginalValues := FValues;
-      for I := Low(Providers) to High(Providers) do
-        FReferences[I] := Ini.ReadString(CredentialsSection, Providers[I], '');
+      Sections := TStringList.Create;
+      try
+        Ini.ReadSections(Sections);
+        for Sect in Sections do
+        begin
+          if Copy(Sect, 1, Length(ProviderSection)) <> ProviderSection then Continue;
+          Id := Copy(Sect, Length(ProviderSection) + 1, MaxInt);
+          D := Default(TAIProviderDefinition);
+          D.DisplayName := Ini.ReadString(Sect, 'name', '');
+          D.BaseURL := Ini.ReadString(Sect, 'base_url', '');
+          D.KeyURL := Ini.ReadString(Sect, 'key_url', '');
+          if Ini.ReadString(Sect, 'protocol', '') = 'responses' then D.Protocol := appOpenAIResponses;
+          try
+            D := CustomProviderDefinition(D);
+          except
+            on E: EConvertError do Continue;
+          end;
+          if Id <> D.Id then Continue;
+          Count := Length(FProviders);
+          SetLength(FProviders, Count + 1);
+          FProviders[Count].Definition := D;
+        end;
+      finally
+        Sections.Free;
+      end;
+      for I := 0 to High(FProviders) do
+        FProviders[I].Reference := Ini.ReadString(CredentialsSection, FProviders[I].Definition.Id, '');
     finally
       Ini.Free;
     end;
@@ -122,19 +213,19 @@ function TAIGlobalSettings.HasCredential(const Provider: string): Boolean;
 var I: Integer;
 begin
   I := ProviderIndex(Provider);
-  if FPending[I] then Result := FSecrets[I] <> ''
-  else Result := FReferences[I] <> '';
+  if FProviders[I].Pending then Result := FProviders[I].Secret <> ''
+  else Result := FProviders[I].Reference <> '';
 end;
 
 function TAIGlobalSettings.ResolveCredential(const Provider: string): string;
 var I: Integer;
 begin
   I := ProviderIndex(Provider);
-  if FPending[I] then Exit(FSecrets[I]);
+  if FProviders[I].Pending then Exit(FProviders[I].Secret);
   Result := '';
-  if FReferences[I] = '' then Exit;
+  if FProviders[I].Reference = '' then Exit;
   try
-    if not FStore.TryRead(FReferences[I], Result) or (Result = '') then
+    if not FStore.TryRead(FProviders[I].Reference, Result) or (Result = '') then
       raise EAICredentialError.Create(SGlobalCredentialUnavailable);
   except
     raise EAICredentialError.Create(SGlobalCredentialUnavailable);
@@ -172,9 +263,9 @@ begin
   NewSecret := Trim(Secret);
   if TryResolveCredential(Provider, Previous, ErrorMessage) and
     (Previous = NewSecret) then Exit;
-  FSecrets[I] := NewSecret;
-  FPending[I] := True;
-  FPreparedReferences[I] := '';
+  FProviders[I].Secret := NewSecret;
+  FProviders[I].Pending := True;
+  FProviders[I].PreparedReference := '';
 end;
 
 function TAIGlobalSettings.HasChanges: Boolean;
@@ -183,8 +274,8 @@ begin
   Result := True;
   for Setting in TAICommonSetting do
     if FValues[Setting] <> FOriginalValues[Setting] then Exit;
-  for I := Low(Providers) to High(Providers) do
-    if FPending[I] then Exit;
+  for I := 0 to High(FProviders) do
+    if FProviders[I].Pending or FProviders[I].DefinitionChanged then Exit;
   Result := False;
 end;
 
@@ -219,7 +310,8 @@ var
   Setting: TAICommonSetting;
   I: Integer;
   Reference, Verified, TemporaryFile, DirectoryName: string;
-  References: array[0..2] of string;
+  References: array of string;
+  Sect, Id: string;
   SavedValues: TAISettingValues;
 begin
   if not HasChanges then Exit;
@@ -228,24 +320,25 @@ begin
     try
       { Prepare every credential before publishing any configuration. Existing
         references are never overwritten or deleted: copied projects may use them. }
-      References := FReferences;
-      for I := Low(Providers) to High(Providers) do
+      SetLength(References, Length(FProviders));
+      for I := 0 to High(FProviders) do References[I] := FProviders[I].Reference;
+      for I := 0 to High(FProviders) do
       begin
-        if not FPending[I] then Continue;
-        if FSecrets[I] = '' then
+        if not FProviders[I].Pending then Continue;
+        if FProviders[I].Secret = '' then
         begin
           References[I] := '';
           Continue;
         end;
         if not FStore.IsPersistent then
           raise EAICredentialError.Create(SGlobalStoreUnavailable);
-        if FPreparedReferences[I] = '' then
-          FPreparedReferences[I] := NewAICredentialReference;
-        Reference := FPreparedReferences[I];
-        FStore.Write(Reference, FSecrets[I]);
+        if FProviders[I].PreparedReference = '' then
+          FProviders[I].PreparedReference := NewAICredentialReference;
+        Reference := FProviders[I].PreparedReference;
+        FStore.Write(Reference, FProviders[I].Secret);
         Verified := '';
         if not FStore.TryRead(Reference, Verified) or
-          (Verified <> FSecrets[I]) then
+          (Verified <> FProviders[I].Secret) then
           raise EAICredentialError.Create(SGlobalCredentialVerificationFailed);
         References[I] := Reference;
       end;
@@ -266,11 +359,31 @@ begin
           SavedValues[Setting] := Ini.ReadString(OptionsSection,
             AISettingConfigKey(Setting), '');
         end;
-        for I := Low(Providers) to High(Providers) do
+        for I := 0 to High(FProviders) do
         begin
-          if FPending[I] then
-            Ini.WriteString(CredentialsSection, Providers[I], References[I]);
-          References[I] := Ini.ReadString(CredentialsSection, Providers[I], '');
+          Id := FProviders[I].Definition.Id;
+          Sect := ProviderSection + Id;
+          if FProviders[I].Removed then
+          begin
+            if FProviders[I].DefinitionChanged then
+            begin
+              Ini.EraseSection(Sect);
+              Ini.DeleteKey(CredentialsSection, Id);
+            end;
+            Continue;
+          end;
+          if FProviders[I].DefinitionChanged then
+          begin
+            Ini.WriteString(Sect, 'name', FProviders[I].Definition.DisplayName);
+            Ini.WriteString(Sect, 'base_url', FProviders[I].Definition.BaseURL);
+            Ini.WriteString(Sect, 'key_url', FProviders[I].Definition.KeyURL);
+            if FProviders[I].Definition.Protocol = appOpenAIResponses then
+              Ini.WriteString(Sect, 'protocol', 'responses')
+            else Ini.WriteString(Sect, 'protocol', 'chat');
+          end;
+          if FProviders[I].Pending then
+            Ini.WriteString(CredentialsSection, Id, References[I]);
+          References[I] := Ini.ReadString(CredentialsSection, Id, '');
         end;
         Lines := TStringList.Create;
         try
@@ -284,14 +397,15 @@ begin
       end;
       PublishSettingsFile(TemporaryFile, FFileName);
       TemporaryFile := '';
-      FReferences := References;
       FValues := SavedValues;
       FOriginalValues := FValues;
-      for I := Low(Providers) to High(Providers) do
+      for I := 0 to High(FProviders) do
       begin
-        FPending[I] := False;
-        FSecrets[I] := '';
-        FPreparedReferences[I] := '';
+        FProviders[I].Reference := References[I];
+        FProviders[I].DefinitionChanged := False;
+        FProviders[I].Pending := False;
+        FProviders[I].Secret := '';
+        FProviders[I].PreparedReference := '';
       end;
     except
       { Store and filesystem exceptions may contain sensitive data. }

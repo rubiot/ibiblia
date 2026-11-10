@@ -29,6 +29,11 @@ type
     procedure SetUp; override;
     procedure TearDown; override;
   published
+    procedure ExplicitProviderKeepsManualModelAndSeparateDraftKeys;
+    procedure FlowTestResolvesUnsavedOverridesAndInheritedFields;
+    procedure InheritedFlowProviderUsesProjectEndpointWithAnotherModel;
+    procedure MissingCustomProviderCanBeReselected;
+    procedure EveryChangeOfEndpointClearsThePreviousCredential;
     procedure NoProjectShowsOnlyEditableMachineDefaults;
     procedure CancelDiscardsGlobalDraftWithoutCreatingFile;
     procedure OKSavesGlobalDraftWithoutAnOpenProject;
@@ -46,7 +51,7 @@ implementation
 uses
   LResources, LCLTranslator, BibleScope, project_database_bootstrap, sqlite3conn, sqldb,
   ai_global_settings, ai_settings_types, ai_effective_settings, ai_association_flow,
-  ai_flows, ai_flow_config, llmclient, verse_render_buffer;
+  ai_flows, ai_flow_config, llmclient, verse_render_buffer, ai_providers, form_ai_provider;
 
 const
   SyntheticGlobalKey = 'synthetic-ui-global-key';
@@ -226,6 +231,153 @@ begin
   inherited TearDown;
 end;
 
+procedure TLLMOptionsFormTests.ExplicitProviderKeepsManualModelAndSeparateDraftKeys;
+var C: TAIResolvedConnection;
+  procedure SelectProvider(const Provider: string);
+  begin
+    FForm.cbGlobalProvider.ItemIndex := FForm.cbGlobalProvider.Items.IndexOf(Provider);
+    FForm.cbGlobalProvider.OnChange(FForm.cbGlobalProvider);
+  end;
+begin
+  FForm.cbGlobalModel.Text := 'shared-model-id';
+  FForm.leGlobalKey.Text := SyntheticGlobalKey;
+  SelectProvider('DeepSeek');
+  AssertEquals('', FForm.leGlobalKey.Text);
+  AssertEquals('shared-model-id', FForm.cbGlobalModel.Text);
+  FForm.leGlobalKey.Text := SyntheticScopedKey;
+  C := FForm.DraftConnection;
+  AssertEquals('DeepSeek', C.Provider);
+  AssertEquals('shared-model-id', C.Model);
+  AssertEquals(SyntheticScopedKey, C.ApiKey);
+  SelectProvider('OpenAI');
+  AssertEquals(SyntheticGlobalKey, FForm.leGlobalKey.Text);
+  AssertFalse(FileExists(FSettingsFile));
+end;
+
+procedure TLLMOptionsFormTests.FlowTestResolvesUnsavedOverridesAndInheritedFields;
+var C: TAIResolvedConnection; OverrideBox: TCheckBox; Provider, Model: TComboBox; Key: TLabeledEdit;
+  function FindControl(Parent: TWinControl; const Name: string): TControl;
+  var I: Integer;
+  begin
+    Result := nil;
+    for I := 0 to Parent.ControlCount - 1 do
+    begin
+      Result := Parent.Controls[I];
+      if Result.Name = Name then Exit;
+      if Result is TWinControl then begin
+        Result := FindControl(TWinControl(Result), Name);
+        if Assigned(Result) then Exit;
+      end;
+    end;
+    Result := nil;
+  end;
+begin
+  SeedGlobalSettings;
+  CreateTemporaryProject;
+  FForm.SetProject(FProject, FSettingsFile, FStore);
+  FForm.pcFlows.ActivePage := FForm.tsTranslation;
+  OverrideBox := TCheckBox(FindControl(FForm.tsTranslation, 'UseFlowConnection'));
+  Provider := TComboBox(FindControl(FForm.tsTranslation, 'FlowProvider'));
+  Model := TComboBox(FindControl(FForm.tsTranslation, 'FlowModel'));
+  Key := TLabeledEdit(FindControl(FForm.tsTranslation, 'FlowKey'));
+  OverrideBox.Checked := True;
+  Provider.ItemIndex := Provider.Items.IndexOf('DeepSeek');
+  Provider.OnChange(Provider);
+  Model.Text := 'shared-custom-id';
+  Key.Text := SyntheticScopedKey;
+  C := FForm.DraftConnection;
+  AssertEquals('DeepSeek', C.Provider);
+  AssertEquals('shared-custom-id', C.Model);
+  AssertEquals(SyntheticScopedKey, C.ApiKey);
+  AssertEquals(Ord(asoFlow), Ord(C.ModelSource));
+  Provider.ItemIndex := Provider.Items.IndexOf('OpenAI');
+  Provider.OnChange(Provider);
+  try
+    FForm.DraftConnection;
+    Fail('Changing provider must not send the previous key');
+  except on E: EAICredentialError do AssertTrue(E.Message <> '') end;
+  FForm.pcFlows.ActivePage := FForm.tsAssociation;
+  try
+    FForm.ValidateCredentialBindings;
+    Fail('Saving from another tab must check the active translation override');
+  except on E: EAICredentialError do AssertTrue(E.Message <> '') end;
+  FForm.pcFlows.ActivePage := FForm.tsTranslation;
+  OverrideBox.Checked := False;
+  C := FForm.DraftConnection;
+  AssertEquals('OpenAI', C.Provider);
+  AssertEquals('gpt-4o-mini', C.Model);
+  AssertEquals(SyntheticGlobalKey, C.ApiKey);
+  AssertEquals('', FProject.GetInfo('ai.flow.translation.model'));
+  OverrideBox.Checked := True;
+  Key.Text := '';
+  Key.Text := SyntheticScopedKey;
+  FForm.btnOKClick(FForm.btnOK);
+  AssertEquals(Ord(mrOK), Ord(FForm.ModalResult));
+  AssertEquals('OpenAI', FProject.GetInfo(AICredentialProviderKey(acsTranslation)));
+end;
+
+procedure TLLMOptionsFormTests.EveryChangeOfEndpointClearsThePreviousCredential;
+var D: TAIProviderDefinition; Editor: TAIProviderForm;
+begin
+  D := Default(TAIProviderDefinition);
+  D.BaseURL := 'http://127.0.0.1:8010/v1';
+  Editor := TAIProviderForm.Create(nil);
+  try
+    Editor.LoadDefinition(D, 'key-A');
+    Editor.Address.Text := 'http://127.0.0.1:8011/v1';
+    AssertEquals('', Editor.ApiKey.Text);
+    Editor.ApiKey.Text := 'key-B';
+    Editor.Address.Text := 'http://127.0.0.1:8012/v1';
+    AssertEquals('', Editor.ApiKey.Text);
+  finally Editor.Free end;
+end;
+
+procedure TLLMOptionsFormTests.InheritedFlowProviderUsesProjectEndpointWithAnotherModel;
+var Settings: TAIGlobalSettings; D: TAIProviderDefinition; C: TAIResolvedConnection;
+begin
+  Settings := TAIGlobalSettings.Create(FSettingsFile, FStore);
+  try
+    D := Default(TAIProviderDefinition);
+    D.DisplayName := 'Local QA';
+    D.BaseURL := 'http://127.0.0.1:9971/v1';
+    D.Id := Settings.PutProvider(D);
+    Settings.Save;
+  finally Settings.Free end;
+  CreateTemporaryProject;
+  FProject.SetInfo(AISettingConfigKey(aisModel), 'review-model');
+  FProject.SetInfo(AISettingConfigKey(aisProvider), D.Id);
+  FProject.SetInfo('ai.flow.translation.model', 'different-unlisted-id');
+  FProject.SetInfo('ai.flow.translation.provider', AI_INHERIT_PROJECT_PROVIDER);
+  FForm.SetProject(FProject, FSettingsFile, FStore);
+  FForm.pcFlows.ActivePage := FForm.tsTranslation;
+  FForm.pcFlows.OnChange(FForm.pcFlows);
+  C := FForm.DraftConnection;
+  AssertEquals(D.Id, C.Provider);
+  AssertEquals('different-unlisted-id', C.Model);
+  AssertEquals(Ord(asoProject), Ord(C.ProviderSource));
+  AssertEquals(Ord(asoFlow), Ord(C.ModelSource));
+  AssertTrue(Pos('Local QA', FForm.lblConnection.Caption) > 0);
+  FForm.btnOKClick(FForm.btnOK);
+  AssertEquals(AI_INHERIT_PROJECT_PROVIDER, FProject.GetInfo('ai.flow.translation.provider'));
+end;
+
+procedure TLLMOptionsFormTests.MissingCustomProviderCanBeReselected;
+var MissingId: string;
+begin
+  MissingId := 'custom-' + StringOfChar('0', 40);
+  CreateTemporaryProject;
+  FProject.SetInfo(AISettingConfigKey(aisProvider), MissingId);
+  FProject.SetInfo(AISettingConfigKey(aisModel), 'manual-deployment');
+  FForm.SetProject(FProject, FSettingsFile, FStore);
+  AssertTrue(Pos(MissingId,FForm.cbProjectProvider.Text) > 0);
+  AssertFalse(FForm.btnTest.Enabled);
+  FForm.cbProjectProvider.ItemIndex := FForm.cbProjectProvider.Items.IndexOf('DeepSeek');
+  FForm.cbProjectProvider.OnChange(FForm.cbProjectProvider);
+  AssertEquals('manual-deployment', FForm.cbModel.Text);
+  FForm.btnOKClick(FForm.btnOK);
+  AssertEquals('DeepSeek', FProject.GetInfo(AISettingConfigKey(aisProvider)));
+end;
+
 procedure TLLMOptionsFormTests.NoProjectShowsOnlyEditableMachineDefaults;
 begin
   AssertTrue(FForm.tsGlobal.TabVisible);
@@ -234,14 +386,14 @@ begin
   AssertFalse(FForm.tsTranslation.TabVisible);
   AssertTrue(FForm.pcFlows.ActivePage = FForm.tsGlobal);
   AssertTrue(FForm.cbGlobalModel.Enabled);
-  AssertTrue(FForm.leGlobalOpenAI.Enabled);
-  AssertEquals('*', string(FForm.leGlobalOpenAI.PasswordChar));
+  AssertTrue(FForm.leGlobalKey.Enabled);
+  AssertEquals('*', string(FForm.leGlobalKey.PasswordChar));
   AssertEquals('2', FForm.leGlobalMaxParallel.Text);
   AssertEquals('3', FForm.leGlobalMaxRetries.Text);
   AssertEquals('1000', FForm.leGlobalRetryDelay.Text);
   AssertEquals('10', FForm.leGlobalAutoSave.Text);
   FForm.cbGlobalModel.Text := 'gpt-4o-mini';
-  FForm.leGlobalOpenAI.Text := SyntheticGlobalKey;
+  FForm.leGlobalKey.Text := SyntheticGlobalKey;
   CaptureIfRequested('global');
   AssertFalse(FileExists(FSettingsFile));
 end;
@@ -250,7 +402,7 @@ procedure TLLMOptionsFormTests.CancelDiscardsGlobalDraftWithoutCreatingFile;
 var Settings: TAIGlobalSettings;
 begin
   FForm.cbGlobalModel.Text := 'gpt-4o-mini';
-  FForm.leGlobalOpenAI.Text := SyntheticGlobalKey;
+  FForm.leGlobalKey.Text := SyntheticGlobalKey;
   FForm.leGlobalMaxParallel.Text := '7';
   FForm.btnCancel.Click;
   AssertEquals(Integer(mrCancel), Integer(FForm.ModalResult));
@@ -269,7 +421,7 @@ procedure TLLMOptionsFormTests.OKSavesGlobalDraftWithoutAnOpenProject;
 var Settings: TAIGlobalSettings;
 begin
   FForm.cbGlobalModel.Text := 'gpt-4o-mini';
-  FForm.leGlobalOpenAI.Text := SyntheticGlobalKey;
+  FForm.leGlobalKey.Text := SyntheticGlobalKey;
   FForm.leGlobalMaxParallel.Text := '7';
   FForm.leGlobalRetryDelay.Text := '1200';
   FForm.leGlobalAutoSave.Text := '0';
@@ -443,15 +595,15 @@ begin
     CreateOptionsForm;
     AssertEquals('Padrões deste computador', FForm.tsGlobal.Caption);
     AssertEquals('Configuração deste projeto', FForm.tsProject.Caption);
-    AssertEquals('Testar padrões', FForm.btnTest.Caption);
-    AssertEquals('OpenAI - Chave da API', FForm.leGlobalOpenAI.EditLabel.Caption);
-    AssertEquals('DeepSeek - Chave da API', FForm.leGlobalDeepSeek.EditLabel.Caption);
-    AssertEquals('Google - Chave da API', FForm.leGlobalGoogle.EditLabel.Caption);
+    AssertEquals('Testar conexão', FForm.btnTest.Caption);
+    AssertEquals('OpenAI - Chave da API', FForm.leGlobalKey.EditLabel.Caption);
+    AssertTrue(FForm.cbGlobalProvider.Items.IndexOf('DeepSeek') >= 0);
+    AssertTrue(FForm.cbGlobalProvider.Items.IndexOf('Google') >= 0);
     AssertEquals('Padrões para este usuário do Windows neste computador. ' +
       'As chaves da API são guardadas no cofre local de credenciais. ' +
       'As alterações são salvas ao clicar em OK.', FForm.lblGlobalDescription.Caption);
     AssertEquals('Salva para este usuário do Windows neste computador ao clicar em OK.',
-      FForm.leGlobalOpenAI.Hint);
+      FForm.leGlobalKey.Hint);
     AssertEquals('Avançado', FForm.gbGlobalAdvanced.Caption);
     AssertEquals('Intervalo entre tentativas (milissegundos)',
       FForm.leGlobalRetryDelay.EditLabel.Caption);
@@ -466,8 +618,8 @@ begin
     FForm.SetProject(nil, FSettingsFile, FStore);
     AssertEquals('Machine defaults', FForm.tsGlobal.Caption);
     AssertEquals('This project', FForm.tsProject.Caption);
-    AssertEquals('Test defaults', FForm.btnTest.Caption);
-    AssertEquals('OpenAI - API key', FForm.leGlobalOpenAI.EditLabel.Caption);
+    AssertEquals('Test connection', FForm.btnTest.Caption);
+    AssertEquals('OpenAI - API key', FForm.leGlobalKey.EditLabel.Caption);
     AssertEquals('Advanced', FForm.gbGlobalAdvanced.Caption);
     AssertEquals('Retry delay (milliseconds)', FForm.leGlobalRetryDelay.EditLabel.Caption);
     AssertEquals('Autosave every N completed jobs (0 = off)',
@@ -500,13 +652,13 @@ begin
     AssertEquals('Usar os padrões globais neste projeto', FForm.btnUseGlobal.Caption);
     AssertEquals('Copiar configurações atuais para os padrões deste computador...',
       FForm.btnCopyGlobal.Caption);
-    AssertEquals('Testar configurações comuns', FForm.btnTest.Caption);
+    AssertEquals('Testar conexão', FForm.btnTest.Caption);
     FForm.leGlobalMaxParallel.Text := '4';
     AssertEquals('Origem: padrões deste computador', FForm.lblParallelSource.Caption);
     FForm.chkInheritParallel.Checked := False;
     AssertEquals('Origem: este projeto', FForm.lblParallelSource.Caption);
     FForm.cbGlobalModel.Text := 'gpt-4o-mini';
-    FForm.leGlobalOpenAI.Text := SyntheticGlobalKey;
+    FForm.leGlobalKey.Text := SyntheticGlobalKey;
     AssertEquals('Origem: padrões deste computador (OpenAI)', FForm.lblKeySource.Caption);
     CaptureIfRequested('project-pt');
     SetDefaultLang('en', LanguagesDir, 'iBiblia', True);
@@ -515,7 +667,7 @@ begin
     AssertEquals('Source: application default', FForm.lblParallelSource.Caption);
     AssertEquals('Use global settings for this project', FForm.btnUseGlobal.Caption);
     AssertEquals('Copy current settings to machine defaults...', FForm.btnCopyGlobal.Caption);
-    AssertEquals('Test common settings', FForm.btnTest.Caption);
+    AssertEquals('Test connection', FForm.btnTest.Caption);
     FForm.leGlobalMaxParallel.Text := '4';
     AssertEquals('Source: machine defaults', FForm.lblParallelSource.Caption);
     FForm.chkInheritParallel.Checked := False;

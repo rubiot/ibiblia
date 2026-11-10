@@ -6,7 +6,7 @@ interface
 
 uses
   Classes, SysUtils, ai_flows, llmclient, Verse, contnrs,
-  ai_batch_work_item;
+  ai_batch_work_item, ai_effective_settings;
 
 type
 
@@ -56,6 +56,7 @@ type
     FApiKey: string;
     FResolvedProvider: string;
     FConnectionResolved: Boolean;
+    FConnection: TAIResolvedConnection;
     FPending: TObjectQueue; // queue of TAIJob
     FApplying: TObjectQueue; // completed awaiting apply
     FWorkers: TList;
@@ -106,7 +107,9 @@ type
   protected
     function CreateLLMClient(const Provider, Model, ApiKey: string): TBaseLLMClient; virtual;
   public
-    constructor Create(const AModel, AApiKey: string; AMaxParallel: Integer = 2);
+    constructor Create(const AModel, AApiKey: string; AMaxParallel: Integer = 2;
+      RequireTLS: Boolean = True); overload;
+    constructor Create(const Connection: TAIResolvedConnection; AMaxParallel: Integer); overload;
     procedure ConfigureResolvedConnection(const Provider, Model, ApiKey: string);
     destructor Destroy; override;
     procedure StartSingle(Flow: IAIVerseFlow; Verse: TVerse); // processes one verse async (apply after PumpApply)
@@ -319,7 +322,7 @@ begin
           if FManager.CancellationRequested then
             Continue;
           FClient.PreferFastResponse := job.Flow.Name = 'association';
-          resp := FClient.AskChatCompletions(msgs);
+          resp := FClient.Generate(msgs, job.Flow.OutputFormat);
           job.RawContent := resp.Content;
           job.Usage := resp.Usage;
           if FManager.CancellationRequested then
@@ -364,19 +367,25 @@ procedure TAIProcessingManager.ConfigureResolvedConnection(const Provider, Model
 begin
   if (FTotalJobs <> 0) or (FWorkers.Count <> 0) then
     raise Exception.Create(SAIConnectionAlreadyStarted);
+  FConnection := Default(TAIResolvedConnection);
   FResolvedProvider := Provider;
   FModel := Model;
   FApiKey := ApiKey;
   FConnectionResolved := True;
 end;
 
-constructor TAIProcessingManager.Create(const AModel, AApiKey: string; AMaxParallel: Integer);
+constructor TAIProcessingManager.Create(const Connection: TAIResolvedConnection; AMaxParallel: Integer);
+begin
+  Create(Connection.Model,Connection.ApiKey,AMaxParallel,
+    not SameText(Copy(Connection.Definition.BaseURL,1,7),'http://'));
+  ConfigureResolvedConnection(Connection.Provider,Connection.Model,Connection.ApiKey);
+  FConnection := Connection;
+end;
+
+constructor TAIProcessingManager.Create(const AModel, AApiKey: string; AMaxParallel: Integer;
+  RequireTLS: Boolean);
 begin
   inherited Create;
-  
-  // Initialize OpenSSL in main thread BEFORE creating any worker threads
-  // This prevents race condition when multiple threads try to initialize simultaneously
-  llmclient.EnsureSSLInitialized;
   
   FModel := AModel;
   FApiKey := AApiKey;
@@ -409,6 +418,9 @@ begin
   FLastAutoSaveCount := 0;
   FOnAutoSaveNeeded := nil;
   FGetVerseReference := nil;
+  // Initialize TLS on the main thread. The queues must already exist because
+  // a missing runtime raises here and FPC then calls Destroy.
+  if RequireTLS then llmclient.EnsureSSLInitialized;
 end;
 
 destructor TAIProcessingManager.Destroy;
@@ -485,7 +497,11 @@ end;
 function TAIProcessingManager.CreateLLMClient(const Provider, Model,
   ApiKey: string): TBaseLLMClient;
 begin
-  Result := llmclient.CreateBackend(Provider, Model, ApiKey);
+  if FConnection.Definition.Id <> '' then
+    Result := llmclient.CreateBackend(FConnection.Definition,Model,ApiKey,
+      FConnection.UseResponses,FConnection.UseNativeJSON)
+  else
+    Result := llmclient.CreateBackend(Provider,Model,ApiKey);
 end;
 
 function TAIProcessingManager.CancellationRequested: Boolean;

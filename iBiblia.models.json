@@ -1,14 +1,16 @@
 {
   "models": [
-    { "name": "deepseek-v4-flash", "provider": "DeepSeek", "supports_struct_output": true },
     { "name": "deepseek-flash", "provider": "DeepSeek", "supports_struct_output": true },
+    { "name": "deepseek-v4-flash", "provider": "DeepSeek", "supports_struct_output": true },
     { "name": "deepseek-v4-pro", "provider": "DeepSeek", "supports_struct_output": true },
     { "name": "gemini-3.1-flash-lite-preview", "provider": "Google", "supports_struct_output": true },
-    { "name": "gemini-3.1-flash-live-preview", "provider": "Google", "supports_struct_output": true },
 
-    { "name": "gpt-4o-mini", "provider": "OpenAI", "supports_struct_output": true },
-    { "name": "gpt-6-luna", "provider": "OpenAI", "supports_struct_output": true },
+    { "name": "gpt-6-astra", "provider": "OpenAI", "supports_struct_output": false },
+    { "name": "gpt-6.1-sol", "provider": "OpenAI", "supports_struct_output": false },
     { "name": "gpt-6.1-terra", "provider": "OpenAI", "supports_struct_output": true },
+    { "name": "gpt-6-luna", "provider": "OpenAI", "supports_struct_output": true },
+    { "name": "gpt-6-sol", "provider": "OpenAI", "supports_struct_output": false },
+    { "name": "gpt-4o-mini", "provider": "OpenAI", "supports_struct_output": true },
     { "name": "o1", "provider": "OpenAI", "supports_struct_output": true },
     { "name": "o1-mini", "provider": "OpenAI", "supports_struct_output": false },
     { "name": "o3-mini", "provider": "OpenAI", "supports_struct_output": true },

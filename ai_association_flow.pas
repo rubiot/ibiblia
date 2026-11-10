@@ -108,6 +108,7 @@ type
     FApiKeyOverride: string;
   protected
     function Name: string;
+    function OutputFormat: TLLMOutputFormat;
     procedure PrepareRequest(Verse: TVerse; out Messages: array of TLLMMessage); overload;
     function BuildMessages(Verse: TVerse): TLLMMessageArray;
     function ParseResponse(const RawContent: string; Verse: TVerse): TAIFlowResult;
@@ -818,6 +819,11 @@ begin
   FProviderOverride := AProvider;
   FModelOverride := AModel;
   FApiKeyOverride := AApiKey;
+end;
+
+function TAIAssociationFlow.OutputFormat: TLLMOutputFormat;
+begin
+  Result := lofJSON;
 end;
 
 function TAIAssociationFlow.Name: string;

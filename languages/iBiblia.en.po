@@ -9693,3 +9693,309 @@ msgstr "Could not remember the export destination locally: %s"
 msgctxt "tformabout.caption"
 msgid "About iBiblia"
 msgstr "About iBiblia"
+
+#: ai_providers.rsinvalidendpoint
+msgctxt "ai_providers.rsinvalidendpoint"
+msgid "Enter an HTTPS base URL, or an HTTP URL on this computer (localhost, 127.0.0.1 or [::1])."
+msgstr "Enter an HTTPS base URL, or an HTTP URL on this computer (localhost, 127.0.0.1 or [::1])."
+
+#: ai_providers.rsinvalidportal
+msgctxt "ai_providers.rsinvalidportal"
+msgid "Enter an HTTPS address for the API key page."
+msgstr "Enter an HTTPS address for the API key page."
+
+#: ai_providers.rsinvalidprovidername
+msgctxt "ai_providers.rsinvalidprovidername"
+msgid "Enter a name for the provider."
+msgstr "Enter a name for the provider."
+
+#: ai_providers.rsinvalidprotocol
+msgctxt "ai_providers.rsinvalidprotocol"
+msgid "Choose Chat Completions or Responses for this provider."
+msgstr "Choose Chat Completions or Responses for this provider."
+
+#: form_ai_provider.rsconfirm
+msgctxt "form_ai_provider.rsconfirm"
+msgid "OK"
+msgstr "OK"
+
+#: form_ai_provider.rsprovidertitle
+msgctxt "form_ai_provider.rsprovidertitle"
+msgid "Custom AI provider"
+msgstr "Custom AI provider"
+
+#: form_ai_provider.rsprovidername
+msgctxt "form_ai_provider.rsprovidername"
+msgid "Name in iBiblia"
+msgstr "Name in iBiblia"
+
+#: form_ai_provider.rsbaseaddress
+msgctxt "form_ai_provider.rsbaseaddress"
+msgid "API base URL"
+msgstr "API base URL"
+
+#: form_ai_provider.rsportal
+msgctxt "form_ai_provider.rsportal"
+msgid "API key portal URL (optional)"
+msgstr "API key portal URL (optional)"
+
+#: form_ai_provider.rsprotocol
+msgctxt "form_ai_provider.rsprotocol"
+msgid "API protocol"
+msgstr "API protocol"
+
+#: form_ai_provider.rsoptionalkey
+msgctxt "form_ai_provider.rsoptionalkey"
+msgid "API key (optional)"
+msgstr "API key (optional)"
+
+#: form_ai_provider.rsnamerequired
+msgctxt "form_ai_provider.rsnamerequired"
+msgid "Enter a name for the provider."
+msgstr "Enter a name for the provider."
+
+#: form_ai_provider.rsaddressrequired
+msgctxt "form_ai_provider.rsaddressrequired"
+msgid "Enter the API base URL, including the version path if required."
+msgstr "Enter the API base URL, including the version path if required."
+
+#: form_ai_provider.rsnewaddresshint
+msgctxt "form_ai_provider.rsnewaddresshint"
+msgid "Changing the API address requires a separate credential for the new address."
+msgstr "Changing the API address requires a separate credential for the new address."
+
+#: formllmoptions.rsprovider
+msgctxt "formllmoptions.rsprovider"
+msgid "Provider"
+msgstr "Provider"
+
+#: formllmoptions.rsnewprovider
+msgctxt "formllmoptions.rsnewprovider"
+msgid "Add..."
+msgstr "Add..."
+
+#: formllmoptions.rseditprovider
+msgctxt "formllmoptions.rseditprovider"
+msgid "Edit..."
+msgstr "Edit..."
+
+#: formllmoptions.rsremoveprovider
+msgctxt "formllmoptions.rsremoveprovider"
+msgid "Remove..."
+msgstr "Remove..."
+
+#: formllmoptions.rskeyportal
+msgctxt "formllmoptions.rskeyportal"
+msgid "Get API key..."
+msgstr "Get API key..."
+
+#: formllmoptions.rsrefreshmodels
+msgctxt "formllmoptions.rsrefreshmodels"
+msgid "Refresh models"
+msgstr "Refresh models"
+
+#: formllmoptions.rsuseprojectprovider
+msgctxt "formllmoptions.rsuseprojectprovider"
+msgid "Use project provider"
+msgstr "Use project provider"
+
+#: formllmoptions.rsunavailableprovider
+#, object-pascal-format
+msgctxt "formllmoptions.rsunavailableprovider"
+msgid "Unavailable provider (%s)"
+msgstr "Unavailable provider (%s)"
+
+#: formllmoptions.rsremovequestion
+#, object-pascal-format
+msgctxt "formllmoptions.rsremovequestion"
+msgid "Remove %s from this computer? Projects that use this provider will need to select or add it again. This change is saved when you click OK."
+msgstr "Remove %s from this computer? Projects that use this provider will need to select or add it again. This change is saved when you click OK."
+
+#: formllmoptions.rsaddresschanged
+msgctxt "formllmoptions.rsaddresschanged"
+msgid "Use this new API address and remove the previous profile? Projects using the previous address will need to select the new profile."
+msgstr "Use this new API address and remove the previous profile? Projects using the previous address will need to select the new profile."
+
+#: formllmoptions.rsduplicateprovider
+msgctxt "formllmoptions.rsduplicateprovider"
+msgid "A provider with this API address already exists. Select it and choose Edit."
+msgstr "A provider with this API address already exists. Select it and choose Edit."
+
+#: formllmoptions.rsmachine
+msgctxt "formllmoptions.rsmachine"
+msgid "machine defaults"
+msgstr "machine defaults"
+
+#: formllmoptions.rsproject
+msgctxt "formllmoptions.rsproject"
+msgid "this project"
+msgstr "this project"
+
+#: formllmoptions.rsflow
+msgctxt "formllmoptions.rsflow"
+msgid "this flow"
+msgstr "this flow"
+
+#: formllmoptions.rsapplication
+msgctxt "formllmoptions.rsapplication"
+msgid "application defaults"
+msgstr "application defaults"
+
+#: formllmoptions.rsnomodel
+msgctxt "formllmoptions.rsnomodel"
+msgid "no model selected"
+msgstr "no model selected"
+
+#: formllmoptions.rsnoprovider
+msgctxt "formllmoptions.rsnoprovider"
+msgid "no provider selected"
+msgstr "no provider selected"
+
+#: formllmoptions.rsoptionalnokey
+msgctxt "formllmoptions.rsoptionalnokey"
+msgid "optional, none configured"
+msgstr "optional, none configured"
+
+#: formllmoptions.rseffective
+#, object-pascal-format
+msgctxt "formllmoptions.rseffective"
+msgid "Provider: %s (%s)  |  Model: %s (%s)"
+msgstr "Provider: %s (%s)  |  Model: %s (%s)"
+
+#: formllmoptions.rseffectivekey
+#, object-pascal-format
+msgctxt "formllmoptions.rseffectivekey"
+msgid "API key: %s"
+msgstr "API key: %s"
+
+#: formllmoptions.rsconnectiontest
+msgctxt "formllmoptions.rsconnectiontest"
+msgid "Test connection"
+msgstr "Test connection"
+
+#: formllmoptions.rsflowtest
+msgctxt "formllmoptions.rsflowtest"
+msgid "Test this flow"
+msgstr "Test this flow"
+
+#: formllmoptions.rslistlocal
+msgctxt "formllmoptions.rslistlocal"
+msgid "Showing built-in model suggestions. You can enter a model ID manually."
+msgstr "Showing built-in model suggestions. You can enter a model ID manually."
+
+#: formllmoptions.rslistmanual
+msgctxt "formllmoptions.rslistmanual"
+msgid "Enter the model ID supplied by this provider."
+msgstr "Enter the model ID supplied by this provider."
+
+#: formllmoptions.rscachedmodels
+#, object-pascal-format
+msgctxt "formllmoptions.rscachedmodels"
+msgid "Models from %s, retrieved %s. You can also enter a model ID."
+msgstr "Models from %s, retrieved %s. You can also enter a model ID."
+
+#: formllmoptions.rscatalogloading
+msgctxt "formllmoptions.rscatalogloading"
+msgid "Retrieving the model list..."
+msgstr "Retrieving the model list..."
+
+#: formllmoptions.rscatalogerror
+#, object-pascal-format
+msgctxt "formllmoptions.rscatalogerror"
+msgid "Could not refresh models: %s. %s"
+msgstr "Could not refresh models: %s. %s"
+
+#: formllmoptions.rstesting
+msgctxt "formllmoptions.rstesting"
+msgid "Testing the current connection..."
+msgstr "Testing the current connection..."
+
+#: formllmoptions.rstestsuccess
+#, object-pascal-format
+msgctxt "formllmoptions.rstestsuccess"
+msgid "Connection successful with %s / %s."
+msgstr "Connection successful with %s / %s."
+
+#: formllmoptions.rsmodelhint
+msgctxt "formllmoptions.rsmodelhint"
+msgid "Choose a model from the list or type the exact model ID supplied by the provider."
+msgstr "Choose a model from the list or type the exact model ID supplied by the provider."
+
+#: formllmoptions.rskeybindingerror
+#, object-pascal-format
+msgctxt "formllmoptions.rskeybindingerror"
+msgid "%s: the entered API key does not belong to %s. Enter a key for this provider or use an inherited key."
+msgstr "%s: the entered API key does not belong to %s. Enter a key for this provider or use an inherited key."
+
+#: ai_model_discovery.sinvalidlist
+msgctxt "ai_model_discovery.sinvalidlist"
+msgid "The provider returned an invalid model list."
+msgstr "The provider returned an invalid model list."
+
+#: ai_model_discovery.sinvalidpage
+msgctxt "ai_model_discovery.sinvalidpage"
+msgid "The provider returned an invalid model-list continuation."
+msgstr "The provider returned an invalid model-list continuation."
+
+#: ai_model_discovery.snotextmodels
+msgctxt "ai_model_discovery.snotextmodels"
+msgid "The provider returned no compatible text-generation models."
+msgstr "The provider returned no compatible text-generation models."
+
+#: ai_provider_http.sproviderhttperror
+#, object-pascal-format
+msgctxt "ai_provider_http.sproviderhttperror"
+msgid "The AI provider returned HTTP %d."
+msgstr "The AI provider returned HTTP %d."
+
+#: ai_provider_http.sproviderdenied
+#, object-pascal-format
+msgctxt "ai_provider_http.sproviderdenied"
+msgid "The AI provider rejected the credential or access to this resource (HTTP %d)."
+msgstr "The AI provider rejected the credential or access to this resource (HTTP %d)."
+
+#: ai_provider_http.sproviderlimit
+#, object-pascal-format
+msgctxt "ai_provider_http.sproviderlimit"
+msgid "The AI provider rate limit or quota was reached (HTTP %d)."
+msgstr "The AI provider rate limit or quota was reached (HTTP %d)."
+
+#: ai_provider_http.sinvalidrequest
+msgctxt "ai_provider_http.sinvalidrequest"
+msgid "Invalid HTTP request."
+msgstr "Invalid HTTP request."
+
+#: llmclient.saiproviderunknown
+msgctxt "llmclient.saiproviderunknown"
+msgid "Unknown AI provider."
+msgstr "Unknown AI provider."
+
+#: llmclient.saioutputtruncated
+msgctxt "llmclient.saioutputtruncated"
+msgid "The AI response was cut short."
+msgstr "The AI response was cut short."
+
+#: llmclient.saioutputincomplete
+msgctxt "llmclient.saioutputincomplete"
+msgid "The AI response did not complete."
+msgstr "The AI response did not complete."
+
+#: llmclient.saiinvalidresponse
+msgctxt "llmclient.saiinvalidresponse"
+msgid "The AI provider returned an invalid response."
+msgstr "The AI provider returned an invalid response."
+
+#: llmclient.saiprovidererror
+msgctxt "llmclient.saiprovidererror"
+msgid "The AI provider returned an error."
+msgstr "The AI provider returned an error."
+
+#: llmclient.sainousabletext
+msgctxt "llmclient.sainousabletext"
+msgid "The AI provider returned no usable text."
+msgstr "The AI provider returned no usable text."
+
+#: ai_options_worker.rsemptyreply
+msgctxt "ai_options_worker.rsemptyreply"
+msgid "The provider returned an empty response."
+msgstr "The provider returned an empty response."

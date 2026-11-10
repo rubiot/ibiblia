@@ -322,7 +322,7 @@ type
     procedure DispatchAutomaticSuggestionRequest(Data: PtrInt);
     procedure QueueAutomaticSuggestionRequest;
     function TryResolveAssociationAIConfiguration(out AFlow: IAIVerseFlow;
-      out AProvider, AModel, AApiKey: string): Boolean;
+      out Connection: TAIResolvedConnection): Boolean;
     function ImportTheWordModuleWithLayout(arquivo: string;
       texto: TTipoTextoBiblico; pb: TProgressBar; replace: boolean;
       out AImportResult: TTheWordModuleImportResult;
@@ -479,7 +479,8 @@ type
     function HasAIKey(Scope: TAICredentialScope): Boolean;
     function TryGetAIKey(Scope: TAICredentialScope; out Secret,
       ErrorMessage: string): Boolean;
-    procedure SetAIKey(Scope: TAICredentialScope; const Secret: string);
+    procedure SetAIKey(Scope: TAICredentialScope; const Secret: string;
+      const BoundProvider: string = '');
     procedure ApplyAISettings(const Settings: TAIProjectAISettings);
     property AIConfig: TProjectConfig read FConfig;
     function GetFlowExamples(const FlowId: string): TAIFlowExampleArray;
@@ -776,17 +777,16 @@ type
     parsing and result application remain on the main thread. }
   TSingleLLMRequestThread = class(TThread)
   private
-    FApiKey: string;
+    FConnection: TAIResolvedConnection;
+    FFormat: TLLMOutputFormat;
     FErrorMessage: string;
     FMessages: TLLMMessageArray;
-    FModel: string;
-    FProvider: string;
     FResponse: TLLMResponse;
   protected
     procedure Execute; override;
   public
-    constructor Create(const AProvider, AModel, AApiKey: string;
-      const AMessages: TLLMMessageArray);
+    constructor Create(const Connection: TAIResolvedConnection;
+      const AMessages: TLLMMessageArray; Format: TLLMOutputFormat);
     property ErrorMessage: string read FErrorMessage;
     property Response: TLLMResponse read FResponse;
   end;
@@ -815,14 +815,13 @@ const
     'Associated'
   );
 
-constructor TSingleLLMRequestThread.Create(const AProvider, AModel,
-  AApiKey: string; const AMessages: TLLMMessageArray);
+constructor TSingleLLMRequestThread.Create(const Connection: TAIResolvedConnection;
+  const AMessages: TLLMMessageArray; Format: TLLMOutputFormat);
 begin
   inherited Create(True);
   FreeOnTerminate := False;
-  FProvider := AProvider;
-  FModel := AModel;
-  FApiKey := AApiKey;
+  FConnection := Connection;
+  FFormat := Format;
   FMessages := AMessages;
 end;
 
@@ -835,9 +834,10 @@ begin
     try
       // HTTP clients are created and used in the worker thread, matching the
       // batch-processing lifecycle.
-      Client := llmclient.CreateBackend(FProvider, FModel, FApiKey);
+      Client := llmclient.CreateBackend(FConnection.Definition, FConnection.Model,
+        FConnection.ApiKey, FConnection.UseResponses, FConnection.UseNativeJSON);
       Client.PreferFastResponse := True;
-      FResponse := Client.AskChatCompletions(FMessages);
+      FResponse := Client.Generate(FMessages, FFormat);
     except
       on E: Exception do
         FErrorMessage := E.Message;
@@ -847,13 +847,12 @@ begin
   end;
 end;
 
-function AskChatCompletionsResponsive(const Provider, Model, ApiKey: string;
-  const Messages: TLLMMessageArray): TLLMResponse;
+function GenerateResponsive(const Connection: TAIResolvedConnection;
+  const Messages: TLLMMessageArray; Format: TLLMOutputFormat): TLLMResponse;
 var
   RequestThread: TSingleLLMRequestThread;
 begin
-  RequestThread := TSingleLLMRequestThread.Create(Provider, Model, ApiKey,
-    Messages);
+  RequestThread := TSingleLLMRequestThread.Create(Connection,Messages,Format);
   try
     RequestThread.Start;
     while not RequestThread.Finished do
@@ -1057,15 +1056,12 @@ begin
 end;
 
 function TProject.TryResolveAssociationAIConfiguration(out AFlow: IAIVerseFlow;
-  out AProvider, AModel, AApiKey: string): Boolean;
+  out Connection: TAIResolvedConnection): Boolean;
 var
   FlowConfig: IAIFlowConfig;
-  Connection: TAIResolvedConnection;
 begin
   AFlow := nil;
-  AProvider := '';
-  AModel := '';
-  AApiKey := '';
+  Connection := Default(TAIResolvedConnection);
   FLastAIConfigurationError := SAIConfigurationMissing;
   Result := False;
   if not Assigned(FPersistence) then
@@ -1078,18 +1074,13 @@ begin
       Exit;
 
     Connection := ResolveAIConnection(FConfig, nil, AFlow, acsAssociation);
-    AProvider := Connection.Provider;
-    AModel := Connection.Model;
-    AApiKey := Connection.ApiKey;
-    Result := not AModel.IsEmpty and not AApiKey.IsEmpty;
+    Result := True;
   except
     on E: Exception do
     begin
       if E is EAICredentialError then FLastAIConfigurationError := E.Message;
       AFlow := nil;
-      AProvider := '';
-      AModel := '';
-      AApiKey := '';
+      Connection := Default(TAIResolvedConnection);
       Result := False;
     end;
   end;
@@ -1098,12 +1089,9 @@ end;
 function TProject.IsAIConfigurationAvailable: Boolean;
 var
   Flow: IAIVerseFlow;
-  Provider: string;
-  Model: string;
-  ApiKey: string;
+  Connection: TAIResolvedConnection;
 begin
-  Result := TryResolveAssociationAIConfiguration(Flow, Provider, Model,
-    ApiKey);
+  Result := TryResolveAssociationAIConfiguration(Flow,Connection);
 end;
 
 function TProject.HasCustomStatus: boolean;
@@ -5532,9 +5520,7 @@ var
   resp: TLLMResponse;
   parsed: TAIFlowResult;
   v: TVerse;
-  Provider: string;
-  Model: string;
-  ApiKey: string;
+  Connection: TAIResolvedConnection;
   RequestedReference: string;
   RequestedGeneration: QWord;
   RequestedSource, RequestedTarget: string;
@@ -5566,8 +5552,7 @@ begin
   FLastLLMUsage.TotalTokens := 0;
   FLastLLMCallCompleted := False;
 
-  if not TryResolveAssociationAIConfiguration(flow, Provider, Model,
-    ApiKey) then
+  if not TryResolveAssociationAIConfiguration(flow,Connection) then
   begin
     ShowMessage(FLastAIConfigurationError);
     Exit;
@@ -5597,7 +5582,7 @@ begin
   try
     try
       msgs := flow.BuildMessages(v);
-      resp := AskChatCompletionsResponsive(Provider, Model, ApiKey, msgs);
+      resp := GenerateResponsive(Connection,msgs,flow.OutputFormat);
       FLastLLMUsage := resp.Usage;
       FLastLLMCallCompleted := True;
 
@@ -7021,25 +7006,33 @@ begin
   Result := FConfig.AICredentials.TryResolve(Scope, Secret, ErrorMessage);
 end;
 
-procedure TProject.SetAIKey(Scope: TAICredentialScope; const Secret: string);
-var Provider, Model, Prefix: string;
+procedure TProject.SetAIKey(Scope: TAICredentialScope; const Secret: string;
+  const BoundProvider: string);
+var Provider, FlowModel, FlowProvider, Prefix: string;
+  Common: TAICommonSettings;
 begin
-  FConfig.AICredentials.Stage(Scope, Secret);
+  Provider := BoundProvider;
   if Trim(Secret) <> '' then
   begin
-    Model := ResolveCommonAISettings(FConfig).Model;
-    Provider := '';
-    if Scope <> acsCommon then
+    if Provider = '' then
     begin
-      if Scope = acsAssociation then Prefix := 'ai.flow.association.'
-      else Prefix := 'ai.flow.translation.';
-      Provider := CanonicalAIProvider(FConfig.ReadString(Prefix + 'provider'));
-      if Trim(FConfig.ReadString(Prefix + 'model')) <> '' then
-        Model := FConfig.ReadString(Prefix + 'model');
+      Common := ResolveCommonAISettings(FConfig);
+      Provider := Common.Provider;
+      if Scope <> acsCommon then
+      begin
+        if Scope = acsAssociation then Prefix := 'ai.flow.association.'
+        else Prefix := 'ai.flow.translation.';
+        FlowProvider := Trim(FConfig.ReadString(Prefix + 'provider'));
+        FlowModel := Trim(FConfig.ReadString(Prefix + 'model'));
+        if (FlowProvider <> '') and (FlowProvider <> AI_INHERIT_PROJECT_PROVIDER) then
+          Provider := CanonicalAIProvider(FlowProvider)
+        else if (FlowProvider = '') and (FlowModel <> '') and not SameText(FlowModel, Common.Model) then
+          Provider := AIProviderForModel(FlowModel);
+      end;
     end;
-    if Provider = '' then Provider := AIProviderForModel(Model);
     FConfig.WriteString(AICredentialProviderKey(Scope), Provider);
   end;
+  FConfig.AICredentials.Stage(Scope, Secret);
   FLastCredentialWarning := '';
   PendingEditorChanged(Self);
 end;

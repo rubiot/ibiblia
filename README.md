@@ -32,7 +32,11 @@ Extract the complete ZIP into a folder your user can write to and run `iBiblia.e
 
 Bible imports use unlocked theWord `.ont`, `.nt` and `.ot` files, preferably UTF-8. Encrypted modules are unsupported. Dictionary imports require unencrypted, uncompressed `.dct.twm` modules with RTF content. Projects remain `.bib` files. See the manuals for scope, import rules and export options.
 
-`iBiblia.models.json`, beside the executable, is the editable model catalog for the implemented OpenAI, DeepSeek and Google providers. For example:
+In LLM Options, select a provider, use **Get API key** to open its key portal and choose a model. The dialog retrieves the account's model list in the background and caches it for 24 hours. **Refresh models** requests a new list. You can also type a model ID. **Test** sends a short generation request using the settings on the current tab.
+
+Machine defaults support OpenAI, DeepSeek, Google Gemini and custom OpenAI-compatible endpoints. When adding a custom provider, choose Chat Completions or Responses and enter the API base URL including any version path. Remote endpoints require HTTPS. A local server can use HTTP and can operate without a key. Projects and individual flows can override the machine defaults.
+
+`iBiblia.models.json`, beside the executable, provides editable offline suggestions and model capabilities for the built-in providers. An entry can look like this:
 
 ```json
 {
