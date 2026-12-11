@@ -23,9 +23,9 @@
       <AutoIncrementBuild Value="False"/>
       <MajorVersionNr Value="1"/>
       <MinorVersionNr Value="1"/>
-      <RevisionNr Value="0"/>
+      <RevisionNr Value="2"/>
       <BuildNr Value="0"/>
-      <StringTable CompanyName="Rúbio R. C. Terra (rubio.terra@gmail.com)" FileDescription="Ferramenta para associação de textos bíblicos" ProductName="iBiblia" ProductVersion="1.1.0.0"/>
+      <StringTable CompanyName="Rúbio R. C. Terra (rubio.terra@gmail.com)" FileDescription="Ferramenta para associação de textos bíblicos" ProductName="iBiblia" ProductVersion="1.1.2.0"/>
     </VersionInfo>
     <BuildModes Count="5" Active="Release">
       <Item1 Name="Debug" Default="True"/>
