@@ -7,7 +7,8 @@ interface
 uses
   Classes, SysUtils, fpcunit, testregistry, ai_flows, ai_processing_batch,
   PatchFile, ai_batch_orchestrator, ai_batch_work_item, project_config,
-  project_persistence, ai_credential_store, sqlite3conn, sqldb;
+  project_persistence, ai_credential_store, sqlite3conn, sqldb,
+  Forms, Project, BibleScope, project_database_bootstrap, association_memory_service;
 
 type
   TAIProcessingBatchTests = class(TTestCase)
@@ -29,6 +30,7 @@ type
     procedure UseAICommentsReplacesCurrentComments;
     procedure EmptyAICommentsDoNotCreateCommentChange;
     procedure RejectedVerseDoesNotApplyCommentsDecision;
+    procedure ApplyingAcceptedAssociationsCommitsBeforeRefresh;
   end;
 
 implementation
@@ -753,6 +755,123 @@ begin
     OriginalData.Free;
   end;
 end;
+
+procedure TAIProcessingBatchTests.ApplyingAcceptedAssociationsCommitsBeforeRefresh;
+const
+  Reference = '40,1,1';
+  AcceptedPairs = '<par a="0" b="0">';
+var
+  FixtureId: TGUID;
+  FileName, FirstDestination, SourceRevision, BuiltRevision: string;
+  Conn: TSQLite3Connection;
+  Tx: TSQLTransaction;
+  Query: TSQLQuery;
+  I: Integer;
+  Host: TForm;
+  SourcePane, DestinationPane: TScrollBox;
+  ProjectInstance: TProject;
+  Original, Accepted: TAIProcessingBatch;
+
+  function Destination(Row: Integer): string;
+  begin
+    Result := StringOfChar('x', 128) + Chr(Ord('a') + Row mod 26) +
+      Chr(Ord('a') + (Row div 26) mod 26);
+  end;
+
+  function ReadCommittedInfo(const Key: string): string;
+  begin
+    Query.Close;
+    Query.SQL.Text := 'select valor from info where id = :key';
+    Query.ParamByName('key').AsString := Key;
+    Query.Open;
+    Result := Query.Fields[0].AsString;
+  end;
+
+begin
+  Forms.Application.Initialize;
+  CreateGUID(FixtureId);
+  FileName := IncludeTrailingPathDelimiter(GetTempDir(False)) +
+    'ibiblia-ai-batch-' + GUIDToString(FixtureId) + '.bib';
+  FirstDestination := Destination(1);
+  Host := nil;
+  ProjectInstance := nil;
+  Original := nil;
+  Accepted := nil;
+  Conn := nil;
+  try
+    TProjectDatabaseBootstrap.CreateProjectDatabaseFixture(FileName, etNT, 500);
+    Conn := TSQLite3Connection.Create(nil);
+    Tx := TSQLTransaction.Create(Conn);
+    Query := TSQLQuery.Create(Conn);
+    Conn.DatabaseName := FileName;
+    Conn.Transaction := Tx;
+    Query.Database := Conn;
+    Query.Transaction := Tx;
+    // Force a large rebuild to spill dirty pages and hold a writer lock
+    // until the outer transaction (not just the savepoint) is committed.
+    Conn.ExecuteDirect('pragma default_cache_size=20');
+    Query.SQL.Text := 'update pares set pare_texto_origem=''alpha'', ' +
+      'pare_texto_destino=:destination, pare_pares=:pairs, pare_situacao=2 ' +
+      'where rowid=:row';
+    for I := 1 to 500 do
+    begin
+      Query.ParamByName('destination').AsString := Destination(I);
+      if I = 1 then
+        Query.ParamByName('pairs').AsString := ''
+      else
+        Query.ParamByName('pairs').AsString := AcceptedPairs;
+      Query.ParamByName('row').AsInteger := I;
+      Query.ExecSQL;
+    end;
+    Tx.Commit;
+    Conn.Close;
+
+    Host := TForm.CreateNew(nil);
+    ProjectInstance := TProject.Create;
+    SourcePane := TScrollBox.Create(Host);
+    SourcePane.Parent := Host;
+    DestinationPane := TScrollBox.Create(Host);
+    DestinationPane.Parent := Host;
+    ProjectInstance.Escopo := etNT;
+    ProjectInstance.CreateVerseObject(SourcePane, tbOrigem);
+    ProjectInstance.CreateVerseObject(DestinationPane, tbDestino);
+    ProjectInstance.OpenProject(FileName);
+    AssertTrue('initial chapter is visible', Assigned(ProjectInstance.GetChapterSnapshot));
+    ProjectInstance.AutoSave := False;
+
+    Original := TAIProcessingBatch.Create;
+    Accepted := TAIProcessingBatch.Create;
+    Original.Add(Reference, 'alpha', FirstDestination, '', '', 2);
+    Accepted.Add(Reference, 'alpha', FirstDestination, AcceptedPairs, '', 2);
+    Accepted.SetFieldAccepted(0, arfAssociations, True);
+
+    AssertEquals(1, ProjectInstance.ApplyAcceptedBatch(Accepted, Original));
+    AssertEquals(Reference, ProjectInstance.ID);
+    AssertFalse('batch must preserve the autosave preference', ProjectInstance.AutoSave);
+    AssertEquals(AcceptedPairs, ProjectInstance.VerseObjects[tbOrigem].Pairs);
+
+    // Another connection must see the data and the matching memory revision
+    // immediately, without a user save or closing the project.
+    Query.SQL.Text := 'select pare_pares from pares where pare_id = :ref';
+    Query.ParamByName('ref').AsString := Reference;
+    Query.Open;
+    AssertEquals(AcceptedPairs, Query.Fields[0].AsString);
+    SourceRevision := ReadCommittedInfo(ASSOCIATION_MEMORY_SOURCE_REVISION_KEY);
+    BuiltRevision := ReadCommittedInfo(ASSOCIATION_MEMORY_BUILT_REVISION_KEY);
+    AssertTrue('source revision was persisted', SourceRevision <> '');
+    AssertEquals(SourceRevision, BuiltRevision);
+    Query.Close;
+    Tx.Rollback;
+  finally
+    Conn.Free;
+    Accepted.Free;
+    Original.Free;
+    ProjectInstance.Free;
+    Host.Free;
+    DeleteFile(FileName);
+  end;
+end;
+
 
 initialization
   RegisterTest(TAIProcessingBatchTests);

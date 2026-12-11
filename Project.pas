@@ -288,7 +288,8 @@ type
       const Matches: TTranslationPairMatchArray; Offset, Limit: Integer;
       out Occurrences: TTranslationOccurrencePage;
       out ErrorMessage: string): Boolean;
-    procedure RebuildAssociationMemory(ProgressBar: TProgressBar);
+    procedure RebuildAssociationMemory(ProgressBar: TProgressBar;
+      RefreshAfterRebuild: Boolean = True);
     procedure AssociationMemoryRebuildProgress(
       Phase: TAssociationMemoryRebuildPhase; Current, Total: Integer);
     procedure ReconcileEditedVerseAssociationMemory;
@@ -1887,12 +1888,19 @@ begin
     FinishScrollingSession;
   end;
 
-  RebuildAssociationMemory(nil);
+  // The independent memory connection still owns its outer write
+  // transaction after the rebuild savepoint is released. Publish it and its
+  // revision before RefreshUI can read the chapter on another connection.
+  RebuildAssociationMemory(nil, False);
+  Commit;
 
   oldAutoSaveValue := FAutoSave;
   FAutoSave := false;
-  RefreshUI;
-  FAutoSave := oldAutoSaveValue;
+  try
+    RefreshUI;
+  finally
+    FAutoSave := oldAutoSaveValue;
+  end;
 end;
 
 function TProject.ApplyAcceptedBatch(Batch, OriginalData: TAIProcessingBatch;
@@ -5845,7 +5853,8 @@ begin
   end;
 end;
 
-procedure TProject.RebuildAssociationMemory(ProgressBar: TProgressBar);
+procedure TProject.RebuildAssociationMemory(ProgressBar: TProgressBar;
+  RefreshAfterRebuild: Boolean);
 var
   verseData: TVerseData;
   SavedMarker: string;
@@ -5984,7 +5993,7 @@ begin
     if Assigned(FPersistence) and not SavedMarker.IsEmpty then
       FPersistence.LocateReference(SavedMarker);
     FScrollEventsEnabled := OldScrollEventsEnabled;
-    if OldScrollEventsEnabled then
+    if RefreshAfterRebuild and OldScrollEventsEnabled then
     begin
       FExportando := True;
       try
