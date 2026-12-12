@@ -16,6 +16,8 @@ type
     procedure LegacyExamplesWithoutPairsXmlStillLoad;
     procedure AssociationPromptUsesExpectedResponseNotPairsXml;
     procedure IndexedAssociationPromptUsesStoredOccurrencesForExamples;
+    procedure UntouchedTemplatesNeverAddPromptSections;
+    procedure CustomizedTemplatesKeepUserEdits;
     procedure TranslationConfigDefaultsIncludeAssociationsToFalse;
     procedure TranslationConfigDefaultsMarkAddedWordsToFalse;
     procedure TranslationPromptWithoutAssociationsStaysPlainText;
@@ -144,10 +146,10 @@ begin
   Prompt := FlowConfig.BuildPromptFromConfig([
     AI_ASSOCIATION_EXAMPLES_KEY, SaveFlowExamples(Examples)
   ]);
-  AssertTrue(Pos('[s1]word [s2]was [s3]word', Prompt) > 0);
-  AssertTrue(Pos('[t1]era [t2]palavra', Prompt) > 0);
+  AssertTrue(Pos('[1]word [2]was [3]word', Prompt) > 0);
+  AssertTrue(Pos('[1]era [2]palavra', Prompt) > 0);
   AssertTrue('The stored association refers to the second occurrence of word',
-    Pos('[["s3"],["t2"]]', Prompt.Replace(' ', '')) > 0);
+    Pos('[[3],[2]]', Prompt.Replace(' ', '')) > 0);
   AssertEquals(0, Pos('<par ', Prompt));
   AssertEquals(0, Pos(Examples[0].ExpectedResponse, Prompt));
   AssertEquals(0, Pos(Examples[1].SourceText, Prompt));
@@ -155,6 +157,57 @@ begin
   AssertEquals(0, Pos(Examples[2].ReferenceCaption, Prompt));
 end;
 
+
+procedure TAIFlowConfigTests.UntouchedTemplatesNeverAddPromptSections;
+var
+  Association, Translation: IAIFlowConfig;
+  AssociationTemplate, TranslationTemplate: string;
+  Field: TAIFlowConfigField;
+begin
+  Association := GetFlowConfigById('association');
+  Translation := GetFlowConfigById('translation');
+  AssertEquals('', Association.GetDefaultCustomInstructions);
+  AssertEquals('', Translation.GetDefaultCustomInstructions);
+  for Field in Association.GetConfigFields do
+    if Field.Key = AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS then
+      AssertEquals('', Field.DefaultValue);
+  for Field in Translation.GetConfigFields do
+    if Field.Key = AI_TRANSLATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS then
+      AssertEquals('', Field.DefaultValue);
+
+  AssociationTemplate := ' ' + StringReplace(DEFAULT_ASSOCIATION_CUSTOM_INSTRUCTIONS,
+    LineEnding, #10, [rfReplaceAll]) + #10;
+  TranslationTemplate := DEFAULT_TRANSLATION_CUSTOM_INSTRUCTIONS + LineEnding;
+  AssertEquals(DEFAULT_ASSOCIATION_PROMPT, Association.BuildPromptFromConfig([
+    AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS, AssociationTemplate]));
+  AssertEquals(Association.BuildPromptFromConfig([AI_ASSOCIATION_CONFIG_KEY_USE_INDICES, False]),
+    Association.BuildPromptFromConfig([AI_ASSOCIATION_CONFIG_KEY_USE_INDICES, False,
+      AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS, AssociationTemplate]));
+  AssertEquals(DEFAULT_TRANSLATION_PROMPT, Translation.BuildPromptFromConfig([
+    AI_TRANSLATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS, TranslationTemplate]));
+  AssertEquals(Translation.BuildPromptFromConfig([
+      AI_TRANSLATION_CONFIG_KEY_INCLUDE_ASSOCIATIONS, True]),
+    Translation.BuildPromptFromConfig([
+      AI_TRANSLATION_CONFIG_KEY_INCLUDE_ASSOCIATIONS, True,
+      AI_TRANSLATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS, TranslationTemplate,
+      AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS, AssociationTemplate]));
+end;
+
+procedure TAIFlowConfigTests.CustomizedTemplatesKeepUserEdits;
+var
+  AssociationRule, TranslationRule, Prompt: string;
+begin
+  AssociationRule := DEFAULT_ASSOCIATION_CUSTOM_INSTRUCTIONS + LineEnding +
+    'Pair articles separately.';
+  TranslationRule := StringReplace(DEFAULT_TRANSLATION_CUSTOM_INSTRUCTIONS,
+    'Define preferred terminology', 'Translate logos as Word', []);
+  Prompt := GetFlowConfigById('translation').BuildPromptFromConfig([
+    AI_TRANSLATION_CONFIG_KEY_INCLUDE_ASSOCIATIONS, True,
+    AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS, AssociationRule,
+    AI_TRANSLATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS, TranslationRule]);
+  AssertTrue(Pos(AssociationRule, Prompt) > 0);
+  AssertTrue(Pos(TranslationRule, Prompt) > 0);
+end;
 
 procedure TAIFlowConfigTests.TranslationConfigDefaultsIncludeAssociationsToFalse;
 var

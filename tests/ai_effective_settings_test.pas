@@ -31,6 +31,8 @@ type
     procedure ExistingCommonAndLegacyValuesRemainProjectOverrides;
     procedure ReadingLegacyCredentialsDoesNotMigrateOrWrite;
     procedure SavingLegacySettingsBindsProviderAndMigratesMetadata;
+    procedure LegacyPromptMigratesOnlyRealInstructions;
+    procedure StoredTemplatesAreIgnoredBeforeOpeningOptions;
     procedure ProjectKeyOverridesGlobalUntilExplicitlyInherited;
     procedure MissingSelectedProjectKeyNeverFallsBackToGlobal;
     procedure UnavailableProjectKeyNeverFallsBackToGlobal;
@@ -47,13 +49,15 @@ type
     procedure NonpositiveAutoSaveIntervalRemainsSupported;
     procedure BatchPreparationFreezesResolvedExecutionSettings;
     procedure ExplicitProviderControlsManualModelAndProtocol;
+    procedure RankingRecalculatesModelOptionsWithoutChangingTheProvider;
     procedure CustomEndpointChangesInvalidateKeys;
     procedure RejectsUnsafeProviderAddresses;
   end;
 
 implementation
 
-uses sqlite3conn, sqldb, ai_providers;
+uses sqlite3conn, sqldb, ai_providers, ai_association_flow, ai_translation_flow,
+  llmclient, verse_render_buffer;
 
 procedure TAIEffectiveSettingsTests.ExplicitProviderControlsManualModelAndProtocol;
 var D: TAIProviderDefinition; Draft: TAIProjectAISettings; C: TAIResolvedConnection;
@@ -102,6 +106,37 @@ begin
   finally
     Opened.Free;
   end;
+end;
+
+procedure TAIEffectiveSettingsTests.RankingRecalculatesModelOptionsWithoutChangingTheProvider;
+var
+  Draft: TAIProjectAISettings;
+  Base, Candidate: TAIResolvedConnection;
+  D: TAIProviderDefinition;
+begin
+  Draft := ReadProjectAISettings(FConfig);
+  Base := ResolveDraftAIConnection(Draft, FGlobal, 'OpenAI', 'gpt-6-astra',
+    'test-only-flow', 'OpenAI');
+  Candidate := ConnectionForModel(Base, 'gpt-4o-mini');
+  AssertFalse(Candidate.UseResponses);
+  AssertTrue(Candidate.UseNativeJSON);
+  AssertEquals('test-only-flow', Candidate.ApiKey);
+  AssertEquals(Ord(asoFlow), Ord(Candidate.CredentialSource));
+  AssertEquals('gpt-6-astra', Base.Model);
+  AssertTrue(Base.UseResponses);
+  AssertFalse(Base.UseNativeJSON);
+
+  D := Default(TAIProviderDefinition);
+  D.DisplayName := 'Test server';
+  D.BaseURL := 'http://localhost:4142/v1';
+  D.Id := FGlobal.PutProvider(D);
+  Base := ResolveDraftAIConnection(Draft, FGlobal, D.Id, '', 'local-key', D.Id, False);
+  Candidate := ConnectionForModel(Base, 'gpt-6-luna');
+  AssertEquals(D.Id, Candidate.Provider);
+  AssertEquals(D.BaseURL, Candidate.Definition.BaseURL);
+  AssertEquals('local-key', Candidate.ApiKey);
+  AssertFalse(Candidate.UseNativeJSON);
+  AssertFalse(Candidate.UseResponses);
 end;
 
 procedure TAIEffectiveSettingsTests.CustomEndpointChangesInvalidateKeys;
@@ -371,6 +406,57 @@ begin
   AssertFalse(FConfig.HasKey(AICredentialProviderKey(acsCommon)));
   AssertFalse(FConfig.HasKey(AISettingConfigKey(aisModel)));
   AssertEquals('synthetic-legacy-deepseek', FConfig.ReadString(AI_LEGACY_COMMON_CREDENTIAL_KEY));
+end;
+
+procedure TAIEffectiveSettingsTests.LegacyPromptMigratesOnlyRealInstructions;
+const
+  Rule = 'Keep names together.';
+var
+  DefaultPrompt, Header: string;
+  Context: IAIFlowContext;
+begin
+  Context := CreateAIFlowContext(FConfig);
+  DefaultPrompt := GetFlowConfigById('association').BuildPromptFromConfig([
+    AI_ASSOCIATION_CONFIG_KEY_USE_INDICES, False]);
+  Header := LineEnding + LineEnding + '=== Additional Project-Specific Instructions ===' + LineEnding;
+  FConfig.WriteString(LEGACY_PROMPT_KEY, StringReplace(DefaultPrompt, LineEnding, #10, [rfReplaceAll]));
+  MigrateLegacyAISettings(FConfig);
+  AssertEquals('', Context.GetProjectInfo(AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS));
+  AssertEquals('', FConfig.ReadString(AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS));
+  FConfig.WriteString(LEGACY_PROMPT_KEY, DefaultPrompt + Header + DEFAULT_ASSOCIATION_CUSTOM_INSTRUCTIONS);
+  MigrateLegacyAISettings(FConfig);
+  AssertEquals('', Context.GetProjectInfo(AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS));
+  AssertEquals('', FConfig.ReadString(AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS));
+  FConfig.WriteString(LEGACY_PROMPT_KEY, DefaultPrompt + Header + Rule);
+  AssertEquals(Rule, Context.GetProjectInfo(AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS));
+  MigrateLegacyAISettings(FConfig);
+  AssertEquals(Rule, FConfig.ReadString(AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS));
+end;
+
+procedure TAIEffectiveSettingsTests.StoredTemplatesAreIgnoredBeforeOpeningOptions;
+var
+  Buffer: TVerseRenderBuffer;
+  Flow: IAIVerseFlow;
+  Messages: TLLMMessageArray;
+begin
+  SeedRawInfo(AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS, DEFAULT_ASSOCIATION_CUSTOM_INSTRUCTIONS);
+  SeedRawInfo(AI_TRANSLATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS, DEFAULT_TRANSLATION_CUSTOM_INSTRUCTIONS);
+  Buffer := TVerseRenderBuffer.Create;
+  try
+    Buffer.LoadTexts('word word', 'palavra palavra');
+    Flow := AssociationFlow;
+    Messages := Flow.BuildMessages(Buffer.SourceVerse);
+    AssertEquals(DEFAULT_ASSOCIATION_PROMPT, Messages[0].Content);
+    Flow := GetFlowConfigById('translation').CreateFlowInstance(CreateAIFlowContext(FConfig));
+    Messages := Flow.BuildMessages(Buffer.SourceVerse);
+    AssertEquals(DEFAULT_TRANSLATION_PROMPT, Messages[0].Content);
+    AssertEquals(DEFAULT_ASSOCIATION_CUSTOM_INSTRUCTIONS,
+      FConfig.ReadString(AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS));
+    AssertEquals(DEFAULT_TRANSLATION_CUSTOM_INSTRUCTIONS,
+      FConfig.ReadString(AI_TRANSLATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS));
+  finally
+    Buffer.Free;
+  end;
 end;
 
 procedure TAIEffectiveSettingsTests.SavingLegacySettingsBindsProviderAndMigratesMetadata;

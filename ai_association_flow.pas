@@ -35,12 +35,12 @@ const
     ASSOCIATION_ACCURACY_RULES;
 
   INDEXED_ASSOCIATION_RULES =
-    'Each [sN] or [tN] labels one occurrence of the following word. Match repeated words by context, even when clauses are reordered.' + LineEnding +
-    'Each pair in "data" contains two nonempty arrays of IDs: original (s) first, translation (t) second.' + LineEnding +
-    'Copy only IDs from this input, without brackets or word text. Use each ID at most once. Group related IDs in one pair, even when they are not adjacent.' + LineEnding +
+    'Each [N] labels one occurrence of the following word. Match repeated words by context, even when clauses are reordered.' + LineEnding +
+    'Each pair in "data" contains two nonempty arrays of IDs: original first, translation second.' + LineEnding +
+    'Return N as a JSON integer without quotes. Use each ID at most once per side. Group related IDs in one pair, even when they are not adjacent.' + LineEnding +
     ASSOCIATION_ACCURACY_RULES;
 
-  INDEXED_DATA_EXAMPLE = '  "data": [[["s1"], ["t2"]], [["s2", "s3"], ["t1"]]]';
+  INDEXED_DATA_EXAMPLE = '  "data": [[[1], [2]], [[2, 3], [1]]]';
 
   DEFAULT_ASSOCIATION_PROMPT =
     ASSOCIATION_PROMPT_HEADER + LineEnding + LineEnding +
@@ -59,7 +59,7 @@ const
   AI_ASSOCIATION_CONFIG_KEY_API_KEY = 'ai.flow.association.api_key';
   AI_ASSOCIATION_CONFIG_KEY_PROVIDER = 'ai.flow.association.provider';
   
-  // Default customizable instructions (shown to user)
+  // Original template saved by older versions of the options dialog.
   DEFAULT_ASSOCIATION_CUSTOM_INSTRUCTIONS =
     'Additional guidelines (optional):' + LineEnding +
     LineEnding +
@@ -86,6 +86,9 @@ type
   
   { TAIAssociationFlowConfig - Configuration provider for association flow }
   TAIAssociationFlowConfig = class(TInterfacedObject, IAIFlowConfig)
+  private
+    function CreateConfiguredFlow(Context: IAIFlowContext;
+      CompleteMissing: Boolean): IAIVerseFlow;
   public
     function GetFlowId: string;
     function GetDisplayName: string;
@@ -103,6 +106,7 @@ type
     FPrompt: string;
     FIncludeComments: Boolean;
     FUseIndices: Boolean;
+    FCompleteMissing: Boolean;
     FProviderOverride: string;
     FModelOverride: string;
     FApiKeyOverride: string;
@@ -126,6 +130,7 @@ type
                        AUseIndices: Boolean = True);
   end;
 
+  function CreateCompletionAssociationFlow(Context: IAIFlowContext): IAIVerseFlow;
   // Helper to parse raw json into TAssociationResult (pure)
   function ParseAssociationJson(const RawJson: string;
     UseIndices: Boolean = False): TAssociationResult;
@@ -145,9 +150,9 @@ resourcestring
   SDisplayNameAssociation = 'Association';
   SDescriptionAssociation = 'Matches corresponding phrases between original and translated texts';
   SOutputFormatInfoAssociation = 'This flow expects JSON output: {"data": [[original, translation], ...], "comments": "..." (optional)}';
-  SOutputFormatInfoIndexed = 'JSON with word IDs, for example {"data":[[["s1"],["t2","t3"]]]}.';
+  SOutputFormatInfoIndexed = 'JSON with numeric word positions, for example {"data":[[[1],[2,3]]]}.';
   SConfigUseIndicesDisplayName = 'Identify repeated words by position (experimental)';
-  SConfigUseIndicesDescription = 'Send a unique ID for each word and use these IDs to apply associations. Clear this option to match by text.';
+  SConfigUseIndicesDescription = 'Number the words in each verse starting at 1 and apply associations by position. Clear this option to match by text.';
   SConfigAdditionalInstructionsDisplayName = 'Additional Instructions';
   SConfigAdditionalInstructionsDescription = 'Add specific guidelines for your project (e.g., handling of poetry, examples for edge cases)';
   SConfigIncludeCommentsDisplayName = 'Include AI Comments';
@@ -180,8 +185,8 @@ begin
       Buffer.LoadPair(Example.SourceXml, Example.TargetXml, Example.PairsXml);
       Data := IndexedExampleData(Buffer.SourceVerse);
       if Data = '' then Exit;
-      Result := 'Original: ' + IndexedVerseText(Buffer.SourceVerse, 's') + LineEnding +
-        'Translated: ' + IndexedVerseText(Buffer.DestinationVerse, 't') + LineEnding +
+      Result := 'Original: ' + IndexedVerseText(Buffer.SourceVerse) + LineEnding +
+        'Translated: ' + IndexedVerseText(Buffer.DestinationVerse) + LineEnding +
         'Expected response: {"data":' + Data + '}';
     except
       on E: Exception do
@@ -445,10 +450,8 @@ begin
     OutputObject + LineEnding + LineEnding +
     Rules;
 
-  if Trim(CustomInstructions) <> '' then
-    Result := Result + LineEnding + LineEnding +
-      '=== Additional Project-Specific Instructions ===' + LineEnding +
-      Trim(CustomInstructions);
+  Result := Result + CustomInstructionsSection(CustomInstructions,
+    DEFAULT_ASSOCIATION_CUSTOM_INSTRUCTIONS);
 
   if ExamplesAsDataValue then
     ExamplesSection := FormatAssociationDataExamplesPromptSection(
@@ -500,22 +503,21 @@ begin
   Result := Length(Pairs) + Length(IndexedPairs);
 end;
 
-function ReadAssociationIDs(Node: TJSONData; Prefix: Char;
-  out IDs: TAssociationIDs): Boolean;
+function ReadAssociationIDs(Node: TJSONData; out IDs: TAssociationIDs): Boolean;
 var
   I, J, Number: Integer;
-  ID: string;
+  ID: TJSONData;
 begin
   Result := False;
   if not (Node is TJSONArray) or (Node.Count = 0) then Exit;
   SetLength(IDs, Node.Count);
   for I := 0 to Node.Count - 1 do
   begin
-    if not (Node.Items[I] is TJSONString) then Exit;
-    ID := Node.Items[I].AsString;
-    if (Length(ID) < 2) or (ID[1] <> Prefix) or
-       not TryStrToInt(Copy(ID, 2, MaxInt), Number) or (Number < 1) or
-       (ID <> Prefix + IntToStr(Number)) then Exit;
+    ID := Node.Items[I];
+    // Reject wider numbers before conversion so they cannot wrap to a valid position.
+    if not (ID is TJSONNumber) or (TJSONNumber(ID).NumberType <> ntInteger) then Exit;
+    Number := ID.AsInteger;
+    if Number < 1 then Exit;
     for J := 0 to I - 1 do
       if IDs[J] = Number then Exit;
     IDs[I] := Number;
@@ -573,8 +575,8 @@ begin
         if PArr.Count <> 2 then Continue;
         if UseIndices then
         begin
-          if ReadAssociationIDs(PArr.Items[0], 's', Indexed.Source) and
-             ReadAssociationIDs(PArr.Items[1], 't', Indexed.Target) then
+          if ReadAssociationIDs(PArr.Items[0], Indexed.Source) and
+             ReadAssociationIDs(PArr.Items[1], Indexed.Target) then
           begin
             SetLength(Result.IndexedPairs, Length(Result.IndexedPairs) + 1);
             Result.IndexedPairs[High(Result.IndexedPairs)] := Indexed;
@@ -593,7 +595,7 @@ begin
         Result.Pairs[High(Result.Pairs)] := Pair;
       end;
       if UseIndices and (Arr.Count > 0) and (Result.PairCount = 0) then
-        Result.ParseError := 'Expected pairs of non-empty arrays of source and translation IDs';
+        Result.ParseError := 'Expected two non-empty arrays of positive integers per association';
     except
       on E: Exception do
         Result.ParseError := E.Message;
@@ -627,7 +629,7 @@ end;
 
 function TAIAssociationFlowConfig.GetDefaultCustomInstructions: string;
 begin
-  Result := DEFAULT_ASSOCIATION_CUSTOM_INSTRUCTIONS;
+  Result := '';
 end;
 
 function TAIAssociationFlowConfig.GetConfigFields: TAIFlowConfigFieldArray;
@@ -638,7 +640,7 @@ begin
   Result[0].Key := AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS;
   Result[0].DisplayName := SConfigAdditionalInstructionsDisplayName;
   Result[0].FieldType := 'memo';
-  Result[0].DefaultValue := DEFAULT_ASSOCIATION_CUSTOM_INSTRUCTIONS;
+  Result[0].DefaultValue := GetDefaultCustomInstructions;
   Result[0].Description := SConfigAdditionalInstructionsDescription;
   Result[0].Required := False;
 
@@ -749,6 +751,24 @@ begin
 end;
 
 function TAIAssociationFlowConfig.CreateFlowInstance(Context: IAIFlowContext): IAIVerseFlow;
+begin
+  Result := CreateConfiguredFlow(Context, False);
+end;
+
+function CreateCompletionAssociationFlow(Context: IAIFlowContext): IAIVerseFlow;
+var
+  Config: TAIAssociationFlowConfig;
+begin
+  Config := TAIAssociationFlowConfig.Create;
+  try
+    Result := Config.CreateConfiguredFlow(Context, True);
+  finally
+    Config.Free;
+  end;
+end;
+
+function TAIAssociationFlowConfig.CreateConfiguredFlow(Context: IAIFlowContext;
+  CompleteMissing: Boolean): IAIVerseFlow;
 var
   customInstructions: string;
   includeComments, useIndices: Boolean;
@@ -765,7 +785,8 @@ begin
   // Read configuration from project
   customInstructions := Context.GetProjectInfo(AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS);
   includeComments := LowerCase(Context.GetProjectInfo(AI_ASSOCIATION_CONFIG_KEY_INCLUDE_COMMENTS)) = 'true';
-  useIndices := StrToBoolDef(Context.GetProjectInfo(AI_ASSOCIATION_CONFIG_KEY_USE_INDICES), True);
+  useIndices := CompleteMissing or
+    StrToBoolDef(Context.GetProjectInfo(AI_ASSOCIATION_CONFIG_KEY_USE_INDICES), True);
   providerOverride := Context.GetProjectInfo(AI_ASSOCIATION_CONFIG_KEY_PROVIDER);
   modelOverride := Context.GetProjectInfo(AI_ASSOCIATION_CONFIG_KEY_MODEL);
   apiKeyOverride := '';
@@ -800,6 +821,7 @@ begin
     useIndices
   );
   
+  flow.FCompleteMissing := CompleteMissing;
   Result := flow;
 end;
 
@@ -847,6 +869,11 @@ begin
 end;
 
 procedure TAIAssociationFlow.PrepareRequest(Verse: TVerse; out Messages: array of TLLMMessage);
+const
+  CompletionRules =
+    'Keep all existing associations unchanged. Return only new pairs in "data". ' +
+    'Use only the available IDs listed for each side. ' +
+    'Return an empty "data" array if no further clear correspondence exists.';
 begin
   // Legacy fixed-size support; expect length >=2
   if Length(Messages) >= 2 then
@@ -855,8 +882,16 @@ begin
     Messages[0].Content := FPrompt;
     Messages[1].Role := 'user';
     if FUseIndices then
-      Messages[1].Content := 'Original: ' + IndexedVerseText(Verse, 's') + LineEnding +
-        'Translated: ' + IndexedVerseText(Verse.PairedVerse, 't')
+    begin
+      Messages[1].Content := 'Original: ' + IndexedVerseText(Verse) + LineEnding +
+        'Translated: ' + IndexedVerseText(Verse.PairedVerse);
+      if FCompleteMissing and Verse.HasAssociations then
+      begin
+        Messages[0].Content := FPrompt + LineEnding + LineEnding + CompletionRules;
+        Messages[1].Content := Messages[1].Content + LineEnding +
+          IndexedCompletionContext(Verse);
+      end;
+    end
     else if Assigned(Verse.PairedVerse) then
       Messages[1].Content := Format('Original: "%s"\nTranslated: "%s"',[Verse.PlainText, Verse.PairedVerse.PlainText])
     else
@@ -888,7 +923,7 @@ begin
   begin
     AssocResult := TAssociationResult(Result);
     if (AssocResult.ParseError = '') and (AssocResult.PairCount = 0) and
-       Assigned(Verse) then
+       Assigned(Verse) and not (FCompleteMissing and Verse.HasAssociations) then
     begin
       if (Trim(Verse.Text) <> '') or
          (Assigned(Verse.PairedVerse) and
@@ -1104,6 +1139,8 @@ begin
       AppliedPairCount := ApplyAssociationPairs(Assoc, Verse);
     if AppliedPairCount = 0 then
     begin
+      if FCompleteMissing and (OldPairs <> '') then
+        Exit;
       if (Trim(Verse.Text) <> '') or
          (Trim(Verse.PairedVerse.Text) <> '') or
          (Assoc.PairCount > 0) then

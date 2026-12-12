@@ -9999,3 +9999,685 @@ msgstr "The AI provider returned no usable text."
 msgctxt "ai_options_worker.rsemptyreply"
 msgid "The provider returned an empty response."
 msgstr "The provider returned an empty response."
+
+#: formassociationbatch.sassociationbatchtitle
+msgid "Associate verses with AI"
+msgstr "Associate verses with AI"
+
+#: formassociationbatch.sbatchselection
+msgid "Selected verses"
+msgstr "Selected verses"
+
+#: formassociationbatch.swithoutassociations
+msgid "No associations"
+msgstr "No associations"
+
+#: formassociationbatch.spartialassociations
+msgid "Partially associated"
+msgstr "Partially associated"
+
+#: formassociationbatch.scompleteassociations
+msgid "Fully associated"
+msgstr "Fully associated"
+
+#: formassociationbatch.sunavailablefmt
+#, object-pascal-format
+msgid "Excluded due to missing text or invalid associations (%d)."
+msgstr "Excluded due to missing text or invalid associations (%d)."
+
+#: formassociationbatch.sonlyunassociated
+msgid "Only associate verses without associations"
+msgstr "Only associate verses without associations"
+
+#: formassociationbatch.scompletemissing
+msgid "Complete missing associations"
+msgstr "Complete missing associations"
+
+#: formassociationbatch.sredoall
+msgid "Redo all associations"
+msgstr "Redo all associations"
+
+#: formassociationbatch.ssendone
+msgid "One verse will be sent to the AI."
+msgstr "One verse will be sent to the AI."
+
+#: formassociationbatch.ssendmanyfmt
+#, object-pascal-format
+msgid "%d verses will be sent to the AI."
+msgstr "%d verses will be sent to the AI."
+
+#: formassociationbatch.ssendnone
+msgid "No verses to process in this mode."
+msgstr "No verses to process in this mode."
+
+#: formassociationbatch.sonlyunassociatedhint
+msgid "Verses that already have any associations will be skipped."
+msgstr "Verses that already have any associations will be skipped."
+
+#: formassociationbatch.scompletemissinghint
+msgid "Existing associations will be preserved. This batch uses numeric positions to link only words that are still free."
+msgstr "Existing associations will be preserved. This batch uses numeric positions to link only words that are still free."
+
+#: formassociationbatch.sredoallwarning
+msgid "Applying the accepted proposals will replace all previous associations in those verses."
+msgstr "Applying the accepted proposals will replace all previous associations in those verses."
+
+#: formassociationbatch.sprocessbatch
+msgid "Process"
+msgstr "Process"
+
+#: formassociationbatch.snewassociationsfmt
+#, object-pascal-format
+msgid "%d new associations proposed. Existing associations preserved (%d)."
+msgstr "%d new associations proposed. Existing associations preserved (%d)."
+
+#: formllmoptions.rsevaluateassociations
+msgid "Evaluate associations..."
+msgstr "Evaluate associations..."
+
+#: ai_association_benchmark.sbenchmarkdirect
+msgid "Direct correspondence"
+msgstr "Direct correspondence"
+
+#: ai_association_benchmark.sbenchmarkrepetition
+msgid "Repeated words in reverse order"
+msgstr "Repeated words in reverse order"
+
+#: ai_association_benchmark.sbenchmarkonetomany
+msgid "One word to many"
+msgstr "One word to many"
+
+#: ai_association_benchmark.sbenchmarkmanytoone
+msgid "Many words to one"
+msgstr "Many words to one"
+
+#: ai_association_benchmark.sbenchmarkseparated
+msgid "Nonadjacent words"
+msgstr "Nonadjacent words"
+
+#: ai_association_benchmark.sbenchmarkomission
+msgid "Untranslated word"
+msgstr "Untranslated word"
+
+#: ai_association_benchmark.sbenchmarkreordered
+msgid "Reordered clauses"
+msgstr "Reordered clauses"
+
+#: ai_association_benchmark.sbenchmarkremaining
+msgid "Repeated words with existing associations"
+msgstr "Repeated words with existing associations"
+
+#: ai_association_benchmark.sbenchmarkabstain
+msgid "No further correspondence"
+msgstr "No further correspondence"
+
+#: formassociationbenchmark.sbenchmarktitle
+msgid "Evaluate associations"
+msgstr "Evaluate associations"
+
+#: formassociationbenchmark.sstandardversion
+msgid "Standard test · v1"
+msgstr "Standard test · v1"
+
+#: formassociationbenchmark.sstandarddescription
+msgid "English and Greek to Portuguese. Uses numeric positions and the default prompt. No project texts or settings are sent."
+msgstr "English and Greek to Portuguese. Uses numeric positions and the default prompt. No project texts or settings are sent."
+
+#: formassociationbenchmark.sfromscratch
+msgid "Associate from scratch"
+msgstr "Associate from scratch"
+
+#: formassociationbenchmark.scalllimit
+#, object-pascal-format
+msgid "Up to %d API calls. Charges may apply."
+msgstr "Up to %d API calls. Charges may apply."
+
+#: formassociationbenchmark.schoosemode
+msgid "Select at least one mode."
+msgstr "Select at least one mode."
+
+#: formassociationbenchmark.sbeginevaluation
+msgid "Start evaluation"
+msgstr "Start evaluation"
+
+#: formassociationbenchmark.sstopevaluation
+msgid "Stop evaluation"
+msgstr "Stop evaluation"
+
+#: formassociationbenchmark.sbenchmarkready
+msgid "Select a case to inspect the answer key before starting."
+msgstr "Select a case to inspect the answer key before starting."
+
+#: formassociationbenchmark.sbenchmarkrunning
+#, object-pascal-format
+msgid "Request %d of %d  ·  %s"
+msgstr "Request %d of %d  ·  %s"
+
+#: formassociationbenchmark.sbenchmarkstopping
+msgid "Stopping after the current request."
+msgstr "Stopping after the current request."
+
+#: formassociationbenchmark.sbenchmarkstopped
+#, object-pascal-format
+msgid "Stopped after %d of %d cases."
+msgstr "Stopped after %d of %d cases."
+
+#: formassociationbenchmark.sbenchmarkdone
+#, object-pascal-format
+msgid "Completed  ·  %d of %d cases fully correct."
+msgstr "Completed  ·  %d of %d cases fully correct."
+
+#: formassociationbenchmark.sbenchmarkfailed
+msgid "Request failed. Check the connection, provider and model."
+msgstr "Request failed. Check the connection, provider and model."
+
+#: formassociationbenchmark.sbenchmarkauth
+msgid "The provider denied access. Check the API key and model."
+msgstr "The provider denied access. Check the API key and model."
+
+#: formassociationbenchmark.sbenchmarkquota
+msgid "Provider limit reached. Check your quota or try again later."
+msgstr "Provider limit reached. Check your quota or try again later."
+
+#: formassociationbenchmark.sbenchmarkinternal
+msgid "Could not prepare or evaluate this case."
+msgstr "Could not prepare or evaluate this case."
+
+#: formassociationbenchmark.scasename
+msgid "Test case"
+msgstr "Test case"
+
+#: formassociationbenchmark.scaseresult
+msgid "Result"
+msgstr "Result"
+
+#: formassociationbenchmark.scaseworking
+msgid "Sending…"
+msgstr "Sending…"
+
+#: formassociationbenchmark.scasefailed
+msgid "Failed"
+msgstr "Failed"
+
+#: formassociationbenchmark.scaseinvalid
+msgid "Invalid"
+msgstr "Invalid"
+
+#: formassociationbenchmark.scasecorrect
+msgid "Exact"
+msgstr "Exact"
+
+#: formassociationbenchmark.scomparetab
+msgid "Comparison"
+msgstr "Comparison"
+
+#: formassociationbenchmark.srawtab
+msgid "Model response"
+msgstr "Model response"
+
+#: formassociationbenchmark.sprompttab
+msgid "Sent prompt"
+msgstr "Sent prompt"
+
+#: formassociationbenchmark.svalidjson
+msgid "Valid JSON"
+msgstr "Valid JSON"
+
+#: formassociationbenchmark.svalidformat
+msgid "Format and IDs"
+msgstr "Format and IDs"
+
+#: formassociationbenchmark.sexactprecision
+msgid "Precision"
+msgstr "Precision"
+
+#: formassociationbenchmark.sexactcoverage
+msgid "Coverage"
+msgstr "Coverage"
+
+#: formassociationbenchmark.swordrepeats
+msgid "Repeated words"
+msgstr "Repeated words"
+
+#: formassociationbenchmark.svalidjsonhint
+msgid "Responses containing only valid JSON, without Markdown or extra text."
+msgstr "Responses containing only valid JSON, without Markdown or extra text."
+
+#: formassociationbenchmark.sformathint
+msgid "Responses with the requested structure and no rejected positions."
+msgstr "Responses with the requested structure and no rejected positions."
+
+#: formassociationbenchmark.sprecisionhint
+msgid "Exact new associations divided by all new associations the application could apply."
+msgstr "Exact new associations divided by all new associations the application could apply."
+
+#: formassociationbenchmark.scoveragehint
+msgid "Exact new associations divided by all new associations in the answer key."
+msgstr "Exact new associations divided by all new associations in the answer key."
+
+#: formassociationbenchmark.srepeatshint
+msgid "Exact matches for the selected occurrences of repeated words."
+msgstr "Exact matches for the selected occurrences of repeated words."
+
+#: formassociationbenchmark.snewkey
+msgid "Expected new associations"
+msgstr "Expected new associations"
+
+#: formassociationbenchmark.sinitial
+msgid "Existing associations"
+msgstr "Existing associations"
+
+#: formassociationbenchmark.sexactmatches
+msgid "Exact matches"
+msgstr "Exact matches"
+
+#: formassociationbenchmark.sgroupedmatches
+msgid "Alternative groups (not counted as exact)"
+msgstr "Alternative groups (not counted as exact)"
+
+#: formassociationbenchmark.swrongmatches
+msgid "Other associations"
+msgstr "Other associations"
+
+#: formassociationbenchmark.smissingmatches
+msgid "Missing exact matches"
+msgstr "Missing exact matches"
+
+#: formassociationbenchmark.sexpectedempty
+msgid "Do not add any association."
+msgstr "Do not add any association."
+
+#: formassociationbenchmark.snoneadded
+msgid "No new associations."
+msgstr "No new associations."
+
+#: formassociationbenchmark.snotpreserved
+msgid "Existing associations were changed."
+msgstr "Existing associations were changed."
+
+#: formassociationbenchmark.scasestats
+#, object-pascal-format
+msgid "New %d  ·  Exact %d  ·  Rejected %d  ·  %.2f s"
+msgstr "New %d  ·  Exact %d  ·  Rejected %d  ·  %.2f s"
+
+#: formassociationbenchmark.snotjson
+msgid "The response was not pure JSON."
+msgstr "The response was not pure JSON."
+
+#: formassociationbenchmark.snotconformant
+msgid "Invalid structure or unavailable positions."
+msgstr "Invalid structure or unavailable positions."
+
+#: formassociationbenchmark.snoreply
+msgid "No response yet."
+msgstr "No response yet."
+
+#: formassociationbenchmark.semptyreply
+msgid "Empty response."
+msgstr "Empty response."
+
+#: formassociationbenchmark.sbenchmarkinfo
+#, object-pascal-format
+msgid "Responses %d  ·  Mean %.2f s  ·  Rejected pairs %d"
+msgstr "Responses %d  ·  Mean %.2f s  ·  Rejected pairs %d"
+
+#: formassociationbenchmark.sbenchmarkusage
+#, object-pascal-format
+msgid "Tokens  ·  %d in  /  %d out"
+msgstr "Tokens  ·  %d in  /  %d out"
+
+#: formassociationbenchmark.sbenchmarkmissingusage
+msgid "Token usage unavailable"
+msgstr "Token usage unavailable"
+
+#: formassociationbenchmark.sbenchmarkpartialusage
+#, object-pascal-format
+msgid "Partial count · %d in / %d out"
+msgstr "Partial count · %d in / %d out"
+
+#: formassociationbenchmark.sbenchmarkfootnote
+msgid "Exact matches use the same groups of words as the answer key. This sample does not measure quality in your project."
+msgstr "Exact matches use the same groups of words as the answer key. This sample does not measure quality in your project."
+
+#: formassociationbenchmark.scloseevaluation
+msgctxt "formassociationbenchmark.scloseevaluation"
+msgid "Close"
+msgstr "Close"
+
+#: formassociationbenchmark.scasereview
+msgctxt "formassociationbenchmark.scasereview"
+msgid "Review"
+msgstr "Review"
+
+#: formassociationbenchmark.scaseerror
+msgctxt "formassociationbenchmark.scaseerror"
+msgid "Error"
+msgstr "Error"
+
+#: formassociationbenchmark.sbasicprefix
+msgid "Basic"
+msgstr "Basic"
+
+#: formassociationbenchmark.sretryprefix
+msgid "Retry"
+msgstr "Retry"
+
+#: formassociationbenchmark.srankprefix
+msgid "Scored"
+msgstr "Scored"
+
+#: formassociationbenchmark.sreviewintro
+msgid "Basic cases determine eligibility. Only scored cases count toward the final score. Select a case to inspect its answer key, response and prompt."
+msgstr "Basic cases determine eligibility. Only scored cases count toward the final score. Select a case to inspect its answer key, response and prompt."
+
+#: ai_benchmark_qualification.sbasicdirect
+msgid "Simple correspondence"
+msgstr "Simple correspondence"
+
+#: ai_benchmark_qualification.sbasicexpand
+msgid "One word to a phrase"
+msgstr "One word to a phrase"
+
+#: ai_benchmark_qualification.sbasiccontract
+msgid "A phrase to one word"
+msgstr "A phrase to one word"
+
+#: ai_benchmark_qualification.sbasicrepeated
+msgid "Same name in two clauses"
+msgstr "Same name in two clauses"
+
+#: ai_benchmark_qualification.sbasicgaps
+msgid "Fill only the gaps"
+msgstr "Fill only the gaps"
+
+#: ai_benchmark_qualification.sbasicgroups
+msgid "Complete two phrases"
+msgstr "Complete two phrases"
+
+#: ai_benchmark_qualification.sbasicnames
+msgid "Complete repeated names"
+msgstr "Complete repeated names"
+
+#: ai_benchmark_qualification.sbasicabstain
+msgid "Leave unrelated words unpaired"
+msgstr "Leave unrelated words unpaired"
+
+#: ai_benchmark_qualification.sinvalidjson
+msgid "The response was not valid JSON."
+msgstr "The response was not valid JSON."
+
+#: ai_benchmark_qualification.sinvalidstructure
+msgid "The response did not follow the required format."
+msgstr "The response did not follow the required format."
+
+#: ai_benchmark_qualification.sinvalidpair
+msgid "A pair was invalid or used an unavailable position."
+msgstr "A pair was invalid or used an unavailable position."
+
+#: ai_benchmark_qualification.slostassociation
+msgid "An existing association was lost."
+msgstr "An existing association was lost."
+
+#: ai_benchmark_qualification.sunexpectedpair
+msgid "The model added an association where none was expected."
+msgstr "The model added an association where none was expected."
+
+#: ai_benchmark_qualification.swrongoccurrence
+msgid "The model missed or confused repeated words."
+msgstr "The model missed or confused repeated words."
+
+#: ai_benchmark_qualification.swrongmatch
+msgid "A required association was missing or incorrect."
+msgstr "A required association was missing or incorrect."
+
+#: formllmoptions.rsinactiveflowkey
+msgid "This flow has a disabled API key. Enable the flow settings before evaluating that key, or choose the model on the project tab."
+msgstr "This flow has a disabled API key. Enable the flow settings before evaluating that key, or choose the model on the project tab."
+
+#: ai_association_ranking.swaiting
+msgid "Waiting"
+msgstr "Waiting"
+
+#: ai_association_ranking.srunning
+msgid "Testing"
+msgstr "Testing"
+
+#: ai_association_ranking.squalified
+msgid "Qualified"
+msgstr "Qualified"
+
+#: ai_association_ranking.srejected
+msgid "Disqualified"
+msgstr "Disqualified"
+
+#: ai_association_ranking.sunstable
+msgid "Unstable"
+msgstr "Unstable"
+
+#: ai_association_ranking.sinconclusive
+msgid "Inconclusive"
+msgstr "Inconclusive"
+
+#: ai_association_ranking.sstopped
+msgid "Stopped"
+msgstr "Stopped"
+
+#: ai_association_ranking.sretrypassed
+msgid "Passed only on the second attempt."
+msgstr "Passed only on the second attempt."
+
+#: formassociationranking.srtitle
+msgid "Compare association models"
+msgstr "Compare association models"
+
+#: formassociationranking.srpicked
+#, object-pascal-format
+msgid "Filter models · Selection %d of %d"
+msgstr "Filter models · Selection %d of %d"
+
+#: formassociationranking.srfind
+msgid "Filter models…"
+msgstr "Filter models…"
+
+#: formassociationranking.srselect
+msgid "Select visible"
+msgstr "Select visible"
+
+#: formassociationranking.srclear
+msgid "Clear all"
+msgstr "Clear all"
+
+#: formassociationranking.srmodes
+msgid "Modes to test"
+msgstr "Modes to test"
+
+#: formassociationranking.srnew
+msgctxt "formassociationranking.srnew"
+msgid "Associate from scratch"
+msgstr "Associate from scratch"
+
+#: formassociationranking.srcomplete
+msgctxt "formassociationranking.srcomplete"
+msgid "Complete missing associations"
+msgstr "Complete missing associations"
+
+#: formassociationranking.srconfirm
+msgid "Recheck a failed basic case"
+msgstr "Recheck a failed basic case"
+
+#: formassociationranking.srretryhint
+msgid "Repeat only the first failed basic case. A pass on retry marks the model unstable and excludes it from the ranking."
+msgstr "Repeat only the first failed basic case. A pass on retry marks the model unstable and excludes it from the ranking."
+
+#: formassociationranking.srranking
+msgid "Ranking by mode"
+msgstr "Ranking by mode"
+
+#: formassociationranking.srrules
+#, object-pascal-format
+msgid "Pass all %d basic cases to qualify. The score is the average F1 for %d additional cases. Only synthetic examples are sent."
+msgstr "Pass all %d basic cases to qualify. The score is the average F1 for %d additional cases. Only synthetic examples are sent."
+
+#: formassociationranking.srpassed
+#, object-pascal-format
+msgid "Qualified (%d)"
+msgstr "Qualified (%d)"
+
+#: formassociationranking.srother
+#, object-pascal-format
+msgid "Outside the ranking (%d)"
+msgstr "Outside the ranking (%d)"
+
+#: formassociationranking.srorder
+msgid "Click a column to sort. Time is the mean per call."
+msgstr "Click a column to sort. Time is the mean per call."
+
+#: formassociationranking.srmodel
+msgctxt "formassociationranking.srmodel"
+msgid "Model"
+msgstr "Model"
+
+#: formassociationranking.srpoints
+msgid "Score"
+msgstr "Score"
+
+#: formassociationranking.srtime
+msgid "Time (s)"
+msgstr "Time (s)"
+
+#: formassociationranking.srtokens
+msgid "Tokens"
+msgstr "Tokens"
+
+#: formassociationranking.srcost
+msgid "Est. USD"
+msgstr "Est. USD"
+
+#: formassociationranking.srstate
+msgctxt "formassociationranking.srstate"
+msgid "Status"
+msgstr "Status"
+
+#: formassociationranking.srwhy
+msgid "Reason or progress"
+msgstr "Reason or progress"
+
+#: formassociationranking.srnotstarted
+msgid "Choose the models and modes to compare."
+msgstr "Choose the models and modes to compare."
+
+#: formassociationranking.srnopassed
+msgid "No qualified models yet"
+msgstr "No qualified models yet"
+
+#: formassociationranking.srnoother
+msgid "No other results"
+msgstr "No other results"
+
+#: formassociationranking.srhint
+msgid "The score runs from 0 to 100. Time, tokens and cost include the basic cases. A dash means the total is unknown or incomplete."
+msgstr "The score runs from 0 to 100. Time, tokens and cost include the basic cases. A dash means the total is unknown or incomplete."
+
+#: formassociationranking.srdetails
+msgid "View details"
+msgstr "View details"
+
+#: formassociationranking.srcases
+msgid "Review cases"
+msgstr "Review cases"
+
+#: formassociationranking.sruse
+msgid "Use selected model"
+msgstr "Use selected model"
+
+#: formassociationranking.srstart
+msgid "Start comparison"
+msgstr "Start comparison"
+
+#: formassociationranking.srstop
+msgid "Stop comparison"
+msgstr "Stop comparison"
+
+#: formassociationranking.srclose
+msgctxt "formassociationranking.srclose"
+msgid "Close"
+msgstr "Close"
+
+#: formassociationranking.srbudget
+#, object-pascal-format
+msgid "Up to %d calls · Projected cost without early exits %s · Charges may apply."
+msgstr "Up to %d calls · Projected cost without early exits %s · Charges may apply."
+
+#: formassociationranking.srforecast
+msgid "Reference of 450 input and 50 output tokens per call, without cache. This is not a cap. Prices are estimates from iBiblia.pricing.json."
+msgstr "Reference of 450 input and 50 output tokens per call, without cache. This is not a cap. Prices are estimates from iBiblia.pricing.json."
+
+#: formassociationranking.srmissing
+msgid "unavailable"
+msgstr "unavailable"
+
+#: formassociationranking.srpartial
+#, object-pascal-format
+msgid "%s (partial)"
+msgstr "%s (partial)"
+
+#: formassociationranking.srready
+msgid "The current settings will only change if you choose to use a model."
+msgstr "The current settings will only change if you choose to use a model."
+
+#: formassociationranking.srpreparing
+msgid "Preparing a synthetic test…"
+msgstr "Preparing a synthetic test…"
+
+#: formassociationranking.srtesting
+#, object-pascal-format
+msgid "%s · %s · Case %d/%d · %d calls · %s"
+msgstr "%s · %s · Case %d/%d · %d calls · %s"
+
+#: formassociationranking.srend
+#, object-pascal-format
+msgid "%s · %d calls · Estimated cost %s"
+msgstr "%s · %d calls · Estimated cost %s"
+
+#: formassociationranking.srdone
+msgid "Comparison complete"
+msgstr "Comparison complete"
+
+#: formassociationranking.srstopping
+msgid "Stopping after the current request…"
+msgstr "Stopping after the current request…"
+
+#: formassociationranking.srinterrupted
+msgid "Comparison stopped"
+msgstr "Comparison stopped"
+
+#: formassociationranking.srerror
+msgid "Could not prepare or evaluate the request."
+msgstr "Could not prepare or evaluate the request."
+
+#: formassociationranking.sreligible
+#, object-pascal-format
+msgid "%s · %d calls · Score %.1f/100 · %s"
+msgstr "%s · %d calls · Score %.1f/100 · %s"
+
+#: formassociationranking.srincomplete
+#, object-pascal-format
+msgid "%s · Calls %d · %s"
+msgstr "%s · Calls %d · %s"
+
+#: formassociationranking.srprogress
+#, object-pascal-format
+msgid "Case %d of %d"
+msgstr "Case %d of %d"
+
+#: formassociationranking.srquick
+msgid "Basic and scored cases"
+msgstr "Basic and scored cases"
+
+#: formassociationranking.srnote
+msgid "A failed basic case eliminates the model only in this mode. Open the details to inspect each response."
+msgstr "A failed basic case eliminates the model only in this mode. Open the details to inspect each response."
+
+#: formassociationranking.srreview
+msgid "Compare the synthetic cases before starting. A good score does not guarantee the same quality on your project."
+msgstr "Compare the synthetic cases before starting. A good score does not guarantee the same quality on your project."

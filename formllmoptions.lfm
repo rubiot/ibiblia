@@ -408,18 +408,18 @@ object FrmLLMOptions: TFrmLLMOptions
     WordWrap = True
   end
   object btnModels: TButton
-    Left = 193
+    Left = 152
     Top = 770
-    Width = 169
+    Width = 136
     Height = 34
     Caption = 'Refresh models'
     TabOrder = 2
     Anchors = [akLeft, akBottom]
   end
   object btnPortal: TButton
-    Left = 370
+    Left = 296
     Top = 770
-    Width = 179
+    Width = 148
     Height = 34
     Caption = 'Get API key...'
     TabOrder = 3
@@ -428,33 +428,43 @@ object FrmLLMOptions: TFrmLLMOptions
   object btnTest: TButton
     Left = 16
     Top = 770
-    Width = 170
+    Width = 128
     Height = 34
     Caption = 'Test defaults'
     Anchors = [akLeft, akBottom]
     TabOrder = 1
     OnClick = btnTestClick
   end
-  object btnOK: TButton
-    Left = 620
+  object btnEvaluate: TButton
+    Left = 452
     Top = 770
-    Width = 100
+    Width = 166
+    Height = 34
+    Caption = 'Evaluate associations...'
+    Anchors = [akLeft, akBottom]
+    TabOrder = 4
+    OnClick = btnEvaluateClick
+  end
+  object btnOK: TButton
+    Left = 638
+    Top = 770
+    Width = 92
     Height = 34
     Caption = 'OK'
     Default = True
     Anchors = [akRight, akBottom]
-    TabOrder = 4
+    TabOrder = 5
     OnClick = btnOKClick
   end
   object btnCancel: TButton
-    Left = 730
+    Left = 738
     Top = 770
-    Width = 104
+    Width = 96
     Height = 34
     Caption = 'Cancel'
     Cancel = True
     ModalResult = 2
     Anchors = [akRight, akBottom]
-    TabOrder = 5
+    TabOrder = 6
   end
 end

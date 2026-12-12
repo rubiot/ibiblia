@@ -18,11 +18,17 @@ type
     FSourcePanel, FDestinationPanel: TScrollBox;
     FStatusCombo: TComboBox;
     FProject: TProject;
+    FPreviewText: string;
+    procedure ReadAndClosePrompt(Data: PtrInt);
+    function InstructionsMemo(Tab: TTabSheet): TMemo;
+    function PromptPreview(Tab: TTabSheet): string;
     function TempPath(const Name: string): string;
     function ReadFileText(const FileName: string): string;
     procedure CreateOptionsForm;
     procedure CreateTemporaryProject;
     procedure SeedGlobalSettings;
+    procedure SelectProvider(Combo: TComboBox; const Provider: string);
+    function FindFlowControl(Parent: TWinControl; const Name: string): TControl;
     procedure CaptureIfRequested(const Name: string);
     function CountSecretEdits(Parent: TWinControl; const Secret: string): Integer;
   protected
@@ -35,11 +41,20 @@ type
     procedure MissingCustomProviderCanBeReselected;
     procedure EveryChangeOfEndpointClearsThePreviousCredential;
     procedure NoProjectShowsOnlyEditableMachineDefaults;
+    procedure BenchmarkUsesUnsavedMachineDefaults;
+    procedure BenchmarkFollowsActiveTabAndScopedCredentials;
+    procedure BenchmarkRejectsReusingScopedKeyForAnotherProvider;
+    procedure RankingUsesCatalogWithoutAnInitialModelAndAddsManualIds;
+    procedure RankingReusesTheValidatedConnectionUntilOptionsClose;
+    procedure RankedModelChangesOnlyTheCurrentDraft;
+    procedure RankedModelCannotReactivateAnOldFlowKey;
     procedure CancelDiscardsGlobalDraftWithoutCreatingFile;
     procedure OKSavesGlobalDraftWithoutAnOpenProject;
     procedure OpeningAndCancellingDoesNotChangeProjectMetadata;
     procedure OneProjectOverrideDoesNotCopyInheritedValues;
     procedure AssociationWordIndicesRoundTripAndReset;
+    procedure UntouchedInstructionsStayEmptyOnPreviewAndSave;
+    procedure SavedTemplatesAreIgnoredWithoutDiscardingEdits;
     procedure DetachingProjectClearsHiddenCredentialEdits;
     procedure MachineDefaultLabelsFollowSelectedLanguage;
     procedure ProjectInheritanceLabelsFollowSelectedLanguage;
@@ -51,11 +66,25 @@ implementation
 uses
   LResources, LCLTranslator, BibleScope, project_database_bootstrap, sqlite3conn, sqldb,
   ai_global_settings, ai_settings_types, ai_effective_settings, ai_association_flow,
-  ai_flows, ai_flow_config, llmclient, verse_render_buffer, ai_providers, form_ai_provider;
+  ai_translation_flow, ai_flows, ai_flow_config, llmclient, verse_render_buffer,
+  ai_providers, form_ai_provider;
+
+type
+  TRankingOptionsAccess = class(TFrmLLMOptions);
+  TCountingCredentialStore = class(TMemoryAICredentialStore)
+    Reads: Integer;
+    function TryRead(const Reference: string; out Secret: string): Boolean; override;
+  end;
 
 const
   SyntheticGlobalKey = 'synthetic-ui-global-key';
   SyntheticScopedKey = 'synthetic-ui-scoped-key';
+
+function TCountingCredentialStore.TryRead(const Reference: string; out Secret: string): Boolean;
+begin
+  Inc(Reads);
+  Result := inherited TryRead(Reference, Secret);
+end;
 
 function TLLMOptionsFormTests.TempPath(const Name: string): string;
 begin
@@ -231,17 +260,35 @@ begin
   inherited TearDown;
 end;
 
+procedure TLLMOptionsFormTests.SelectProvider(Combo: TComboBox; const Provider: string);
+begin
+  Combo.ItemIndex := Combo.Items.IndexOf(Provider);
+  AssertTrue('Missing provider ' + Provider, Combo.ItemIndex >= 0);
+  Combo.OnChange(Combo);
+end;
+
+function TLLMOptionsFormTests.FindFlowControl(Parent: TWinControl; const Name: string): TControl;
+var I: Integer;
+begin
+  for I := 0 to Parent.ControlCount - 1 do
+  begin
+    Result := Parent.Controls[I];
+    if Result.Name = Name then Exit;
+    if Result is TWinControl then
+    begin
+      Result := FindFlowControl(TWinControl(Result), Name);
+      if Assigned(Result) then Exit;
+    end;
+  end;
+  Result := nil;
+end;
+
 procedure TLLMOptionsFormTests.ExplicitProviderKeepsManualModelAndSeparateDraftKeys;
 var C: TAIResolvedConnection;
-  procedure SelectProvider(const Provider: string);
-  begin
-    FForm.cbGlobalProvider.ItemIndex := FForm.cbGlobalProvider.Items.IndexOf(Provider);
-    FForm.cbGlobalProvider.OnChange(FForm.cbGlobalProvider);
-  end;
 begin
   FForm.cbGlobalModel.Text := 'shared-model-id';
   FForm.leGlobalKey.Text := SyntheticGlobalKey;
-  SelectProvider('DeepSeek');
+  SelectProvider(FForm.cbGlobalProvider, 'DeepSeek');
   AssertEquals('', FForm.leGlobalKey.Text);
   AssertEquals('shared-model-id', FForm.cbGlobalModel.Text);
   FForm.leGlobalKey.Text := SyntheticScopedKey;
@@ -249,40 +296,24 @@ begin
   AssertEquals('DeepSeek', C.Provider);
   AssertEquals('shared-model-id', C.Model);
   AssertEquals(SyntheticScopedKey, C.ApiKey);
-  SelectProvider('OpenAI');
+  SelectProvider(FForm.cbGlobalProvider, 'OpenAI');
   AssertEquals(SyntheticGlobalKey, FForm.leGlobalKey.Text);
   AssertFalse(FileExists(FSettingsFile));
 end;
 
 procedure TLLMOptionsFormTests.FlowTestResolvesUnsavedOverridesAndInheritedFields;
 var C: TAIResolvedConnection; OverrideBox: TCheckBox; Provider, Model: TComboBox; Key: TLabeledEdit;
-  function FindControl(Parent: TWinControl; const Name: string): TControl;
-  var I: Integer;
-  begin
-    Result := nil;
-    for I := 0 to Parent.ControlCount - 1 do
-    begin
-      Result := Parent.Controls[I];
-      if Result.Name = Name then Exit;
-      if Result is TWinControl then begin
-        Result := FindControl(TWinControl(Result), Name);
-        if Assigned(Result) then Exit;
-      end;
-    end;
-    Result := nil;
-  end;
 begin
   SeedGlobalSettings;
   CreateTemporaryProject;
   FForm.SetProject(FProject, FSettingsFile, FStore);
   FForm.pcFlows.ActivePage := FForm.tsTranslation;
-  OverrideBox := TCheckBox(FindControl(FForm.tsTranslation, 'UseFlowConnection'));
-  Provider := TComboBox(FindControl(FForm.tsTranslation, 'FlowProvider'));
-  Model := TComboBox(FindControl(FForm.tsTranslation, 'FlowModel'));
-  Key := TLabeledEdit(FindControl(FForm.tsTranslation, 'FlowKey'));
+  OverrideBox := FindFlowControl(FForm.tsTranslation, 'UseFlowConnection') as TCheckBox;
+  Provider := FindFlowControl(FForm.tsTranslation, 'FlowProvider') as TComboBox;
+  Model := FindFlowControl(FForm.tsTranslation, 'FlowModel') as TComboBox;
+  Key := FindFlowControl(FForm.tsTranslation, 'FlowKey') as TLabeledEdit;
   OverrideBox.Checked := True;
-  Provider.ItemIndex := Provider.Items.IndexOf('DeepSeek');
-  Provider.OnChange(Provider);
+  SelectProvider(Provider, 'DeepSeek');
   Model.Text := 'shared-custom-id';
   Key.Text := SyntheticScopedKey;
   C := FForm.DraftConnection;
@@ -290,8 +321,7 @@ begin
   AssertEquals('shared-custom-id', C.Model);
   AssertEquals(SyntheticScopedKey, C.ApiKey);
   AssertEquals(Ord(asoFlow), Ord(C.ModelSource));
-  Provider.ItemIndex := Provider.Items.IndexOf('OpenAI');
-  Provider.OnChange(Provider);
+  SelectProvider(Provider, 'OpenAI');
   try
     FForm.DraftConnection;
     Fail('Changing provider must not send the previous key');
@@ -396,6 +426,271 @@ begin
   FForm.leGlobalKey.Text := SyntheticGlobalKey;
   CaptureIfRequested('global');
   AssertFalse(FileExists(FSettingsFile));
+end;
+
+procedure TLLMOptionsFormTests.BenchmarkUsesUnsavedMachineDefaults;
+var Connection: TAIResolvedConnection;
+begin
+  AssertTrue(FForm.btnEvaluate.Visible);
+  AssertFalse(FForm.btnEvaluate.Enabled);
+  AssertTrue(Assigned(FForm.btnEvaluate.OnClick));
+  AssertTrue(FForm.btnTest.Left + FForm.btnTest.Width < FForm.btnModels.Left);
+  AssertTrue(FForm.btnModels.Left + FForm.btnModels.Width < FForm.btnPortal.Left);
+  AssertTrue(FForm.btnPortal.Left + FForm.btnPortal.Width < FForm.btnEvaluate.Left);
+  AssertTrue(FForm.btnEvaluate.Left + FForm.btnEvaluate.Width < FForm.btnOK.Left);
+  AssertTrue(FForm.btnOK.Left + FForm.btnOK.Width < FForm.btnCancel.Left);
+  FForm.cbGlobalModel.Text := 'gpt-6-luna';
+  FForm.leGlobalKey.Text := SyntheticGlobalKey;
+  AssertTrue(FForm.btnEvaluate.Enabled);
+  Connection := FForm.DraftConnection(True);
+  AssertEquals('OpenAI', Connection.Provider);
+  AssertEquals('gpt-6-luna', Connection.Model);
+  AssertEquals(SyntheticGlobalKey, Connection.ApiKey);
+  AssertFalse(FileExists(FSettingsFile));
+end;
+
+procedure TLLMOptionsFormTests.BenchmarkFollowsActiveTabAndScopedCredentials;
+var
+  UseOverride: TCheckBox;
+  Provider, Model: TComboBox;
+  Key: TLabeledEdit;
+  Connection: TAIResolvedConnection;
+  procedure Activate(Tab: TTabSheet);
+  begin
+    FForm.pcFlows.ActivePage := Tab;
+    FForm.pcFlows.OnChange(FForm.pcFlows);
+  end;
+begin
+  CreateTemporaryProject;
+  FForm.SetProject(FProject, FSettingsFile, FStore);
+  Activate(FForm.tsGlobal);
+  SelectProvider(FForm.cbGlobalProvider, 'DeepSeek');
+  FForm.leGlobalKey.Text := 'synthetic-global-deepseek';
+  SelectProvider(FForm.cbGlobalProvider, 'OpenAI');
+  FForm.cbGlobalModel.Text := 'gpt-6-luna';
+  FForm.leGlobalKey.Text := SyntheticGlobalKey;
+  Activate(FForm.tsProject);
+  FForm.chkInheritModel.Checked := False;
+  FForm.cbModel.Text := 'gpt-6.1-terra';
+  FForm.chkInheritKey.Checked := False;
+  FForm.leApiKey.Text := 'synthetic-common';
+  Activate(FForm.tsGlobal);
+  AssertEquals('gpt-6-luna', FForm.DraftConnection(True).Model);
+  AssertEquals(SyntheticGlobalKey, FForm.DraftConnection(True).ApiKey);
+  Activate(FForm.tsProject);
+  AssertEquals('gpt-6.1-terra', FForm.DraftConnection(True).Model);
+  AssertEquals('synthetic-common', FForm.DraftConnection(True).ApiKey);
+  Activate(FForm.tsTranslation);
+  AssertFalse(FForm.btnEvaluate.Visible);
+  AssertFalse(FForm.btnEvaluate.Enabled);
+  Activate(FForm.tsAssociation);
+  AssertTrue(FForm.btnEvaluate.Visible);
+  AssertTrue(FForm.btnEvaluate.Enabled);
+  AssertEquals('gpt-6.1-terra', FForm.DraftConnection(True).Model);
+  UseOverride := FindFlowControl(FForm.tsAssociation, 'UseFlowConnection') as TCheckBox;
+  Provider := FindFlowControl(FForm.tsAssociation, 'FlowProvider') as TComboBox;
+  Model := FindFlowControl(FForm.tsAssociation, 'FlowModel') as TComboBox;
+  Key := FindFlowControl(FForm.tsAssociation, 'FlowKey') as TLabeledEdit;
+  UseOverride.Checked := True;
+  SelectProvider(Provider, 'DeepSeek');
+  Model.Text := 'deepseek-chat';
+  Connection := FForm.DraftConnection(True);
+  AssertEquals('DeepSeek', Connection.Provider);
+  AssertEquals('deepseek-chat', Connection.Model);
+  AssertEquals('synthetic-global-deepseek', Connection.ApiKey);
+  Key.Text := SyntheticScopedKey;
+  Connection := FForm.DraftConnection(True);
+  AssertEquals(SyntheticScopedKey, Connection.ApiKey);
+  Activate(FForm.tsProject);
+  AssertEquals('Common connection still ignores flow overrides',
+    'synthetic-common', FForm.DraftConnection(True).ApiKey);
+  Activate(FForm.tsAssociation);
+  AssertEquals(SyntheticScopedKey, FForm.DraftConnection(True).ApiKey);
+  UseOverride.Checked := False;
+  AssertEquals('synthetic-common', FForm.DraftConnection(True).ApiKey);
+  AssertFalse(FProject.Modificado);
+  AssertFalse(FileExists(FSettingsFile));
+end;
+
+procedure TLLMOptionsFormTests.BenchmarkRejectsReusingScopedKeyForAnotherProvider;
+var
+  Provider, Model: TComboBox;
+  Key: TLabeledEdit;
+  procedure CheckRejected;
+  begin
+    AssertFalse(FForm.btnEvaluate.Enabled);
+    AssertFalse(FForm.btnTest.Enabled);
+    try
+      FForm.DraftConnection(True);
+      Fail('An association key must remain bound to its provider');
+    except
+      on E: EAICredentialError do
+      begin
+        AssertEquals(0, Pos(SyntheticScopedKey, E.Message));
+        AssertEquals(0, Pos('synthetic-edited-key', E.Message));
+      end;
+    end;
+  end;
+begin
+  CreateTemporaryProject;
+  FProject.SetInfo(AI_ASSOCIATION_CONFIG_KEY_PROVIDER, 'OpenAI');
+  FProject.SetInfo(AI_ASSOCIATION_CONFIG_KEY_MODEL, 'gpt-6-luna');
+  FProject.SetAIKey(acsAssociation, SyntheticScopedKey, 'OpenAI');
+  FForm.SetProject(FProject, FSettingsFile, FStore);
+  FForm.pcFlows.ActivePage := FForm.tsAssociation;
+  FForm.pcFlows.OnChange(FForm.pcFlows);
+  AssertTrue('A scoped model can be tested without a common model',
+    FForm.btnEvaluate.Enabled);
+  AssertTrue(FForm.btnTest.Enabled);
+  AssertEquals(SyntheticScopedKey, FForm.DraftConnection(True).ApiKey);
+  Provider := FindFlowControl(FForm.tsAssociation, 'FlowProvider') as TComboBox;
+  Model := FindFlowControl(FForm.tsAssociation, 'FlowModel') as TComboBox;
+  Key := FindFlowControl(FForm.tsAssociation, 'FlowKey') as TLabeledEdit;
+  SelectProvider(Provider, 'DeepSeek');
+  Model.Text := 'deepseek-chat';
+  CheckRejected;
+  Key.Text := 'synthetic-edited-key';
+  AssertTrue(FForm.btnEvaluate.Enabled);
+  AssertEquals('synthetic-edited-key', FForm.DraftConnection(True).ApiKey);
+  SelectProvider(Provider, 'OpenAI');
+  Model.Text := 'gpt-6-luna';
+  CheckRejected;
+end;
+
+procedure TLLMOptionsFormTests.RankingReusesTheValidatedConnectionUntilOptionsClose;
+var
+  Store: TCountingCredentialStore;
+  Models: TStringList;
+  C: TAIResolvedConnection;
+  BeforeClick: Integer;
+begin
+  Store := TCountingCredentialStore.Create(True);
+  FStore := Store;
+  SeedGlobalSettings;
+  FForm.SetProject(nil, FSettingsFile, FStore);
+  FForm.cbGlobalModel.Text := 'gpt-6.1-terra';
+  AssertTrue(FForm.btnEvaluate.Enabled);
+  BeforeClick := Store.Reads;
+  AssertTrue(BeforeClick > 0);
+  Models := TStringList.Create;
+  try
+    C := TRankingOptionsAccess(FForm).RankingConnection(Models);
+    AssertEquals(BeforeClick, Store.Reads);
+    AssertEquals('gpt-6.1-terra', C.Model);
+    AssertEquals(SyntheticGlobalKey, C.ApiKey);
+    FForm.OnHide(FForm);
+    try
+      TRankingOptionsAccess(FForm).RankingConnection(Models);
+      Fail('A closed form must not reuse the credential');
+    except
+      on E: EAICredentialError do ;
+    end;
+  finally
+    Models.Free;
+  end;
+end;
+
+procedure TLLMOptionsFormTests.RankingUsesCatalogWithoutAnInitialModelAndAddsManualIds;
+var
+  Options: TRankingOptionsAccess;
+  C: TAIResolvedConnection;
+  Models: TStringList;
+begin
+  Options := TRankingOptionsAccess(FForm);
+  Models := TStringList.Create;
+  try
+    FForm.leGlobalKey.Text := SyntheticGlobalKey;
+    AssertFalse(FForm.btnTest.Enabled);
+    AssertTrue(FForm.btnEvaluate.Enabled);
+    C := Options.RankingConnection(Models);
+    AssertEquals('', C.Model);
+    AssertTrue(Models.IndexOf('gpt-6-luna') >= 0);
+    AssertEquals(-1, Models.IndexOf('deepseek-flash'));
+    FForm.cbGlobalModel.Text := 'manual-deployment';
+    C := Options.RankingConnection(Models);
+    AssertTrue(Models.IndexOf('manual-deployment') >= 0);
+    AssertEquals(-1, FForm.cbGlobalModel.Items.IndexOf('manual-deployment'));
+    Options.ApplyRankedModel(C, 'gpt-6-luna');
+    AssertEquals('gpt-6-luna', FForm.DraftConnection.Model);
+    AssertEquals(SyntheticGlobalKey, FForm.DraftConnection.ApiKey);
+    AssertFalse(FileExists(FSettingsFile));
+  finally
+    Models.Free;
+  end;
+end;
+
+procedure TLLMOptionsFormTests.RankedModelChangesOnlyTheCurrentDraft;
+var
+  Options: TRankingOptionsAccess;
+  UseOverride: TCheckBox;
+  Provider: TComboBox;
+  Key: TLabeledEdit;
+  C: TAIResolvedConnection;
+begin
+  SeedGlobalSettings;
+  CreateTemporaryProject;
+  FForm.SetProject(FProject, FSettingsFile, FStore);
+  Options := TRankingOptionsAccess(FForm);
+  C := FForm.DraftConnection;
+  Options.ApplyRankedModel(C, C.Model);
+  AssertTrue(FForm.chkInheritModel.Checked);
+  Options.ApplyRankedModel(C, 'gpt-6-luna');
+  AssertFalse(FForm.chkInheritModel.Checked);
+  AssertTrue(FForm.chkInheritKey.Checked);
+  AssertEquals('gpt-4o-mini', FForm.cbGlobalModel.Text);
+  AssertEquals('gpt-6-luna', FForm.cbModel.Text);
+  FForm.pcFlows.ActivePage := FForm.tsAssociation;
+  FForm.pcFlows.OnChange(FForm.pcFlows);
+  UseOverride := FindFlowControl(FForm.tsAssociation, 'UseFlowConnection') as TCheckBox;
+  Provider := FindFlowControl(FForm.tsAssociation, 'FlowProvider') as TComboBox;
+  Key := FindFlowControl(FForm.tsAssociation, 'FlowKey') as TLabeledEdit;
+  AssertFalse(UseOverride.Checked);
+  Options.ApplyRankedModel(FForm.DraftConnection, 'gpt-6.1-terra');
+  AssertTrue(UseOverride.Checked);
+  C := FForm.DraftConnection;
+  AssertEquals(Ord(asoProject), Ord(C.ProviderSource));
+  AssertEquals('gpt-6.1-terra', C.Model);
+  AssertEquals(SyntheticGlobalKey, C.ApiKey);
+  AssertEquals('', Key.Text);
+  SelectProvider(Provider, 'DeepSeek');
+  Key.Text := SyntheticScopedKey;
+  Options.ApplyRankedModel(FForm.DraftConnection, 'deepseek-flash');
+  C := FForm.DraftConnection;
+  AssertEquals('deepseek-flash', C.Model);
+  AssertEquals('DeepSeek', C.Provider);
+  AssertEquals(SyntheticScopedKey, C.ApiKey);
+  AssertEquals('gpt-6-luna', FForm.cbModel.Text);
+  AssertFalse(FProject.Modificado);
+end;
+
+procedure TLLMOptionsFormTests.RankedModelCannotReactivateAnOldFlowKey;
+var
+  UseOverride: TCheckBox;
+  Key: TLabeledEdit;
+  C: TAIResolvedConnection;
+begin
+  SeedGlobalSettings;
+  CreateTemporaryProject;
+  FForm.SetProject(FProject, FSettingsFile, FStore);
+  FForm.pcFlows.ActivePage := FForm.tsAssociation;
+  FForm.pcFlows.OnChange(FForm.pcFlows);
+  UseOverride := FindFlowControl(FForm.tsAssociation, 'UseFlowConnection') as TCheckBox;
+  Key := FindFlowControl(FForm.tsAssociation, 'FlowKey') as TLabeledEdit;
+  UseOverride.Checked := True;
+  Key.Text := SyntheticScopedKey;
+  UseOverride.Checked := False;
+  C := FForm.DraftConnection;
+  AssertEquals(SyntheticGlobalKey, C.ApiKey);
+  try
+    TRankingOptionsAccess(FForm).ApplyRankedModel(C, 'gpt-6-luna');
+    Fail('A disabled credential must not be reactivated or overwritten');
+  except
+    on E: EAICredentialError do AssertEquals(0, Pos(SyntheticScopedKey, E.Message));
+  end;
+  AssertFalse(UseOverride.Checked);
+  AssertEquals(SyntheticScopedKey, Key.Text);
+  AssertEquals(SyntheticGlobalKey, FForm.DraftConnection.ApiKey);
+  AssertFalse(FProject.Modificado);
 end;
 
 procedure TLLMOptionsFormTests.CancelDiscardsGlobalDraftWithoutCreatingFile;
@@ -517,8 +812,10 @@ var
     try
       Buffer.LoadTexts('word word', 'palavra palavra');
       Messages := Flow.BuildMessages(Buffer.SourceVerse);
-      AssertEquals(Indexed, Pos('[s2]word', Messages[1].Content) > 0);
-      AssertEquals(Indexed, Pos('"s1"', Messages[0].Content) > 0);
+      AssertEquals(Indexed, Pos('[2]word', Messages[1].Content) > 0);
+      AssertEquals(Indexed, Pos('[2]palavra', Messages[1].Content) > 0);
+      AssertEquals(Indexed, Pos('[[1],[2]]', Messages[0].Content.Replace(' ', '')) > 0);
+      AssertEquals(not Indexed, Pos('word word', Messages[1].Content) > 0);
     finally
       Buffer.Free;
     end;
@@ -565,6 +862,124 @@ begin
   AssertEquals(Integer(mrOK), Integer(FForm.ModalResult));
   AssertEquals('true', LowerCase(FProject.GetInfo(AI_ASSOCIATION_CONFIG_KEY_USE_INDICES)));
   CheckSavedProtocol(True);
+end;
+
+function TLLMOptionsFormTests.InstructionsMemo(Tab: TTabSheet): TMemo;
+var
+  ScrollBox: TScrollBox;
+  I: Integer;
+begin
+  ScrollBox := Tab.Controls[0] as TScrollBox;
+  for I := 0 to ScrollBox.ControlCount - 1 do
+    if ScrollBox.Controls[I] is TMemo then
+      Exit(TMemo(ScrollBox.Controls[I]));
+  Fail('Missing instructions memo on ' + Tab.Caption);
+end;
+
+procedure TLLMOptionsFormTests.ReadAndClosePrompt(Data: PtrInt);
+var
+  I, J: Integer;
+  Dialog: TForm;
+begin
+  for I := 0 to Screen.FormCount - 1 do
+  begin
+    Dialog := Screen.Forms[I];
+    if not (fsModal in Dialog.FormState) then Continue;
+    try
+      for J := 0 to Dialog.ControlCount - 1 do
+        if Dialog.Controls[J] is TMemo then
+          FPreviewText := TMemo(Dialog.Controls[J]).Text;
+    finally
+      Dialog.ModalResult := mrCancel;
+    end;
+    Exit;
+  end;
+  if Assigned(Screen.ActiveCustomForm) then
+    Screen.ActiveCustomForm.ModalResult := mrCancel;
+end;
+
+function TLLMOptionsFormTests.PromptPreview(Tab: TTabSheet): string;
+var
+  ScrollBox: TScrollBox;
+  I: Integer;
+begin
+  FForm.pcFlows.ActivePage := Tab;
+  ScrollBox := Tab.Controls[0] as TScrollBox;
+  for I := 0 to ScrollBox.ControlCount - 1 do
+    if (ScrollBox.Controls[I] is TButton) and
+       (TButton(ScrollBox.Controls[I]).Caption = rsBtnViewDefault) then
+    begin
+      FPreviewText := '';
+      Forms.Application.QueueAsyncCall(@ReadAndClosePrompt, 0);
+      try
+        TButton(ScrollBox.Controls[I]).Click;
+      finally
+        Forms.Application.RemoveAsyncCalls(Self);
+      end;
+      AssertTrue('Expected a prompt preview on ' + Tab.Caption, FPreviewText <> '');
+      Exit(FPreviewText);
+    end;
+  Fail('Missing preview button on ' + Tab.Caption);
+end;
+
+procedure TLLMOptionsFormTests.UntouchedInstructionsStayEmptyOnPreviewAndSave;
+const
+  Section = '=== Additional Project-Specific Instructions ===';
+begin
+  SeedGlobalSettings;
+  CreateTemporaryProject;
+  FForm.SetProject(FProject, FSettingsFile, FStore);
+  AssertEquals('', InstructionsMemo(FForm.tsAssociation).Text);
+  AssertEquals('', InstructionsMemo(FForm.tsTranslation).Text);
+  AssertEquals(0, Pos(Section, PromptPreview(FForm.tsAssociation)));
+  AssertEquals(0, Pos(Section, PromptPreview(FForm.tsTranslation)));
+  FForm.btnOKClick(FForm.btnOK);
+  AssertEquals(Integer(mrOK), Integer(FForm.ModalResult));
+  AssertEquals('', Trim(FProject.GetInfo(AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS)));
+  AssertEquals('', Trim(FProject.GetInfo(AI_TRANSLATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS)));
+end;
+
+procedure TLLMOptionsFormTests.SavedTemplatesAreIgnoredWithoutDiscardingEdits;
+const
+  AssociationRule = 'Keep each occurrence of Lord separate.';
+  TranslationRule = 'Use the term LORD consistently.';
+var
+  AssociationMemo, TranslationMemo: TMemo;
+begin
+  SeedGlobalSettings;
+  CreateTemporaryProject;
+  FProject.SetInfo(AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS,
+    DEFAULT_ASSOCIATION_CUSTOM_INSTRUCTIONS + LineEnding);
+  FProject.SetInfo(AI_TRANSLATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS,
+    StringReplace(DEFAULT_TRANSLATION_CUSTOM_INSTRUCTIONS, LineEnding, #10, [rfReplaceAll]));
+  FForm.SetProject(FProject, FSettingsFile, FStore);
+  AssociationMemo := InstructionsMemo(FForm.tsAssociation);
+  TranslationMemo := InstructionsMemo(FForm.tsTranslation);
+  AssertEquals('', AssociationMemo.Text);
+  AssertEquals('', TranslationMemo.Text);
+  AssertEquals(0, Pos('Additional guidelines', PromptPreview(FForm.tsAssociation)));
+  AssertEquals(0, Pos('Additional translation guidelines', PromptPreview(FForm.tsTranslation)));
+  AssertTrue('Opening options must not rewrite old project data',
+    FProject.GetInfo(AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS) <> '');
+  FForm.btnOKClick(FForm.btnOK);
+  AssertEquals('', Trim(FProject.GetInfo(AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS)));
+  AssertEquals('', Trim(FProject.GetInfo(AI_TRANSLATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS)));
+  AssociationMemo.Text := AssociationRule;
+  TranslationMemo.Text := TranslationRule;
+  AssertTrue(Pos(AssociationRule, PromptPreview(FForm.tsAssociation)) > 0);
+  AssertTrue(Pos(TranslationRule, PromptPreview(FForm.tsTranslation)) > 0);
+  FForm.btnOKClick(FForm.btnOK);
+  AssertEquals(Integer(mrOK), Integer(FForm.ModalResult));
+  FForm.SetProject(FProject, FSettingsFile, FStore);
+  AssertEquals(AssociationRule, Trim(AssociationMemo.Text));
+  AssertEquals(TranslationRule, Trim(TranslationMemo.Text));
+  (AssociationMemo.Parent.FindComponent('BtnReset') as TButton).Click;
+  (TranslationMemo.Parent.FindComponent('BtnReset') as TButton).Click;
+  AssertEquals('', AssociationMemo.Text);
+  AssertEquals('', TranslationMemo.Text);
+  FForm.btnOKClick(FForm.btnOK);
+  AssertEquals('', Trim(FProject.GetInfo(AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS)));
+  AssertEquals('', Trim(FProject.GetInfo(AI_TRANSLATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS)));
 end;
 
 procedure TLLMOptionsFormTests.DetachingProjectClearsHiddenCredentialEdits;

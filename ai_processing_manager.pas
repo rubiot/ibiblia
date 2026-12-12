@@ -216,14 +216,11 @@ begin
     if Assigned(VersePair) then
       VersePair.MarkDestroying;
 
-    // Free paired verse first (stored separately to avoid double-free)
-    if Assigned(VersePair) then
-      VersePair.Destroy;
-    // Then free main verse
-    if Assigned(Verse) then
-      Verse.Destroy;
-    Verse := nil;
-    VersePair := nil;
+    // Restored associations can keep links in both directions during teardown.
+    if Assigned(Verse) then Verse.PairedVerse := nil;
+    if Assigned(VersePair) then VersePair.PairedVerse := nil;
+    FreeAndNil(VersePair);
+    FreeAndNil(Verse);
   end;
 end;
 

@@ -16,6 +16,10 @@ type
     procedure GeminiPreservesRolesAndReadsVisibleParts;
     procedure CustomRoutesKeepTheirConfiguredProtocolAndHost;
     procedure IncompleteRefusedOrEmptyOutputCannotBeApplied;
+    procedure UsageSurvivesRejectedOutputsAndResetsOnNextRequest;
+    procedure ReadsProviderSpecificCacheAndThinkingUsage;
+    procedure OnlyOpenRouterBaseURLCanReportCreditCosts;
+    procedure PartialAndZeroTokenReportsAreDistinct;
     procedure FlowsDeclareExpectedFormat;
     procedure RemotePlaintextIsRejectedBeforeNetwork;
   end;
@@ -225,6 +229,93 @@ begin
         Fail('Invalid response should fail');
       except on E: EConvertError do AssertEquals(0,Pos('private contents',E.Message)) end;
     end;
+  finally Client.Free end;
+end;
+
+procedure TAIGenerationTransportTests.UsageSurvivesRejectedOutputsAndResetsOnNextRequest;
+var Client: TFixtureClient; R: TLLMResponse;
+begin
+  Client := MakeClient('OpenAI', True, True);
+  try
+    Client.Reply := '{"status":"incomplete","usage":{"input_tokens":24,"output_tokens":7,' +
+      '"input_tokens_details":{"cached_tokens":16,"cache_write_tokens":4},' +
+      '"output_tokens_details":{"reasoning_tokens":5}}}';
+    try
+      Client.Generate(Input, lofText);
+      Fail('Incomplete response must fail');
+    except on E: EConvertError do AssertEquals(31, Client.LastUsage.TotalTokens) end;
+    AssertEquals(16, Client.LastUsage.CachedTokens);
+    AssertEquals(4, Client.LastUsage.CacheWriteTokens);
+    AssertEquals(7, Client.LastUsage.CompletionTokens);
+    AssertTrue(Client.LastUsage.RequestUTC > 0);
+    Client.Reply := '{"usage":{"input_tokens":9,"output_tokens":0}}';
+    try
+      Client.Generate(Input, lofText);
+      Fail('Empty response must fail');
+    except on E: EConvertError do AssertEquals(9, Client.LastUsage.TotalTokens) end;
+    AssertEquals(0, Client.LastUsage.CachedTokens);
+    Client.Reply := '{"output":[{"type":"message","content":[{"type":"output_text","text":"ok"}]}]}';
+    R := Client.Generate(Input, lofText);
+    AssertFalse(R.Usage.TotalKnown);
+    AssertEquals(0, Client.LastUsage.TotalTokens);
+  finally Client.Free end;
+end;
+
+procedure TAIGenerationTransportTests.ReadsProviderSpecificCacheAndThinkingUsage;
+var Client: TFixtureClient; R: TLLMResponse;
+begin
+  Client := MakeClient('DeepSeek', False, True);
+  try
+    Client.Reply := '{"choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":88,' +
+      '"completion_tokens":12,"prompt_cache_hit_tokens":75,"prompt_cache_miss_tokens":13}}';
+    R := Client.Generate(Input, lofJSON);
+    AssertEquals(75, R.Usage.CachedTokens);
+    AssertEquals(100, R.Usage.TotalTokens);
+  finally Client.Free end;
+  Client := MakeClient('Google', False, True);
+  try
+    Client.Reply := '{"candidates":[{"content":{"parts":[{"text":"ok"}]}}],"usageMetadata":' +
+      '{"promptTokenCount":100,"cachedContentTokenCount":50,"candidatesTokenCount":2,"thoughtsTokenCount":17}}';
+    R := Client.Generate(Input, lofJSON);
+    AssertEquals(50, R.Usage.CachedTokens);
+    AssertEquals(19, R.Usage.CompletionTokens);
+    AssertEquals(119, R.Usage.TotalTokens);
+  finally Client.Free end;
+end;
+
+procedure TAIGenerationTransportTests.OnlyOpenRouterBaseURLCanReportCreditCosts;
+const Hosts: array[0..1] of string = ('https://openrouter.ai/api/v1/', 'https://example.invalid/openrouter.ai/api/v1');
+var Def: TAIProviderDefinition; Client: TFixtureClient; R: TLLMResponse; I: Integer;
+begin
+  for I := Low(Hosts) to High(Hosts) do
+  begin
+    Def := Default(TAIProviderDefinition);
+    Def.BaseURL := Hosts[I];
+    Def.Protocol := appOpenAIChat;
+    Client := TFixtureClient.CreateForProvider(Def, 'fixture', '', False, True, 200);
+    try
+      Client.Reply := '{"choices":[{"message":{"content":"ok"}}],"usage":{"cost":0.000031}}';
+      R := Client.Generate(Input, lofText);
+      AssertEquals(I = 0, R.Usage.CostKnown);
+      if I = 0 then AssertEquals(0.000031, R.Usage.CostUSD, 1e-12);
+    finally Client.Free end;
+  end;
+end;
+
+procedure TAIGenerationTransportTests.PartialAndZeroTokenReportsAreDistinct;
+var Client: TFixtureClient; R: TLLMResponse;
+begin
+  Client := MakeClient('OpenAI', False, True);
+  try
+    Client.Reply := '{"choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":33}}';
+    R := Client.Generate(Input, lofJSON);
+    AssertTrue(R.Usage.PromptKnown);
+    AssertFalse(R.Usage.CompletionKnown);
+    AssertFalse(R.Usage.TotalKnown);
+    Client.Reply := '{"choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":0,"completion_tokens":0}}';
+    R := Client.Generate(Input, lofJSON);
+    AssertTrue(R.Usage.PromptKnown and R.Usage.CompletionKnown and R.Usage.TotalKnown);
+    AssertEquals(0, R.Usage.TotalTokens);
   finally Client.Free end;
 end;
 

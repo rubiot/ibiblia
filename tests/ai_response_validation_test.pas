@@ -30,11 +30,16 @@ type
     procedure AssociationRejectedTemporaryResultCannotEraseExistingPairs;
     procedure AssociationFailureAfterMutationRestoresPairs;
     procedure AssociationMixedMatchesPublishesOnlyUsefulPairs;
+    procedure TextAssociationRejectsNumericGroups;
     procedure AssociationEmptyVersePairIsNeutral;
     procedure IndexedAssociationDistinguishesRepeatedOccurrences;
     procedure IndexedAssociationAppliesDisjointGroupsWithConnectedPunctuation;
     procedure IndexedAssociationRejectsMalformedGroupsWithoutTextFallback;
     procedure IndexedAssociationSkipsWholeConflictingGroups;
+    procedure CompletionProtectsRepeatedOccurrencesAndKeepsSettings;
+    procedure CompletionWithoutAdditionsProducesNoPatch;
+    procedure CompletionUsesRegularProtocolForUnassociatedVerses;
+    procedure CompletionProtectsAssociatedPunctuation;
     procedure TranslationPlainRejectsDestructiveEmptyResponses;
     procedure TranslationApplyRejectsEmptyResultWithoutParseContext;
     procedure TranslationPlainEmptyVersePairIsNeutral;
@@ -45,7 +50,7 @@ type
 
 implementation
 
-uses ai_flow_config, llmclient;
+uses ai_flow_config, ai_credential_flow_test, llmclient;
 
 procedure FreeVersePair(var Source, Destination: TVerse);
 begin
@@ -221,7 +226,7 @@ procedure TAIResponseValidationTests.AssociationRejectedTemporaryResultCannotEra
 const
   Responses: array[0..4] of string = (
     '{}', '[]', '{"data":[]}', '{"data":[["missing","absent"]]}',
-    '{"data":[[["s1","s3"],["t1"]]]}');
+    '{"data":[[[1,3],[1]]]}');
 var
   Flow: IAIVerseFlow;
   Parsed: TAIFlowResult;
@@ -270,7 +275,7 @@ begin
   OriginalPairs := FSource.Pairs;
   Flow := TAIAssociationFlow.Create(DEFAULT_ASSOCIATION_PROMPT, True);
   Parsed := Flow.ParseResponse(
-    '{"data":[[["s2"],["t2"]]],"comments":"must not be published"}', FSource);
+    '{"data":[[[2],[2]]],"comments":"must not be published"}', FSource);
   try
     AssertEquals('', Parsed.ParseError);
     FThrowOnNextChange := True;
@@ -308,6 +313,22 @@ begin
   end;
 end;
 
+procedure TAIResponseValidationTests.TextAssociationRejectsNumericGroups;
+var
+  Flow: IAIVerseFlow;
+  Parsed: TAIFlowResult;
+begin
+  Flow := TAIAssociationFlow.Create('', False, '', '', '', False);
+  Parsed := Flow.ParseResponse('{"data":[[[1],[1]]]}', FSource);
+  try
+    AssertTrue(Parsed.ParseError <> '');
+    AssertApplicationRejected(Flow, Parsed, FSource);
+    AssertEquals('', FSource.Pairs);
+  finally
+    Parsed.Free;
+  end;
+end;
+
 procedure TAIResponseValidationTests.AssociationEmptyVersePairIsNeutral;
 var
   Flow: IAIVerseFlow;
@@ -337,12 +358,12 @@ begin
   Flow := GetFlowConfigById('association').CreateFlowInstance(CreateAIFlowContext(nil));
   Messages := Flow.BuildMessages(FSource);
   AssertEquals(2, Length(Messages));
-  AssertTrue(Pos('[s1]word [s2]was [s3]word', Messages[1].Content) > 0);
-  AssertTrue(Pos('[t1]palavra [t2]era [t3]palavra', Messages[1].Content) > 0);
+  AssertTrue(Pos('[1]word [2]was [3]word', Messages[1].Content) > 0);
+  AssertTrue(Pos('[1]palavra [2]era [3]palavra', Messages[1].Content) > 0);
   AssertEquals(0, Pos(FSource.PlainText, Messages[1].Content));
   AssertEquals(0, Pos(FDestination.PlainText, Messages[1].Content));
   Parsed := Flow.ParseResponse(
-    '{"data":[[["s3"],["t1"]],[["s1"],["t3"]]],"comments":"ignored"}', FSource);
+    '{"data":[[[3],[1]],[[1],[3]]],"comments":"ignored"}', FSource);
   try
     AssertEquals('', Parsed.ParseError);
     AssertNoAcceptedFields(Parsed);
@@ -364,7 +385,7 @@ begin
   FDestination.Text := 'um dois tres quatro';
   Flow := TAIAssociationFlow.Create;
   Parsed := Flow.ParseResponse(
-    '{"data":[[["s1","s2"],["t1","t3"]],[["s4"],["t2","t4"]]]}', FSource);
+    '{"data":[[[1,2],[1,3]],[[4],[2,4]]]}', FSource);
   try
     AssertEquals('', Parsed.ParseError);
     Flow.ApplyResult(Parsed, FSource);
@@ -378,12 +399,13 @@ end;
 
 procedure TAIResponseValidationTests.IndexedAssociationRejectsMalformedGroupsWithoutTextFallback;
 const
-  Invalid: array[0..13] of string = (
-    '["source","target"]', '["s1","t1"]', '[["source"],["target"]]',
-    '[[],["t1"]]', '[["s1"],[]]', '[["s1"]]', '[["s1"],["t1"],["t2"]]',
-    '[["t1"],["s1"]]', '[["s0"],["t1"]]', '[["s1"],["t01"]]',
-    '[["s1 s2"],["t1"]]', '[["s1"],[1]]', '[["s1","s1"],["t1"]]',
-    '[["s1"],["t1","t1"]]');
+  Invalid: array[0..19] of string = (
+    '["source","target"]', '[["s1"],["t1"]]', '[["source"],["target"]]',
+    '[1,1]', '[[],[1]]', '[[1],[]]', '[[1]]', '[[1],[1],[2]]',
+    '[["1"],[1]]', '[[1],["1"]]', '[[0],[1]]', '[[1],[-1]]',
+    '[[1.0],[1]]', '[[1],[1.5]]', '[[true],[1]]', '[[1],[null]]',
+    '[[2147483648],[1]]', '[[1],[4294967297]]',
+    '[[1,1],[1]]', '[[1],[1,1]]');
 var
   Flow: IAIVerseFlow;
   Parsed: TAIFlowResult;
@@ -414,8 +436,8 @@ begin
   AddOriginalAssociation;
   Flow := TAIAssociationFlow.Create(DEFAULT_ASSOCIATION_PROMPT, True);
   Parsed := Flow.ParseResponse('{"data":[' +
-    '[["s1","s2"],["t3"]],[["s2"],["t3","t99"]],[["s2"],["s1"]],' +
-    '[["s2"],["t2"]],[["s2"],["t3"]],[["s3"],["t2"]]],"comments":"review"}',
+    '[[1,2],[3]],[[2],[3,99]],[[2],["3"]],' +
+    '[[2],[2]],[[2],[3]],[[3],[2]]],"comments":"review"}',
     FSource);
   try
     AssertEquals('', Parsed.ParseError);
@@ -432,6 +454,150 @@ begin
     finally
       Batch.Free;
     end;
+  finally
+    Parsed.Free;
+  end;
+end;
+
+procedure TAIResponseValidationTests.CompletionProtectsRepeatedOccurrencesAndKeepsSettings;
+var
+  Settings: TCredentialFlowContext;
+  Context: IAIFlowContext;
+  Flow: IAIVerseFlow;
+  Messages: TLLMMessageArray;
+  Parsed: TAIFlowResult;
+  Examples: TAIFlowExampleArray;
+begin
+  Settings := TCredentialFlowContext.Create;
+  Context := Settings;
+  Settings.SetInfo(AI_ASSOCIATION_CONFIG_KEY_USE_INDICES, 'false');
+  Settings.SetInfo(AI_ASSOCIATION_CONFIG_KEY_INCLUDE_COMMENTS, 'true');
+  Settings.SetInfo(AI_ASSOCIATION_CONFIG_KEY_MODEL, 'test-model');
+  Settings.SetInfo(AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS, 'Keep verbs separate.');
+  SetLength(Examples, 1);
+  Examples[0].ReferenceId := '1,1,2';
+  Examples[0].ReferenceCaption := 'Genesis 1:2';
+  Examples[0].SourceXml := 'name';
+  Examples[0].TargetXml := 'nome';
+  Examples[0].PairsXml := '<par a="0" b="0">';
+  Settings.SetInfo(AI_ASSOCIATION_EXAMPLES_KEY, SaveFlowExamples(Examples));
+  Flow := CreateCompletionAssociationFlow(Context);
+  FSource.Text := 'word was word';
+  FDestination.Text := 'palavra era palavra';
+  FSource.Pairs := '<par a="4" b="0">';
+  Messages := Flow.BuildMessages(FSource);
+  AssertEquals('test-model', Flow.ModelOverride);
+  AssertTrue(Pos('Keep verbs separate.', Messages[0].Content) > 0);
+  AssertTrue(Pos('[1]name', Messages[0].Content) > 0);
+  AssertTrue(Pos('Return only new pairs', Messages[0].Content) > 0);
+  AssertTrue(Pos('[1]word [2]was [3]word', Messages[1].Content) > 0);
+  AssertTrue(Pos('[1]palavra [2]era [3]palavra', Messages[1].Content) > 0);
+  AssertTrue(Pos('Existing associations: [[[3],[1]]]', Messages[1].Content) > 0);
+  AssertTrue(Pos('Available original IDs: [1,2]', Messages[1].Content) > 0);
+  AssertTrue(Pos('Available translation IDs: [2,3]', Messages[1].Content) > 0);
+  Parsed := Flow.ParseResponse('{"data":[[[1,3],[3]],[[2],[1,2]],' +
+    '[[3],[1]],[[1],[3]],[[2],[2]]],"comments":"added two"}', FSource);
+  try
+    AssertEquals('', Parsed.ParseError);
+    Flow.ApplyResult(Parsed, FSource);
+    AssertEquals(3, Parsed.SkippedAssociationCount);
+    AssertEquals('<par a="0" b="4"><par a="2" b="2"><par a="4" b="0">',
+      Parsed.AcceptedPairs);
+    AssertEquals(FSource.Pairs, Parsed.AcceptedPairs);
+    AssertEquals('added two', Parsed.AcceptedComments);
+  finally
+    Parsed.Free;
+  end;
+  Flow := GetFlowConfigById('association').CreateFlowInstance(Context);
+  Messages := Flow.BuildMessages(FSource);
+  AssertEquals('Completion cannot change the project preference', 0,
+    Pos('[1]word', Messages[1].Content));
+end;
+
+procedure TAIResponseValidationTests.CompletionWithoutAdditionsProducesNoPatch;
+const
+  Responses: array[0..2] of string = (
+    '{"data":[],"comments":"ignored"}',
+    '{"data":[[[1,2],[2]],[[2],[1]]],"comments":"ignored"}',
+    '{"data":[[[2],[99]]]}');
+var
+  Settings: TCredentialFlowContext;
+  Context: IAIFlowContext;
+  Flow: IAIVerseFlow;
+  Parsed: TAIFlowResult;
+  Response, Original: string;
+begin
+  AddOriginalAssociation;
+  Original := FSource.Pairs;
+  Settings := TCredentialFlowContext.Create;
+  Context := Settings;
+  Settings.SetInfo(AI_ASSOCIATION_CONFIG_KEY_INCLUDE_COMMENTS, 'true');
+  Flow := CreateCompletionAssociationFlow(Context);
+  for Response in Responses do
+  begin
+    Parsed := Flow.ParseResponse(Response, FSource);
+    try
+      AssertEquals('', Parsed.ParseError);
+      Flow.ApplyResult(Parsed, FSource);
+      AssertEquals(Original, FSource.Pairs);
+      AssertNoAcceptedFields(Parsed);
+      AssertNoPatch(Parsed, Original);
+    finally
+      Parsed.Free;
+    end;
+  end;
+  Parsed := Flow.ParseResponse('{"data":[["next","other"]]}', FSource);
+  try
+    AssertTrue(Parsed.ParseError <> '');
+    AssertApplicationRejected(Flow, Parsed, FSource);
+    AssertEquals(Original, FSource.Pairs);
+  finally
+    Parsed.Free;
+  end;
+end;
+
+procedure TAIResponseValidationTests.CompletionUsesRegularProtocolForUnassociatedVerses;
+var
+  Flow: IAIVerseFlow;
+  Messages: TLLMMessageArray;
+  Parsed: TAIFlowResult;
+begin
+  Flow := CreateCompletionAssociationFlow(CreateAIFlowContext(nil));
+  AddOriginalAssociation;
+  Messages := Flow.BuildMessages(FSource);
+  AssertTrue(Pos('Existing associations', Messages[1].Content) > 0);
+  FSource.Pairs := '';
+  Messages := Flow.BuildMessages(FSource);
+  AssertEquals(DEFAULT_ASSOCIATION_PROMPT, Messages[0].Content);
+  AssertEquals('Original: [1]source [2]next' + LineEnding +
+    'Translated: [1]target [2]other', Messages[1].Content);
+  Parsed := Flow.ParseResponse('{"data":[]}', FSource);
+  try
+    AssertTrue(Parsed.ParseError <> '');
+    AssertApplicationRejected(Flow, Parsed, FSource);
+  finally
+    Parsed.Free;
+  end;
+end;
+
+procedure TAIResponseValidationTests.CompletionProtectsAssociatedPunctuation;
+var
+  Flow: IAIVerseFlow;
+  Messages: TLLMMessageArray;
+  Parsed: TAIFlowResult;
+begin
+  Flow := CreateCompletionAssociationFlow(CreateAIFlowContext(nil));
+  FSource.Text := 'one,two three';
+  FDestination.Text := 'um,dois tres';
+  FSource.Pairs := '<par a="1" b="1">';
+  Messages := Flow.BuildMessages(FSource);
+  AssertTrue(Pos('Available original IDs: [1,2,3]', Messages[1].Content) > 0);
+  Parsed := Flow.ParseResponse('{"data":[[[1,2],[1,2]],[[3],[3]]]}', FSource);
+  try
+    AssertEquals('', Parsed.ParseError);
+    Flow.ApplyResult(Parsed, FSource);
+    AssertEquals(1, Parsed.SkippedAssociationCount);
+    AssertEquals('<par a="1" b="1"><par a="4" b="4">', Parsed.AcceptedPairs);
   finally
     Parsed.Free;
   end;

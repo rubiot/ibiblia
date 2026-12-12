@@ -58,6 +58,8 @@ const
 
 // Extract only the customizable part from a full prompt (for backward compatibility)
 function ExtractCustomInstructions(const FullPrompt, DefaultPrompt: string): string;
+function CustomInstructionsOrEmpty(const Value, LegacyTemplate: string): string;
+function CustomInstructionsSection(const Value, LegacyTemplate: string): string;
 
 function GetFlowExamplesConfigKey(const FlowId: string): string;
 function GetFlowOverrideEnabledConfigKey(const FlowId: string): string;
@@ -88,24 +90,45 @@ begin
     Result := Normalized;
 end;
 
-function ExtractCustomInstructions(const FullPrompt, DefaultPrompt: string): string;
 const
-  SEPARATOR = '=== Additional Project-Specific Instructions ===';
+  CUSTOM_INSTRUCTIONS_HEADER = '=== Additional Project-Specific Instructions ===';
+
+function CustomInstructionsOrEmpty(const Value, LegacyTemplate: string): string;
+var
+  Normalized: string;
+begin
+  // Older options dialogs saved the help text as if the user had typed it.
+  // Only compare normalized copies so edited instructions retain their formatting.
+  Normalized := AdjustLineBreaks(Trim(Value));
+  if (Normalized = '') or (Normalized = LegacyTemplate) then
+    Exit('');
+  Result := Value;
+end;
+
+function CustomInstructionsSection(const Value, LegacyTemplate: string): string;
+begin
+  Result := Trim(CustomInstructionsOrEmpty(Value, LegacyTemplate));
+  if Result <> '' then
+    Result := LineEnding + LineEnding + CUSTOM_INSTRUCTIONS_HEADER + LineEnding + Result;
+end;
+
+function ExtractCustomInstructions(const FullPrompt, DefaultPrompt: string): string;
 var
   SepPos: Integer;
 begin
   Result := '';
   
   // If prompt is empty or same as default, no custom instructions
-  if (Trim(FullPrompt) = '') or (Trim(FullPrompt) = Trim(DefaultPrompt)) then
+  if (Trim(FullPrompt) = '') or
+     (AdjustLineBreaks(Trim(FullPrompt)) = AdjustLineBreaks(Trim(DefaultPrompt))) then
     Exit;
   
   // Look for separator
-  SepPos := Pos(SEPARATOR, FullPrompt);
+  SepPos := Pos(CUSTOM_INSTRUCTIONS_HEADER, FullPrompt);
   if SepPos > 0 then
   begin
     // Extract everything after separator
-    Result := Trim(Copy(FullPrompt, SepPos + Length(SEPARATOR), MaxInt));
+    Result := Trim(Copy(FullPrompt, SepPos + Length(CUSTOM_INSTRUCTIONS_HEADER), MaxInt));
   end
   else
   begin

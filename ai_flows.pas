@@ -146,7 +146,7 @@ function CreateAIFlowContext(AConfig: TProjectConfig): IAIFlowContext;
 
 implementation
 
-uses ai_flow_config, ai_association_flow;
+uses ai_flow_config, ai_association_flow, ai_translation_flow;
 
 { Currently only abstractions, concrete flows in ai_association_flow.pas }
 
@@ -171,9 +171,12 @@ begin
       FlowConfig := GetFlowConfigById('association');
       Result := ExtractCustomInstructions(LegacyPrompt, FlowConfig.BuildPromptFromConfig([
         AI_ASSOCIATION_CONFIG_KEY_USE_INDICES, False]));
-      if Result = '' then Result := FlowConfig.GetDefaultCustomInstructions;
     end;
   end;
+  if Key = AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS then
+    Result := CustomInstructionsOrEmpty(Result, DEFAULT_ASSOCIATION_CUSTOM_INSTRUCTIONS)
+  else if Key = AI_TRANSLATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS then
+    Result := CustomInstructionsOrEmpty(Result, DEFAULT_TRANSLATION_CUSTOM_INSTRUCTIONS);
 end;
 
 function CreateAIFlowContext(AConfig: TProjectConfig): IAIFlowContext;

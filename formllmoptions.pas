@@ -46,6 +46,7 @@ type
     btnCancel: TButton;
     btnOK: TButton;
     btnTest: TButton;
+    btnEvaluate: TButton;
     cbModel: TComboBox;
     gbCommonSettings: TGroupBox;
     LabelModel: TLabel;
@@ -91,6 +92,7 @@ type
     procedure FormCreate(Sender: TObject);
     procedure btnOKClick(Sender: TObject);
     procedure btnTestClick(Sender: TObject);
+    procedure btnEvaluateClick(Sender: TObject);
   private
     FProject: TProject;
     FGlobalSettings: TAIGlobalSettings;
@@ -100,6 +102,7 @@ type
     FSourceLabels: array[TAICommonSetting] of TLabel;
     FShownGlobalProvider, FShownGlobalKey: string;
     FProviderIds: TStringList;
+    FCatalogNames: TStringList;
     FTimer: TTimer;
     FCatalogTask, FTestTask: IAIOptionsTask;
     FCatalogContext, FTestContext: TAIResolvedConnection;
@@ -184,6 +187,10 @@ type
     function BuildCurrentPrompt(TabIdx: Integer): string;
     function GetFlowTabByFlowId(const AFlowId: string): TFlowTabControls;
     function GetFlowTabIndexByFlowId(const AFlowId: string): Integer;
+  protected
+    function RankingConnection(Models: TStrings): TAIResolvedConnection;
+    procedure ApplyRankedModel(const Connection: TAIResolvedConnection;
+      const ChosenModel: string);
   public
     function DraftConnection(RequireModel: Boolean = True): TAIResolvedConnection;
     procedure ValidateCredentialBindings;
@@ -253,12 +260,13 @@ resourcestring
   rsSettingsError = 'Could not apply AI settings';
   rsGlobalTest = 'Test defaults';
   rsProjectTest = 'Test common settings';
+  rsEvaluateAssociations = 'Evaluate associations...';
 
 implementation
 
 uses
   ai_association_flow, ai_translation_flow, FormFlowExamples, form_ai_provider,
-  ai_model_discovery, LCLIntf;
+  ai_model_discovery, LCLIntf, FormAssociationRanking;
 
 { TFrmLLMOptions }
 
@@ -569,6 +577,7 @@ begin
   btnCopyGlobal.Caption := rsCopyProjectToGlobal;
   btnOK.Caption := rsBtnOK;
   btnCancel.Caption := rsBtnCancel;
+  btnEvaluate.Caption := rsEvaluateAssociations;
   for Setting in TAICommonSetting do
     FInheritControls[Setting].Caption := rsUseGlobal;
   chkInheritKey.Caption := rsUseGlobal;
@@ -597,6 +606,7 @@ begin
   ApplyFormStyle(Self);
   FLoadingSettings := True;
   FProviderIds := TStringList.Create;
+  FCatalogNames := TStringList.Create;
   FTimer := TTimer.Create(Self);
   FTimer.Enabled := False;
   FTimer.Interval := 175;
@@ -677,12 +687,36 @@ begin
   end;
 end;
 
+procedure TFrmLLMOptions.btnEvaluateClick(Sender: TObject);
+var
+  Connection: TAIResolvedConnection;
+  Models: TStringList;
+  ChosenModel: string;
+begin
+  if not btnEvaluate.Visible or not btnEvaluate.Enabled then Exit;
+  Models := TStringList.Create;
+  try
+    Models.CaseSensitive := True;
+    try
+      Connection := RankingConnection(Models);
+      if ChooseRankedAssociationModel(Self, Connection, Models, ChosenModel) then
+        ApplyRankedModel(Connection, ChosenModel);
+    except
+      on E: EAICredentialError do
+        MessageDlg(rsTestFailedTitle, E.Message, mtError, [mbOK], 0);
+    end;
+  finally
+    Models.Free;
+  end;
+end;
+
 procedure TFrmLLMOptions.btnTestClick(Sender: TObject);
 begin
   try
     FTestContext := DraftConnection;
     FTestTask := StartAIOptionsTask(aoTestConnection, FTestContext);
     btnTest.Enabled := False;
+    btnEvaluate.Enabled := False;
     lblConnection.Caption := rsTesting;
     FTimer.Enabled := True;
   except
@@ -693,8 +727,8 @@ end;
 procedure TFrmLLMOptions.UpdateTestEnabled;
 begin
   if FLoadingSettings or not Assigned(FGlobalSettings) then Exit;
-  ShowConnection;
   RefreshCatalog(False);
+  ShowConnection;
 end;
 
 procedure TFrmLLMOptions.OnFieldsChanged(Sender: TObject);
@@ -1270,8 +1304,6 @@ var
   tabIdx: Integer;
   providerValue, modelValue, apiKeyValue, overrideEnabledValue: string;
   hasStoredOverride: Boolean;
-  LegacyPrompt: string;
-  FlowConfig: IAIFlowConfig;
 
   function StoredOrDefault(const AKey, ADefault: string): string;
   begin
@@ -1293,21 +1325,9 @@ begin
   if SameText(AFlowId, 'association') then
   begin
     if Assigned(FFlowTabs[tabIdx].MemoInstructions) then
-      FFlowTabs[tabIdx].MemoInstructions.Lines.Text := StoredOrDefault(
-        AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS,
-        DEFAULT_ASSOCIATION_CUSTOM_INSTRUCTIONS);
-    if FProject.GetInfo(AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS) = '' then
-    begin
-      LegacyPrompt := FProject.GetInfo(LEGACY_PROMPT_KEY);
-      if LegacyPrompt <> '' then
-      begin
-        FlowConfig := GetFlowConfigById('association');
-        LegacyPrompt := ExtractCustomInstructions(LegacyPrompt,
-          FlowConfig.BuildPromptFromConfig([AI_ASSOCIATION_CONFIG_KEY_USE_INDICES, False]));
-        if LegacyPrompt <> '' then
-          FFlowTabs[tabIdx].MemoInstructions.Lines.Text := LegacyPrompt;
-      end;
-    end;
+      FFlowTabs[tabIdx].MemoInstructions.Lines.Text :=
+        CreateAIFlowContext(FProject.AIConfig).GetProjectInfo(
+          AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS);
 
     if Assigned(FFlowTabs[tabIdx].ChkIncludeComments) then
       FFlowTabs[tabIdx].ChkIncludeComments.Checked :=
@@ -1326,9 +1346,9 @@ begin
         StoredOrDefault(AI_TRANSLATION_CONFIG_KEY_TARGET_LANGUAGE, '');
 
     if Assigned(FFlowTabs[tabIdx].MemoInstructions) then
-      FFlowTabs[tabIdx].MemoInstructions.Lines.Text := StoredOrDefault(
-        AI_TRANSLATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS,
-        DEFAULT_TRANSLATION_CUSTOM_INSTRUCTIONS);
+      FFlowTabs[tabIdx].MemoInstructions.Lines.Text :=
+        CreateAIFlowContext(FProject.AIConfig).GetProjectInfo(
+          AI_TRANSLATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS);
 
     if Assigned(FFlowTabs[tabIdx].ChkForceOverwrite) then
       FFlowTabs[tabIdx].ChkForceOverwrite.Checked :=
@@ -1396,7 +1416,8 @@ begin
   begin
     if Assigned(tabControls.MemoInstructions) then
       FProject.SetInfo(AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS,
-        tabControls.MemoInstructions.Lines.Text);
+        CustomInstructionsOrEmpty(tabControls.MemoInstructions.Lines.Text,
+          DEFAULT_ASSOCIATION_CUSTOM_INSTRUCTIONS));
     if Assigned(tabControls.ChkIncludeComments) then
       FProject.SetInfo(AI_ASSOCIATION_CONFIG_KEY_INCLUDE_COMMENTS,
         BoolToStr(tabControls.ChkIncludeComments.Checked, True));
@@ -1416,7 +1437,8 @@ begin
         tabControls.EditTargetLanguage.Text);
     if Assigned(tabControls.MemoInstructions) then
       FProject.SetInfo(AI_TRANSLATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS,
-        tabControls.MemoInstructions.Lines.Text);
+        CustomInstructionsOrEmpty(tabControls.MemoInstructions.Lines.Text,
+          DEFAULT_TRANSLATION_CUSTOM_INSTRUCTIONS));
     if Assigned(tabControls.ChkForceOverwrite) then
       FProject.SetInfo(AI_TRANSLATION_CONFIG_KEY_FORCE_OVERWRITE,
         BoolToStr(tabControls.ChkForceOverwrite.Checked, True));
@@ -1459,6 +1481,7 @@ begin
   if not (Sender is TCheckBox) then Exit;
   chk := TCheckBox(Sender);
   UpdateFlowOverrideControls(chk.Tag);
+  if FLoadingSettings then Exit;
   FAutoPending := True;
   UpdateTestEnabled;
 end;
@@ -1581,7 +1604,7 @@ begin
   if SameText(tabControls.FlowId, 'association') then
   begin
     if Assigned(tabControls.MemoInstructions) then
-      tabControls.MemoInstructions.Lines.Text := DEFAULT_ASSOCIATION_CUSTOM_INSTRUCTIONS;
+      tabControls.MemoInstructions.Clear;
     if Assigned(tabControls.ChkIncludeComments) then
       tabControls.ChkIncludeComments.Checked := False;
     tabControls.ChkUseIndices.Checked := True;
@@ -1591,7 +1614,7 @@ begin
     if Assigned(tabControls.EditTargetLanguage) then
       tabControls.EditTargetLanguage.Text := '';
     if Assigned(tabControls.MemoInstructions) then
-      tabControls.MemoInstructions.Lines.Text := DEFAULT_TRANSLATION_CUSTOM_INSTRUCTIONS;
+      tabControls.MemoInstructions.Clear;
     if Assigned(tabControls.ChkForceOverwrite) then
       tabControls.ChkForceOverwrite.Checked := False;
     if Assigned(tabControls.ChkIncludeAssociations) then
@@ -1746,6 +1769,7 @@ destructor TFrmLLMOptions.Destroy;
 begin
   OptionsHidden(nil);
   FProviderIds.Free;
+  FCatalogNames.Free;
   FreeAndNil(FGlobalSettings);
   inherited Destroy;
 end;

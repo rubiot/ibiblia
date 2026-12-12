@@ -16,6 +16,7 @@ type
     SelectedIndexes: TAIBatchIndexList): Integer of object;
 
   TAIProcessingPreviewOptions = record
+    AssociationMode: TAssociationBatchMode;
     TokenizerVersion: Integer;
     SourceFont: TFont;
     DestinationFont: TFont;
@@ -221,7 +222,7 @@ implementation
 
 {$R *.lfm}
 
-uses ai_debug;
+uses ai_debug, FormAssociationBatch;
 
 { TFrmAIProcessing }
 
@@ -559,6 +560,8 @@ begin
     [acceptedVerseCount]);
   if failedCount > 0 then
     msg := msg + LineEnding + Format(SAIReviewFailedWarningFmt, [failedCount]);
+  if FPreviewOptions.AssociationMode = abmRedo then
+    msg := msg + LineEnding + LineEnding + SRedoAllWarning;
   msg := msg + LineEnding + LineEnding + SAIReviewApplyQuestion;
 
   if MessageDlg(SConfirmation, msg, mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
@@ -580,8 +583,10 @@ begin
   if Assigned(FManager) then
     FManager.CancelAll;
   DetachManager(FManager);
-  if Assigned(FSrcVerse) then FSrcVerse.Free;
-  if Assigned(FDstVerse) then FDstVerse.Free;
+  if Assigned(FSrcVerse) then FSrcVerse.PairedVerse := nil;
+  if Assigned(FDstVerse) then FDstVerse.PairedVerse := nil;
+  FSrcVerse.Free;
+  FDstVerse.Free;
   if Assigned(FBibleTreeView) then FBibleTreeView.Free;
   if Assigned(FActualCommentsMemo) then FActualCommentsMemo.Free;
   if Assigned(FBatch) then FBatch.Free;
@@ -838,7 +843,11 @@ begin
 
   FlowName := LowerCase(Flow.Name);
   if FlowName = 'association' then
-    Result := SAIFlowAssociation
+    case FPreviewOptions.AssociationMode of
+      abmComplete: Result := SCompleteMissing;
+      abmRedo: Result := SRedoAll;
+      else Result := SAIFlowAssociation;
+    end
   else if FlowName = 'translation' then
     Result := SAIFlowTranslation
   else
@@ -922,8 +931,6 @@ begin
   FSrcVerse.PairedVerse := FDstVerse;
   FSrcVerse.ReadOnly := true;
   FDstVerse.ReadOnly := true;
-  FSrcVerse.TokenizerVersion := FPreviewOptions.TokenizerVersion;
-  FDstVerse.TokenizerVersion := FPreviewOptions.TokenizerVersion;
 
   if Assigned(FPreviewOptions.SourceFont) then
     FSrcVerse.Font := FPreviewOptions.SourceFont;
@@ -1178,8 +1185,12 @@ begin
       begin
         ProposedAssociations := CountAssociations(FBatch.Pairs[FIndex]);
         CurrentAssociations := CountAssociations(FOriginalData.Pairs[FIndex]);
-        Lines.Add(Format(SAIReviewAssociationSummaryFmt,
-          [ProposedAssociations, CurrentAssociations]));
+        if FPreviewOptions.AssociationMode = abmComplete then
+          Lines.Add(Format(SNewAssociationsFmt,
+            [ProposedAssociations - CurrentAssociations, CurrentAssociations]))
+        else
+          Lines.Add(Format(SAIReviewAssociationSummaryFmt,
+            [ProposedAssociations, CurrentAssociations]));
         if FBatch.SkippedAssociationCount[FIndex] > 0 then
           Lines.Add(Format(SAIReviewSkippedAssociationsFmt,
             [FBatch.SkippedAssociationCount[FIndex]]));
@@ -1355,10 +1366,7 @@ begin
 
   // If this is the currently displayed verse, refresh the view
   if JobIndex = FIndex then
-  begin
-    LoadControlsFromBatch;
-    UpdateReviewPanel;
-  end
+    TabControlPreviewChange(TabControlPreview)
   else
     UpdateApplySummary;
 end;
@@ -1385,6 +1393,8 @@ begin
   FStatus := apsRunning;
   FLastTotalTokens := 0;
   EnsureVersesCreated;
+  FSrcVerse.TokenizerVersion := PreviewOptions.TokenizerVersion;
+  FDstVerse.TokenizerVersion := PreviewOptions.TokenizerVersion;
   
   // Initialize batch with verse data
   FBatch.Clear;

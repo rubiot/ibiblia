@@ -29,6 +29,12 @@ type
     PromptTokens: Integer;
     CompletionTokens: Integer;
     TotalTokens: Integer;
+    // Distinguish explicit zeros from counters omitted by the provider.
+    PromptKnown, CompletionKnown, TotalKnown: Boolean;
+    CachedTokens, CacheWriteTokens: Integer;
+    CostKnown: Boolean;
+    CostUSD: Double;
+    RequestUTC: TDateTime;
   end;
 
   TLLMResponse = record
@@ -47,6 +53,7 @@ type
     FProvider: string;
     FTimeout: Integer;
     FPreferFastResponse: Boolean;
+    FLastUsage: TLLMUsage;
     // Utility: Perform HTTP POST and return response as string
     function HttpPostJson(const Url, JsonBody: string; const ExtraHeaders: array of string): string; virtual; abstract;
   public
@@ -58,6 +65,7 @@ type
     property Provider: string read FProvider;
     property Timeout: Integer read FTimeout write FTimeout;
     property PreferFastResponse: Boolean read FPreferFastResponse write FPreferFastResponse;
+    property LastUsage: TLLMUsage read FLastUsage;
   end;
 
   TProviderLLMClient = class(TBaseLLMClient)
@@ -115,7 +123,7 @@ procedure EnsureSSLInitialized;
 implementation
 
 uses
-  jsonparser, httpprotocol, tls_runtime, ai_debug, ai_provider_http;
+  jsonparser, httpprotocol, tls_runtime, ai_debug, ai_provider_http, DateUtils, Math;
 
 resourcestring
   SAIProviderUnknown = 'Unknown AI provider.';
@@ -454,7 +462,9 @@ end;
 function TBaseLLMClient.Generate(const Messages: array of TLLMMessage;
   Format: TLLMOutputFormat): TLLMResponse;
 begin
+  FLastUsage := Default(TLLMUsage);
   Result := AskChatCompletions(Messages);
+  FLastUsage := Result.Usage;
 end;
 
 procedure TProviderLLMClient.BindProvider(const Definition: TAIProviderDefinition;
@@ -617,12 +627,94 @@ begin
   end;
 end;
 
+function ReadCount(Obj: TJSONObject; const Name: string; out Count: Integer): Boolean;
+var Field: TJSONData;
+begin
+  Count := 0;
+  if Obj = nil then Exit(False);
+  Field := Obj.Find(Name);
+  Result := Assigned(Field) and (Field.JSONType = jtNumber) and
+    TryStrToInt(Field.AsString, Count) and (Count >= 0);
+  if not Result then Count := 0;
+end;
+
+procedure ReadUsage(Obj: TJSONObject; Protocol: TAIProviderProtocol;
+  const BaseURL: string; var Counts: TLLMUsage);
+var
+  Usage, Details: TJSONObject;
+  Field: TJSONData;
+  Thoughts: Integer;
+  Cost: Double;
+begin
+  if Protocol = appGemini then Usage := ObjectField(Obj, 'usageMetadata')
+  else Usage := ObjectField(Obj, 'usage');
+  if Usage = nil then Exit;
+  if Protocol = appGemini then
+  begin
+    Counts.PromptKnown := ReadCount(Usage, 'promptTokenCount', Counts.PromptTokens);
+    Counts.CompletionKnown := ReadCount(Usage, 'candidatesTokenCount', Counts.CompletionTokens);
+    if Counts.CompletionKnown then
+    begin
+      ReadCount(Usage, 'thoughtsTokenCount', Thoughts);
+      if Thoughts <= High(Integer) - Counts.CompletionTokens then
+        Inc(Counts.CompletionTokens, Thoughts)
+      else
+      begin
+        Counts.CompletionTokens := 0;
+        Counts.CompletionKnown := False;
+      end;
+    end
+    else
+      Counts.CompletionKnown := ReadCount(Usage, 'outputTokenCount', Counts.CompletionTokens);
+    Counts.TotalKnown := ReadCount(Usage, 'totalTokenCount', Counts.TotalTokens);
+    ReadCount(Usage, 'cachedContentTokenCount', Counts.CachedTokens);
+  end
+  else
+  begin
+    if Protocol = appOpenAIChat then
+    begin
+      Counts.PromptKnown := ReadCount(Usage, 'prompt_tokens', Counts.PromptTokens);
+      Counts.CompletionKnown := ReadCount(Usage, 'completion_tokens', Counts.CompletionTokens);
+      Details := ObjectField(Usage, 'prompt_tokens_details');
+    end
+    else
+    begin
+      Counts.PromptKnown := ReadCount(Usage, 'input_tokens', Counts.PromptTokens);
+      Counts.CompletionKnown := ReadCount(Usage, 'output_tokens', Counts.CompletionTokens);
+      Details := ObjectField(Usage, 'input_tokens_details');
+    end;
+    Counts.TotalKnown := ReadCount(Usage, 'total_tokens', Counts.TotalTokens);
+    if not ReadCount(Details, 'cached_tokens', Counts.CachedTokens) then
+      ReadCount(Usage, 'prompt_cache_hit_tokens', Counts.CachedTokens);
+    ReadCount(Details, 'cache_write_tokens', Counts.CacheWriteTokens);
+    // Only this endpoint documents usage.cost in USD-denominated credits.
+    Field := Usage.Find('cost');
+    if (BaseURL = 'https://openrouter.ai/api/v1') and Assigned(Field) and
+       (Field.JSONType = jtNumber) then
+    begin
+      Cost := Field.AsFloat;
+      if (Cost >= 0) and not IsInfinite(Cost) and not IsNan(Cost) then
+      begin
+        Counts.CostKnown := True;
+        Counts.CostUSD := Cost;
+      end;
+    end;
+  end;
+  if not Counts.TotalKnown and Counts.PromptKnown and Counts.CompletionKnown and
+     (Counts.PromptTokens <= High(Integer) - Counts.CompletionTokens) then
+  begin
+    Counts.TotalTokens := Counts.PromptTokens + Counts.CompletionTokens;
+    Counts.TotalKnown := True;
+  end;
+end;
+
 function TProviderLLMClient.Generate(const Messages: array of TLLMMessage;
   Format: TLLMOutputFormat): TLLMResponse;
-var Request, Obj, Usage: TJSONObject; Raw, ErrorField: TJSONData;
+var Request, Obj: TJSONObject; Raw, ErrorField: TJSONData;
     URL, ModelName, Reply: string; NativeJSON: Boolean;
 begin
   Result := Default(TLLMResponse);
+  FLastUsage := Default(TLLMUsage);
   NativeJSON := (Format = lofJSON) and FNativeJSON;
   Request := TJSONObject.Create;
   try
@@ -665,6 +757,7 @@ begin
       else if (FProvider = 'DeepSeek') and (FModel = 'deepseek-flash') then
         Request.Add('thinking', TJSONObject.Create(['type', 'disabled']));
     end;
+    FLastUsage.RequestUTC := LocalTimeToUniversal(Now);
     Reply := HttpPostJson(URL,Request.AsJSON,[]);
   finally Request.Free end;
 
@@ -676,6 +769,9 @@ begin
   try
     if not (Raw is TJSONObject) then raise EConvertError.Create(SAIInvalidResponse);
     Obj := TJSONObject(Raw);
+    // An incomplete answer may still incur charges.
+    ReadUsage(Obj, FProtocol, FDefinition.BaseURL, FLastUsage);
+    Result.Usage := FLastUsage;
     ErrorField := Obj.Find('error');
     if Assigned(ErrorField) and (ErrorField.JSONType <> jtNull) then
       raise EConvertError.Create(SAIProviderError);
@@ -685,33 +781,6 @@ begin
       appGemini: ParseGemini(Obj,Result);
     end;
     if Trim(Result.Content) = '' then raise EConvertError.Create(SAINoUsableText);
-    if FProtocol = appGemini then Usage := ObjectField(Obj,'usageMetadata')
-    else Usage := ObjectField(Obj,'usage');
-    if Usage = nil then Exit;
-    case FProtocol of
-      appOpenAIChat:
-        begin
-          Result.Usage.PromptTokens := Usage.Get('prompt_tokens',0);
-          Result.Usage.CompletionTokens := Usage.Get('completion_tokens',0);
-          Result.Usage.TotalTokens := Usage.Get('total_tokens',0);
-        end;
-      appOpenAIResponses:
-        begin
-          Result.Usage.PromptTokens := Usage.Get('input_tokens',0);
-          Result.Usage.CompletionTokens := Usage.Get('output_tokens',0);
-          Result.Usage.TotalTokens := Usage.Get('total_tokens',0);
-        end;
-      appGemini:
-        begin
-          Result.Usage.PromptTokens := Usage.Get('promptTokenCount',0);
-          Result.Usage.CompletionTokens := Usage.Get('candidatesTokenCount',0)+Usage.Get('thoughtsTokenCount',0);
-          if Result.Usage.CompletionTokens = 0 then
-            Result.Usage.CompletionTokens := Usage.Get('outputTokenCount',0);
-          Result.Usage.TotalTokens := Usage.Get('totalTokenCount',0);
-        end;
-    end;
-    if Result.Usage.TotalTokens = 0 then
-      Result.Usage.TotalTokens := Result.Usage.PromptTokens + Result.Usage.CompletionTokens;
   finally Raw.Free end;
 end;
 

@@ -20,6 +20,9 @@ type
     procedure RejectVerseProposalExcludesChangesFromPatch;
     procedure SelectedIndexesLimitAcceptedVerseApplication;
     procedure AssociationProposalAppliesOnlyPairsAndComments;
+    procedure AssociationCountsMatchEachModeFilter;
+    procedure DefaultAssociationPreparationSkipsProtectedVersesWithoutCredentials;
+    procedure AssociationPreparationCompletesOrReplacesSavedPairs;
     procedure TranslationProposalAppliesOnlyDestinationText;
     procedure TranslationWithAssociationsProposalAppliesAtomically;
     procedure RejectedTranslationWithAssociationsProposalAppliesNothing;
@@ -33,7 +36,47 @@ type
     procedure ApplyingAcceptedAssociationsCommitsBeforeRefresh;
   end;
 
+  TAssociationBatchDialogTests = class(TTestCase)
+  private
+    FHadDialog, FDefaultSafe: Boolean;
+    procedure CancelDialog(Data: PtrInt);
+  published
+    procedure ShowsEligibleCountsAndResetsTheSelection;
+    procedure CancellingKeepsAllWorkItems;
+  end;
+
 implementation
+
+uses
+  Verse, llmclient, ai_settings_types, ai_global_settings,
+  FormAssociationBatch, LCLTranslator, Controls, Graphics, ui_style;
+
+const
+  FirstPair = '<par a="0" b="0">';
+  BothPairs = FirstPair + '<par a="2" b="2">';
+
+function AssociationItem(const Reference, Source, Destination, Pairs: string): TAIBatchWorkItem;
+var
+  Data: TVerseData;
+begin
+  Data := Default(TVerseData);
+  Data.ReferenceID := Reference;
+  Data.ReferenceName := Reference;
+  Data.OriginalText := Source;
+  Data.TranslatedText := Destination;
+  Data.Associations := Pairs;
+  Data.Comments := 'saved comments';
+  Result := TAIBatchWorkItem.Create(1, Data);
+end;
+
+function IsolatedAISettings: TAIGlobalSettings;
+var
+  ID: TGUID;
+begin
+  CreateGUID(ID);
+  Result := TAIGlobalSettings.Create(IncludeTrailingPathDelimiter(GetTempDir(False)) +
+    GUIDToString(ID) + '.ini', TMemoryAICredentialStore.Create);
+end;
 
 procedure TAIProcessingBatchTests.CreatePatchAppliesOnlyAcceptedFields;
 var
@@ -271,6 +314,301 @@ begin
     FlowResult.Free;
     Batch.Free;
     OriginalData.Free;
+  end;
+end;
+
+procedure TAssociationBatchDialogTests.ShowsEligibleCountsAndResetsTheSelection;
+var
+  Dialog: TFrmAssociationBatch;
+  Summary: TAssociationBatchSummary;
+  LanguagesDir: string;
+
+  procedure Capture(const Name: string);
+  var
+    Directory: string;
+    Bitmap: TBitmap;
+    Picture: TPortableNetworkGraphic;
+  begin
+    Directory := GetEnvironmentVariable('IBIBLIA_BATCH_UI_CAPTURE');
+    if Directory = '' then Exit;
+    Dialog.Repaint;
+    Forms.Application.ProcessMessages;
+    Bitmap := Dialog.GetFormImage;
+    Picture := TPortableNetworkGraphic.Create;
+    try
+      Picture.Assign(Bitmap);
+      Picture.SaveToFile(IncludeTrailingPathDelimiter(Directory) + Name + '.png');
+    finally
+      Picture.Free;
+      Bitmap.Free;
+    end;
+  end;
+
+begin
+  Forms.Application.Initialize;
+  LanguagesDir := ExpandFileName(ExtractFilePath(ParamStr(0)) + '..\languages');
+  SetDefaultLang('pt', LanguagesDir, 'iBiblia', False);
+  Dialog := nil;
+  try
+    Dialog := TFrmAssociationBatch.Create(nil);
+    Summary := Default(TAssociationBatchSummary);
+    Summary.Unassociated := 30;
+    Summary.Partial := 12;
+    Summary.Complete := 6;
+    Dialog.Configure('Mateus 5', Summary);
+    Dialog.Show;
+    AssertEquals('Associar versículos com IA', Dialog.Caption);
+    AssertEquals('48 versículos', Dialog.LblTotal.Caption);
+    AssertTrue(Dialog.RadioUnassociated.Checked);
+    AssertEquals('30 versículos serão enviados à IA.', Dialog.LblSending.Caption);
+    AssertTrue(Dialog.BtnProcess.Enabled);
+    Capture('apenas-sem-associacoes');
+    Dialog.RadioComplete.Checked := True;
+    AssertEquals(Ord(abmComplete), Ord(Dialog.Mode));
+    AssertEquals('42 versículos serão enviados à IA.', Dialog.LblSending.Caption);
+    AssertEquals(SCompleteMissingHint, Dialog.LblEffect.Caption);
+    Capture('completar');
+    Dialog.RadioRedo.Checked := True;
+    AssertEquals(Ord(abmRedo), Ord(Dialog.Mode));
+    AssertEquals('48 versículos serão enviados à IA.', Dialog.LblSending.Caption);
+    AssertEquals(SRedoAllWarning, Dialog.LblEffect.Caption);
+    AssertEquals(UIErrorColor, Dialog.LblEffect.Font.Color);
+    Capture('refazer');
+    Summary.Unassociated := 0;
+    Summary.Partial := 0;
+    Summary.Complete := 1;
+    Dialog.Configure('Mateus 5:14', Summary);
+    AssertEquals(Ord(abmUnassociated), Ord(Dialog.Mode));
+    AssertFalse(Dialog.BtnProcess.Enabled);
+    AssertEquals(SSendNone, Dialog.LblSending.Caption);
+    Dialog.RadioComplete.Checked := True;
+    AssertFalse(Dialog.BtnProcess.Enabled);
+    Dialog.RadioRedo.Checked := True;
+    AssertTrue(Dialog.BtnProcess.Enabled);
+    AssertEquals(SSendOne, Dialog.LblSending.Caption);
+    Summary.Complete := 0;
+    Summary.Unavailable := 1;
+    Dialog.Configure('Mateus 5:14', Summary);
+    AssertTrue(Dialog.LblUnavailable.Visible);
+    Dialog.RadioRedo.Checked := True;
+    AssertFalse(Dialog.BtnProcess.Enabled);
+  finally
+    Dialog.Free;
+    SetDefaultLang('en', LanguagesDir, 'iBiblia', False);
+  end;
+end;
+
+procedure TAssociationBatchDialogTests.CancelDialog(Data: PtrInt);
+var
+  Dialog: TFrmAssociationBatch;
+begin
+  if Screen.ActiveCustomForm is TFrmAssociationBatch then
+  begin
+    Dialog := TFrmAssociationBatch(Screen.ActiveCustomForm);
+    FHadDialog := True;
+    FDefaultSafe := Dialog.RadioUnassociated.Checked;
+    Dialog.RadioRedo.Checked := True;
+    Dialog.BtnCancel.Click;
+  end
+  else if Assigned(Screen.ActiveCustomForm) then
+    Screen.ActiveCustomForm.ModalResult := mrCancel;
+end;
+
+procedure TAssociationBatchDialogTests.CancellingKeepsAllWorkItems;
+var
+  Items: TAIBatchWorkItemList;
+  Mode: TAssociationBatchMode;
+begin
+  Forms.Application.Initialize;
+  Items := TAIBatchWorkItemList.Create;
+  try
+    Items.AddItem(AssociationItem('40,1,1', 'one two', 'um dois', FirstPair));
+    Items.AddItem(AssociationItem('40,1,2', 'one two', 'um dois', ''));
+    Mode := abmRedo;
+    Forms.Application.QueueAsyncCall(@CancelDialog, 0);
+    AssertFalse(ConfirmAssociationBatch('Matthew 1', Items, Mode));
+    AssertTrue(FHadDialog and FDefaultSafe);
+    AssertEquals(Ord(abmUnassociated), Ord(Mode));
+    AssertEquals(2, Items.Count);
+    AssertEquals(FirstPair, Items[0].VerseData.Associations);
+  finally
+    Forms.Application.RemoveAsyncCalls(Self);
+    Items.Free;
+  end;
+end;
+
+procedure TAIProcessingBatchTests.AssociationCountsMatchEachModeFilter;
+const
+  Expected: array[TAssociationBatchMode] of Integer = (1, 2, 5);
+var
+  Mode: TAssociationBatchMode;
+  Items: TAIBatchWorkItemList;
+  Summary: TAssociationBatchSummary;
+begin
+  for Mode in TAssociationBatchMode do
+  begin
+    Items := TAIBatchWorkItemList.Create;
+    try
+      Items.AddItem(AssociationItem('partial', 'one two', 'um dois', FirstPair));
+      Items.AddItem(AssociationItem('corrupt', 'a b', 'c d', FirstPair + '<par a="2" b="99">'));
+      Items.AddItem(AssociationItem('fresh', 'one two', 'um dois', ''));
+      Items.AddItem(AssociationItem('no-source', ' ', 'um', ''));
+      Items.AddItem(AssociationItem('source-full', 'one', 'um dois', FirstPair));
+      Items.AddItem(AssociationItem('target-full', 'one two', 'um', FirstPair));
+      Items.AddItem(AssociationItem('no-target', 'one', '...', ''));
+      Items.AddItem(AssociationItem('malformed', 'a', 'b', 'broken'));
+      Items.AddItem(AssociationItem('full', 'one two', 'um dois', BothPairs));
+
+      Summary := CountAssociationVerses(Items);
+      AssertEquals('Counting must leave the selection intact', 9, Items.Count);
+      AssertEquals(1, Summary.Unassociated);
+      AssertEquals(1, Summary.Partial);
+      AssertEquals(3, Summary.Complete);
+      AssertEquals(4, Summary.Unavailable);
+      AssertEquals(Expected[Mode], EligibleAssociationCount(Summary, Mode));
+      AssertEquals(9 - Expected[Mode], FilterAssociationItems(Items, Mode));
+      AssertEquals(Expected[Mode], Items.Count);
+      if Mode = abmUnassociated then
+        AssertEquals('fresh', Items[0].VerseData.ReferenceID)
+      else
+      begin
+        AssertEquals('partial', Items[0].VerseData.ReferenceID);
+        AssertEquals('fresh', Items[1].VerseData.ReferenceID);
+      end;
+      if Mode = abmRedo then
+      begin
+        AssertEquals('source-full', Items[2].VerseData.ReferenceID);
+        AssertEquals('target-full', Items[3].VerseData.ReferenceID);
+        AssertEquals('full', Items[4].VerseData.ReferenceID);
+      end;
+    finally
+      Items.Free;
+    end;
+  end;
+end;
+
+procedure TAIProcessingBatchTests.DefaultAssociationPreparationSkipsProtectedVersesWithoutCredentials;
+var
+  Settings: TAIGlobalSettings;
+  Orchestrator: TAIBatchOrchestrator;
+  Items: TAIBatchWorkItemList;
+  Preparation: TAIBatchPreparation;
+begin
+  Settings := IsolatedAISettings;
+  Orchestrator := TAIBatchOrchestrator.Create(nil, nil, Settings);
+  Items := TAIBatchWorkItemList.Create;
+  Preparation := Default(TAIBatchPreparation);
+  try
+    Items.AddItem(AssociationItem('40,1,1', 'one two', 'um dois', FirstPair));
+    Items.AddItem(AssociationItem('40,1,2', 'one two', 'um dois', BothPairs));
+    Preparation := Orchestrator.PrepareBatch('association', Items, 2);
+    AssertEquals(2, Preparation.SkippedCount);
+    AssertEquals(0, Items.Count);
+    AssertFalse(Assigned(Preparation.Flow));
+    AssertFalse(Assigned(Preparation.Manager));
+  finally
+    Preparation.Manager.Free;
+    Items.Free;
+    Orchestrator.Free;
+    Settings.Free;
+  end;
+end;
+
+procedure TAIProcessingBatchTests.AssociationPreparationCompletesOrReplacesSavedPairs;
+const
+  SwappedPairs = '<par a="0" b="2"><par a="2" b="0">';
+var
+  Settings: TAIGlobalSettings;
+  Orchestrator: TAIBatchOrchestrator;
+
+  procedure CheckMode(Mode: TAssociationBatchMode; const Reply, ExpectedPairs: string);
+  var
+    Items: TAIBatchWorkItemList;
+    Preparation: TAIBatchPreparation;
+    Data: TVerseData;
+    Source, Target: TVerse;
+    Messages: TLLMMessageArray;
+    Parsed: TAIFlowResult;
+    Original, Proposed: TAIProcessingBatch;
+    Patch: TPatchFile;
+    AppliedCount: Integer;
+  begin
+    Items := TAIBatchWorkItemList.Create;
+    Preparation := Default(TAIBatchPreparation);
+    Original := TAIProcessingBatch.Create;
+    Proposed := TAIProcessingBatch.Create;
+    try
+      Items.AddItem(AssociationItem('40,1,1', 'word word', 'palavra palavra', FirstPair));
+      Items.AddItem(AssociationItem('40,1,2', 'one two', 'um dois', BothPairs));
+      Items.AddItem(AssociationItem('40,1,3', 'one two', 'um dois', ''));
+      Preparation := Orchestrator.PrepareBatch('association', Items, 2, Mode);
+      AssertEquals(Ord(Mode = abmComplete), Preparation.SkippedCount);
+      AssertEquals(3 - Preparation.SkippedCount, Items.Count);
+      AssertEquals('40,1,3', Items[Items.Count - 1].VerseData.ReferenceID);
+      AssertTrue(Assigned(Preparation.Flow));
+      AssertTrue(Assigned(Preparation.Manager));
+      AssertEquals(0, Preparation.Manager.TotalJobs);
+      Data := Items[0].VerseData;
+      AssertEquals('Review must retain the original XML', FirstPair, Data.Associations);
+      Original.Add(Data.ReferenceID, Data.OriginalText, Data.TranslatedText,
+        Data.Associations, Data.Comments, Data.Status);
+      Proposed.Add(Data.ReferenceID, Data.OriginalText, Data.TranslatedText,
+        Data.Associations, Data.Comments, Data.Status);
+
+      Items[0].CreateTempVersePair(Source, Target);
+      try
+        if Mode = abmComplete then AssertEquals(FirstPair, Source.Pairs)
+        else AssertEquals('Redo starts with no associations', '', Source.Pairs);
+        Messages := Preparation.Flow.BuildMessages(Source);
+        AssertEquals(2, Length(Messages));
+        AssertTrue(Pos('[1]word [2]word', Messages[1].Content) > 0);
+        AssertEquals(Mode = abmComplete, Pos('[[[1],[1]]]', Messages[1].Content) > 0);
+        Parsed := Preparation.Flow.ParseResponse(Reply, Source);
+        try
+          AssertEquals('', Parsed.ParseError);
+          Preparation.Flow.ApplyResult(Parsed, Source);
+          AssertEquals(ExpectedPairs, Parsed.AcceptedPairs);
+          Proposed.ApplyAcceptedResult(0, Parsed);
+        finally
+          Parsed.Free;
+        end;
+      finally
+        Source.PairedVerse := nil;
+        Target.PairedVerse := nil;
+        Target.Free;
+        Source.Free;
+      end;
+
+      AssertEquals(FirstPair, Original.Pairs[0]);
+      Proposed.AcceptVerseProposal(Original, 0);
+      Patch := Proposed.CreatePatch(Original, nil, AppliedCount);
+      try
+        AssertEquals(1, AppliedCount);
+        AssertEquals(ExpectedPairs, Patch.Pairs[0]);
+        AssertEquals('saved comments', Patch.Comments[0]);
+      finally
+        Patch.Free;
+      end;
+    finally
+      Proposed.Free;
+      Original.Free;
+      Preparation.Manager.Free;
+      Items.Free;
+    end;
+  end;
+
+begin
+  Settings := IsolatedAISettings;
+  Orchestrator := TAIBatchOrchestrator.Create(nil, nil, Settings);
+  try
+    Settings.SetValue(aisModel, 'gpt-4o-mini');
+    Settings.StageCredential('OpenAI', 'synthetic-batch-key');
+    // The first proposal conflicts with a saved association in completion mode.
+    CheckMode(abmComplete, '{"data":[[[1],[2]],[[2],[2]]]}', BothPairs);
+    CheckMode(abmRedo, '{"data":[[[1],[2]],[[2],[1]]]}', SwappedPairs);
+  finally
+    Orchestrator.Free;
+    Settings.Free;
   end;
 end;
 
@@ -875,5 +1213,6 @@ end;
 
 initialization
   RegisterTest(TAIProcessingBatchTests);
+  RegisterTest(TAssociationBatchDialogTests);
 
 end.

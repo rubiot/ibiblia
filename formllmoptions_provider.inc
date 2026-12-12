@@ -29,6 +29,7 @@ resourcestring
   rsTesting = 'Testing the current connection...';
   rsTestSuccess = 'Connection successful with %s / %s.';
   rsModelHint = 'Choose a model from the list or type the exact model ID supplied by the provider.';
+  rsInactiveFlowKey = 'This flow has a disabled API key. Enable the flow settings before evaluating that key, or choose the model on the project tab.';
   rsKeyBindingError = '%s: the entered API key does not belong to %s. Enter a key for this provider or use an inherited key.';
 
 function ScopeCaption(Source: TAISettingSource): string;
@@ -269,6 +270,71 @@ begin
   Result := ResolveDraftAIConnection(Draft, FGlobalSettings, AProvider, AModel, Key, Binding, RequireModel);
 end;
 
+function TFrmLLMOptions.RankingConnection(Models: TStrings): TAIResolvedConnection;
+var Model: string; I: Integer;
+begin
+  // Reuse the credential already validated for the visible provider and tab.
+  if not FHaveCatalogContext or (FContextPage <> pcFlows.ActivePage) or
+     not btnEvaluate.Enabled or not SameText(CurrentProvider, FCatalogContext.Provider) then
+    raise EAICredentialError.Create(rsSettingsError);
+  Result := FCatalogContext;
+  // Setting a combo's text programmatically does not always trigger OnChange.
+  Model := Trim(cbGlobalModel.Text);
+  if Assigned(FProject) and (pcFlows.ActivePage <> tsGlobal) then
+  begin
+    if not FProjectSettings.Inherit[aisModel] then Model := Trim(cbModel.Text);
+    I := ActiveFlowIndex;
+    if (I >= 0) and FFlowTabs[I].chkUseOverride.Checked and
+      (Trim(FFlowTabs[I].CbModel.Text) <> '') then Model := Trim(FFlowTabs[I].CbModel.Text);
+  end;
+  if Model = '' then Result.Model := ''
+  else if Model <> Result.Model then Result := ConnectionForModel(Result, Model);
+  Models.Assign(FCatalogNames);
+  if (Result.Model <> '') and (Models.IndexOf(Result.Model) < 0) then
+    Models.Insert(0, Result.Model);
+end;
+
+procedure TFrmLLMOptions.ApplyRankedModel(const Connection: TAIResolvedConnection;
+  const ChosenModel: string);
+var
+  I: Integer;
+begin
+  if (ChosenModel = '') or (ChosenModel = Connection.Model) then Exit;
+  I := ActiveFlowIndex;
+  FLoadingSettings := True;
+  try
+    if I >= 0 then
+    begin
+      if not FFlowTabs[I].chkUseOverride.Checked then
+      begin
+        // An inactive override can still retain a credential for another endpoint.
+        if (Trim(FFlowTabs[I].EditApiKey.Text) <> '') or
+          (FKeyErrors[acsAssociation] <> '') then
+          raise EAICredentialError.Create(rsInactiveFlowKey);
+        FillProviders(FFlowTabs[I].CbProvider, AI_INHERIT_PROJECT_PROVIDER, True);
+        FFlowTabs[I].chkUseOverride.Checked := True;
+      end;
+      FFlowTabs[I].CbModel.Text := ChosenModel;
+    end
+    else if pcFlows.ActivePage = tsProject then
+    begin
+      FProjectSettings.Inherit[aisProvider] := False;
+      FProjectSettings.Inherit[aisModel] := False;
+      FProjectSettings.Values[aisProvider] := Connection.Provider;
+      FProjectSettings.Values[aisModel] := ChosenModel;
+    end
+    else
+    begin
+      cbGlobalModel.Text := ChosenModel;
+      CaptureGlobalSettings;
+    end;
+    RefreshProjectSettings;
+  finally
+    FLoadingSettings := False;
+  end;
+  UpdateTestEnabled;
+end;
+
 procedure TFrmLLMOptions.FlowFieldsChanged(Sender: TObject);
 var I: Integer; Scope: TAICredentialScope;
 begin
@@ -293,11 +359,16 @@ begin
   FPortal := '';
   if FGlobalSettings.TryGetProvider(CurrentProvider, D) then FPortal := D.KeyURL;
   btnPortal.Enabled := FPortal <> '';
+  btnEvaluate.Visible := pcFlows.ActivePage <> tsTranslation;
+  btnEvaluate.Enabled := False;
   try
     C := DraftConnection(False);
-    if Assigned(FTestTask) and (not SameCatalog(C, FTestContext) or (C.Model <> FTestContext.Model) or
-      (FContextPage <> pcFlows.ActivePage)) then FTestTask := nil;
+    if Assigned(FTestTask) and (not SameCatalog(C, FTestContext) or
+      (C.Model <> FTestContext.Model)) then FTestTask := nil;
     btnTest.Enabled := (C.Model <> '') and not Assigned(FTestTask);
+    FCatalogContext := C;
+    btnEvaluate.Enabled := btnEvaluate.Visible and not Assigned(FTestTask) and
+      ((C.Model <> '') or (FCatalogNames.Count > 0));
     KeySource := ScopeCaption(C.CredentialSource);
     if C.ApiKey = '' then KeySource := rsOptionalNoKey;
     ModelName := C.Model;
@@ -324,6 +395,7 @@ end;
 procedure TFrmLLMOptions.ShowModelNames(Names: TStrings);
 var Combo: TComboBox; Typed: string; OldLoading: Boolean;
 begin
+  FCatalogNames.Assign(Names);
   Combo := ActiveModelControl;
   Typed := Combo.Text;
   OldLoading := FLoadingSettings;
@@ -357,6 +429,7 @@ begin
   if ContextChanged then
   begin
     FCatalogTask := nil;
+    FTestTask := nil;
     FCatalogContext := C;
     FContextPage := pcFlows.ActivePage;
     FHaveCatalogContext := True;
@@ -402,6 +475,7 @@ begin
       if Failure <> '' then lblCatalog.Caption := Format(rsCatalogError, [Failure, FCatalogSource])
       else begin
         ShowModelNames(Names);
+        if not Assigned(FTestTask) then ShowConnection;
         lblCatalog.Caption := Format(rsCachedModels, [FCatalogContext.Definition.DisplayName, DateTimeToStr(Now)]);
       end;
       lblCatalog.Hint := lblCatalog.Caption;
@@ -450,6 +524,7 @@ begin
   FCatalogTask := nil;
   FContextPage := nil;
   FHaveCatalogContext := False;
+  if Assigned(FCatalogNames) then FCatalogNames.Clear;
   FCatalogContext := Default(TAIResolvedConnection);
   FTestContext := Default(TAIResolvedConnection);
 end;

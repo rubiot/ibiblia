@@ -17,6 +17,8 @@ type
     procedure TearDown; override;
   published
     procedure OpenAIFiltersKnownFamiliesAndCachesByCredentialAndEndpoint;
+    procedure CacheIdentityMatchesShortAndLongKeyVectors;
+    procedure LongKeyRefreshAndRepeatedCatalogReads;
     procedure GeminiPaginatesUsingCapabilityAndEscapedCursor;
     procedure FailedRefreshPreservesStaleSnapshot;
     procedure CompatibleProviderKeepsItsOwnNamesAndUsesAnonymousRequests;
@@ -82,10 +84,11 @@ end;
 
 procedure TModelServer.Execute;
 var
-  I, Received, Sent, N: Integer;
+  I, Received, Sent, N, HeaderEnd, BodyLength: Integer;
   Client: TSocket;
   Buffer: array[0..4095] of Char;
   Chunk, Request, Response: RawByteString;
+  Headers, Header: string;
 begin
   for I := 0 to FReplies.Count - 1 do
   begin
@@ -100,6 +103,21 @@ begin
         SetString(Chunk, PChar(@Buffer[0]), Received);
         Request := Request + Chunk;
       until Pos(CRLF + CRLF, Request) > 0;
+      // Headers and JSON may arrive in separate packets. Closing with an unread
+      // POST body can reset the loopback connection before the reply is read.
+      HeaderEnd := Pos(CRLF + CRLF, Request) + 3;
+      BodyLength := 0;
+      Headers := Copy(Request, 1, HeaderEnd);
+      for Header in Headers.Split([#13, #10]) do
+        if SameText(Copy(Header, 1, 15), 'Content-Length:') then
+          BodyLength := StrToIntDef(Trim(Copy(Header, 16, MaxInt)), 0);
+      while Length(Request) - HeaderEnd < BodyLength do
+      begin
+        Received := fpRecv(Client, @Buffer[0], SizeOf(Buffer), 0);
+        if Received <= 0 then Exit;
+        SetString(Chunk, PChar(@Buffer[0]), Received);
+        Request := Request + Chunk;
+      end;
       FRequests.Add(Request);
       Response := FReplies[I];
       Sent := 0;
@@ -201,6 +219,64 @@ begin
     Other.BaseURL := Server.Base + '/other';
     AssertFalse(LoadCachedModels(Other, TestKey, FNames, Stamp, FCacheDir));
     AssertFalse(LoadCachedModels(P, 'another-fixture', FNames, Stamp, FCacheDir));
+  finally
+    Server.Free;
+  end;
+end;
+
+procedure TAIModelDiscoveryTest.CacheIdentityMatchesShortAndLongKeyVectors;
+var P: TAIProviderDefinition;
+
+  procedure CheckKey(Size: Integer; const ExpectedName: string);
+  var Stamp: TDateTime;
+  begin
+    FNames.Text := '{"schema":1,"fetched_at":1700000000,"models":["fixture-' + IntToStr(Size) + '"]}';
+    FNames.SaveToFile(FCacheDir + PathDelim + ExpectedName + '.json');
+    FNames.Clear;
+    AssertTrue('key size ' + IntToStr(Size),
+      LoadCachedModels(P, StringOfChar('x',Size), FNames, Stamp, FCacheDir));
+    AssertEquals(1,FNames.Count);
+    AssertEquals('fixture-' + IntToStr(Size), FNames[0]);
+  end;
+
+begin
+  TryBuiltinAIProvider('OpenAI', P);
+  ForceDirectories(FCacheDir);
+  // Independent HMAC-SHA1 vectors for the OpenAI catalog. The key used by
+  // CacheFile includes one trailing byte, so 63 bytes fill the entire block.
+  CheckKey(0, 'e1350509bf9b000357fd9b8da47e1506a8d3dacb');
+  CheckKey(62, '0d689682b591851234b09782a9f81a7b3091bba2');
+  CheckKey(63, 'ec23dec984cc23dc67dafd802183471576cedcae');
+  CheckKey(64, 'e8ccabeb591df6430a6b0e11d61fca913b19bc56');
+  CheckKey(160, '7413dca0f4a628039b6cc6a0197606dfb3add473');
+  CheckKey(256, 'cc972c4827aff93e586e41397b9bbcc7bfb83d20');
+  CheckKey(1024, 'c218a62bfb06e6f78bd4fc87b56155b42f828bc3');
+end;
+
+procedure TAIModelDiscoveryTest.LongKeyRefreshAndRepeatedCatalogReads;
+var
+  P: TAIProviderDefinition;
+  Server: TModelServer;
+  Key: string;
+  Stamp: TDateTime;
+  I: Integer;
+begin
+  TryBuiltinAIProvider('OpenAI', P);
+  Server := TModelServer.Create([Reply('{"data":[{"id":"gpt-6.1-terra"}]}')]);
+  try
+    P.BaseURL := Server.Base + '/v1';
+    Key := StringOfChar('x', 164);
+    RefreshProviderModels(P, Key, FNames, FCacheDir);
+    AssertTrue(Pos('authorization: bearer ' + Key + CRLF, LowerCase(Server.Requests[0])) > 0);
+    for I := 1 to 50 do
+    begin
+      FNames.Clear;
+      AssertTrue(LoadCachedModels(P, Key, FNames, Stamp, FCacheDir));
+      AssertEquals('gpt-6.1-terra', FNames[0]);
+    end;
+    AssertFalse(LoadCachedModels(P, Key + 'a', FNames, Stamp, FCacheDir));
+    FNames.LoadFromFile(CachePath);
+    AssertEquals(0,Pos(Key,FNames.Text));
   finally
     Server.Free;
   end;
@@ -327,6 +403,7 @@ begin
   try
     AssertEquals('{}',ProviderRequest(Server.Base+'/models/fixture:generateContent','POST','','{}',True,5000));
     AssertTrue(Pos('POST /models/fixture:generateContent HTTP/', Server.Requests[0]) = 1);
+    AssertTrue(Server.Requests[0].EndsWith(CRLF + CRLF + '{}'));
   finally
     Server.Free;
   end;

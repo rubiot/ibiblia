@@ -40,12 +40,13 @@ type
     procedure ActiveBorrowedVerseCannotBeReleasedInBackground;
     procedure ReentrantReleaseIsRefusedUntilPumpReturns;
     procedure ResolvedConnectionStaysFrozenAfterProcessingStarts;
+    procedure CompletionWorkerPreservesPairsThroughRetryAndReview;
   end;
 
 implementation
 
 uses
-  Forms, Graphics, LResources, formaiprocessing;
+  Forms, Graphics, LResources, formaiprocessing, ai_association_flow;
 
 type
   TTestControl = class
@@ -53,6 +54,7 @@ type
     RequestEntered, ReleaseRequest, FactoryEntered, ReleaseFactory, Disposed: TEvent;
     Calls, Parses, Applies: LongInt;
     CapturedProvider, CapturedModel, CapturedApiKey, FlowProvider: string;
+    Reply, LastVerseMessage: string;
     BlockRequest: Integer;
     BlockFactory, FailFirst: Boolean;
     constructor Create;
@@ -150,6 +152,7 @@ var
   Call: Integer;
 begin
   Call := InterlockedIncrement(FControl.Calls);
+  if Length(Messages) > 1 then FControl.LastVerseMessage := Messages[1].Content;
   if Call = FControl.BlockRequest then
   begin
     FControl.RequestEntered.SetEvent;
@@ -160,6 +163,7 @@ begin
     raise Exception.Create('Simulated request failure');
   Result := Default(TLLMResponse);
   Result.Content := 'proposal';
+  if FControl.Reply <> '' then Result.Content := FControl.Reply;
 end;
 
 function TFakeClient.HttpPostJson(const Url, JsonBody: string;
@@ -495,6 +499,57 @@ begin
   AssertFalse(FManager.IsIdle);
   WaitStopped;
   AssertEquals(0, FManager.PendingJobs);
+end;
+
+procedure TAIProcessingManagerTests.CompletionWorkerPreservesPairsThroughRetryAndReview;
+var
+  Control: TTestControl;
+  Form: TFrmAIProcessing;
+  Items: TAIBatchWorkItemList;
+  Data: TVerseData;
+  Options: TAIProcessingPreviewOptions;
+begin
+  Forms.Application.Initialize;
+  Control := TTestControl(FControl);
+  Control.FailFirst := True;
+  Control.Reply := '{"data":[[[1],[2]],[[2],[2]]]}';
+  FManager.MaxRetries := 2;
+  FManager.RetryBaseDelay := 1;
+  FFlow := CreateCompletionAssociationFlow(CreateAIFlowContext(nil));
+  Items := TAIBatchWorkItemList.Create;
+  Form := TFrmAIProcessing.Create(nil);
+  try
+    Data := Default(TVerseData);
+    Data.ReferenceID := '1,1,1';
+    Data.ReferenceName := 'Genesis 1:1';
+    Data.OriginalText := 'word word';
+    Data.TranslatedText := 'palavra palavra';
+    Data.Associations := '<par a="0" b="0">';
+    Items.AddItem(TAIBatchWorkItem.Create(1, Data));
+    Data.ReferenceID := '1,1,2';
+    Data.Associations := Data.Associations + '<par a="2" b="2">';
+    Items.AddItem(TAIBatchWorkItem.Create(1, Data));
+    AssertEquals(1, FilterAssociationItems(Items, abmComplete));
+    Options := Default(TAIProcessingPreviewOptions);
+    Options.TokenizerVersion := 1;
+    Options.AssociationMode := abmComplete;
+    AssertTrue(Form.StartProcessing(FManager, FFlow, Items, Options, nil));
+    FManager.StartBatch(FFlow, Items);
+    WaitStopped;
+    Form.TimerUpdateTimer(Form);
+    AssertEquals(1, FManager.CompletedJobs);
+    AssertEquals(0, FManager.FailedJobs);
+    AssertEquals(2, AtomicValue(Control.Calls));
+    AssertTrue(Pos('Existing associations: [[[1],[1]]]', Control.LastVerseMessage) > 0);
+    AssertEquals(1, Form.Batch.Count);
+    AssertEquals('<par a="0" b="0"><par a="2" b="2">', Form.Batch.Pairs[0]);
+    AssertEquals(1, Form.Batch.SkippedAssociationCount[0]);
+    AssertTrue(Form.BtnApply.Enabled);
+  finally
+    Form.DetachManager(FManager);
+    Form.Free;
+    Items.Free;
+  end;
 end;
 
 procedure TAIProcessingManagerTests.CancelledFormKeepsTimerAndBlocksCloseUntilStopped;

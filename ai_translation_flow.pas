@@ -45,7 +45,7 @@ const
   AI_TRANSLATION_CONFIG_KEY_API_KEY = 'ai.flow.translation.api_key';
   AI_TRANSLATION_CONFIG_KEY_PROVIDER = 'ai.flow.translation.provider';
   
-  // Default customizable instructions
+  // Original template saved by older versions of the options dialog.
   DEFAULT_TRANSLATION_CUSTOM_INSTRUCTIONS =
     'Additional translation guidelines (optional):' + LineEnding +
     LineEnding +
@@ -363,7 +363,7 @@ end;
 
 function TAITranslationFlowConfig.GetDefaultCustomInstructions: string;
 begin
-  Result := DEFAULT_TRANSLATION_CUSTOM_INSTRUCTIONS;
+  Result := '';
 end;
 
 function TAITranslationFlowConfig.GetConfigFields: TAIFlowConfigFieldArray;
@@ -382,7 +382,7 @@ begin
   Result[1].Key := AI_TRANSLATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS;
   Result[1].DisplayName := SConfigAdditionalInstructionsDisplayName;
   Result[1].FieldType := 'memo';
-  Result[1].DefaultValue := DEFAULT_TRANSLATION_CUSTOM_INSTRUCTIONS;
+  Result[1].DefaultValue := GetDefaultCustomInstructions;
   Result[1].Description := SConfigAdditionalInstructionsDescription;
   Result[1].Required := False;
   
@@ -505,13 +505,8 @@ begin
               'Translate to: ' + targetLanguage;
   end;
   
-  // Add custom instructions if specified
-  if customInstructions <> '' then
-  begin
-    Result := Result + LineEnding + LineEnding +
-              '=== Additional Project-Specific Instructions ===' + LineEnding +
-              customInstructions;
-  end;
+  Result := Result + CustomInstructionsSection(customInstructions,
+    DEFAULT_TRANSLATION_CUSTOM_INSTRUCTIONS);
 
   examplesSection := FormatTranslationExamplesPromptSection(
     LoadFlowExamples(serializedExamples), includeAssociations, markAddedWords);

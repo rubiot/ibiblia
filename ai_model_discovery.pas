@@ -16,7 +16,7 @@ procedure RefreshProviderModels(const Provider: TAIProviderDefinition; const Api
 
 implementation
 
-uses DateUtils, StrUtils, fpjson, jsonparser, hmac, export_file_staging, ai_provider_http;
+uses DateUtils, StrUtils, fpjson, jsonparser, hmac, sha1, export_file_staging, ai_provider_http;
 
 resourcestring
   SInvalidList = 'The provider returned an invalid model list.';
@@ -33,8 +33,11 @@ begin
 end;
 
 function CacheFile(const Provider: TAIProviderDefinition; const Base, ApiKey, Directory: string): string;
+const
+  SHA1BlockBytes = 64;
 var
-  Folder, Identity: string;
+  Folder, Identity, CacheKey: string;
+  Digest: TSHA1Digest;
 begin
   Folder := Directory;
   if Folder = '' then
@@ -50,7 +53,15 @@ begin
   end;
   // The credential keys an opaque name scoped to this provider and endpoint.
   // Neither the credential, a standalone key fingerprint nor the endpoint enters the file.
-  Identity := HMACSHA1(ApiKey + #1, LowerCase(Provider.Id) + #0 + Base + #0 + IntToStr(Ord(Provider.Protocol)));
+  CacheKey := ApiKey + #1;
+  // FPC 3.2.2 uses the original length even after reducing a long HMAC key.
+  // Perform the standard reduction here so the RTL never overruns its pads.
+  if Length(CacheKey) > SHA1BlockBytes then
+  begin
+    Digest := SHA1String(CacheKey);
+    SetString(CacheKey, PAnsiChar(@Digest[0]), SizeOf(Digest));
+  end;
+  Identity := HMACSHA1(CacheKey, LowerCase(Provider.Id) + #0 + Base + #0 + IntToStr(Ord(Provider.Protocol)));
   Result := IncludeTrailingPathDelimiter(Folder) + Identity + '.json';
 end;
 

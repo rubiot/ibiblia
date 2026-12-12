@@ -768,7 +768,7 @@ function TextTypeParticipatesInAssociations(
 
 implementation
 
-uses FormDictionaryPopup, FormVerseRules, formaiprocessing,
+uses FormDictionaryPopup, FormVerseRules, formaiprocessing, FormAssociationBatch,
   theword_module_encoding, performance_debug, status_visuals, ui_style,
   project_save_staging, project_save_snapshot, sqlite_database_copy;
 
@@ -2266,12 +2266,22 @@ begin
   FreeAndNil(FAIManager);
 end;
 
+function AISelectionCaption(Node: TTreeNode): string;
+begin
+  case Node.Level of
+    0: Result := Node.Text;
+    1: Result := Format('%s %s', [Node.Parent.Text, Node.Text]);
+    else Result := Format('%s %s:%s', [Node.Parent.Parent.Text, Node.Parent.Text, Node.Text]);
+  end;
+end;
+
 procedure TProject.OnAIBatchClick(Sender: TObject);
 var
   list: TAIBatchWorkItemList;
   maxPar: Integer;
   clickedNode: TTreeNode;
-  flowId: string;
+  flowId, scopeCaption: string;
+  associationMode: TAssociationBatchMode;
   flow: IAIVerseFlow;
   batchPrep: TAIBatchPreparation;
   orchestrator: TAIBatchOrchestrator;
@@ -2308,46 +2318,42 @@ var
   end;
 
 begin
-  if FArvore = nil then Exit;
+  if FSaveAsInProgress or (FArvore = nil) then Exit;
   clickedNode := FBibleTreePointedNode;  // Use the node where popup was triggered, not the selected node
   if clickedNode = nil then Exit;
+  if not (Sender is TMenuItem) then Exit;
+  case TMenuItem(Sender).Tag of
+    1001: flowId := 'association';
+    1011: flowId := 'translation';
+    else Exit;
+  end;
+  scopeCaption := AISelectionCaption(clickedNode);
+  associationMode := abmUnassociated;
   list := TAIBatchWorkItemList.Create;
   try
-    // Determine action (association vs translation) by Tag and scope by pointed node level
-    if not (Sender is TMenuItem) then Exit;
-
-    // Confirm BEFORE collecting verses (expensive operation)
-    if FBibleTreePointedNode.Level = 0 then // book
+    // Association needs the actual verse pairs to show the counts before sending.
+    if (flowId = 'translation') and (clickedNode.Level = 0) then
     begin
-      if QuestionDlg(SConfirmation, Format(SConfirmApplyAIToBook, [FBibleTreePointedNode.Text]),
+      if QuestionDlg(SConfirmation, Format(SConfirmApplyAIToBook, [scopeCaption]),
         mtConfirmation, [mrYes, SButtonYes, 'IsDefault', mrNo, SButtonNo, 'IsCancel'], 0) = mrNo then
         Exit;
     end
-    else if FBibleTreePointedNode.Level = 1 then // chapter
+    else if (flowId = 'translation') and (clickedNode.Level = 1) then
     begin
-      if QuestionDlg(SConfirmation, Format(SConfirmApplyAIToChapter,
-        [Format('%s %s', [FBibleTreePointedNode.Parent.Text, FBibleTreePointedNode.Text])]),
+      if QuestionDlg(SConfirmation, Format(SConfirmApplyAIToChapter, [scopeCaption]),
         mtConfirmation, [mrYes, SButtonYes, 'IsDefault', mrNo, SButtonNo, 'IsCancel'], 0) = mrNo then
         Exit;
     end;
 
-    // Now collect verses after confirmation
     StartScrollingSession;
     try
-      case FBibleTreePointedNode.Level of
-        0: // book
-          CollectVersesFromNode(clickedNode, list);
-        1: // chapter
-          CollectVersesFromNode(clickedNode, list);
-        2: // verse
-          CollectVersesFromNode(clickedNode, list);
-      else
-        CollectVersesFromNode(clickedNode, list);
-      end;
+      CollectVersesFromNode(clickedNode, list);
     finally
       FinishScrollingSession;
     end;
     if list.Count = 0 then Exit;
+    if (flowId = 'association') and
+       not ConfirmAssociationBatch(scopeCaption, list, associationMode) then Exit;
 
     maxPar := 0; // Resolve common settings together when preparing the batch.
 
@@ -2357,13 +2363,6 @@ begin
 
     // Note: Tree node visual updates are now handled by TFrmAIProcessing modal
     // The main tree (FArvore) is not affected until Apply is clicked
-
-    if TMenuItem(Sender).Tag = 1001 then
-      flowId := 'association'
-    else if TMenuItem(Sender).Tag = 1011 then
-      flowId := 'translation'
-    else
-      Exit;
 
     orchestrator := TAIBatchOrchestrator.Create(
       FConfig,
@@ -2376,7 +2375,7 @@ begin
       )
     );
     try
-      batchPrep := orchestrator.PrepareBatch(flowId, list, maxPar);
+      batchPrep := orchestrator.PrepareBatch(flowId, list, maxPar, associationMode);
     finally
       orchestrator.Free;
     end;
@@ -2393,6 +2392,7 @@ begin
     if flow = nil then Exit;
     if not Assigned(FAIManager) then Exit;
 
+    previewOptions.AssociationMode := associationMode;
     previewOptions.TokenizerVersion := TokenizerVersion;
     previewOptions.SourceFont := GetTextFont(tbOrigem);
     previewOptions.DestinationFont := GetTextFont(tbDestino);
@@ -4186,13 +4186,7 @@ begin
     // Find IA submenu and update its children to include the reference and scope
     if FBibleTreePointedNode <> nil then
     begin
-      // Build reference string depending on level
-        if FBibleTreePointedNode.Level = 0 then
-          refStr := FBibleTreePointedNode.Text
-        else if FBibleTreePointedNode.Level = 1 then
-          refStr := Format('%s %s', [FBibleTreePointedNode.Parent.Text, FBibleTreePointedNode.Text])
-        else // level = 2
-          refStr := Format('%s %s:%s', [FBibleTreePointedNode.Parent.Parent.Text, FBibleTreePointedNode.Parent.Text, FBibleTreePointedNode.Text]);
+      refStr := AISelectionCaption(FBibleTreePointedNode);
 
       // locate IA menu
       for i := 0 to FArvore.PopupMenu.Items.Count-1 do
@@ -5667,8 +5661,9 @@ var
   flow: IAIVerseFlow;
   batchPrep: TAIBatchPreparation;
   orchestrator: TAIBatchOrchestrator;
+  associationMode: TAssociationBatchMode;
 begin
-  if (NodesVerses = nil) or (NodesVerses.Count = 0) then Exit;
+  if FSaveAsInProgress or not ConfirmAssociationBatch('', NodesVerses, associationMode) then Exit;
   // Reset completion flag
   FAIBatchCompletionShown := False;
 
@@ -5683,7 +5678,8 @@ begin
     )
   );
   try
-    batchPrep := orchestrator.PrepareBatch('association', NodesVerses, MaxParallel);
+    batchPrep := orchestrator.PrepareBatch('association', NodesVerses, MaxParallel,
+      associationMode);
   finally
     orchestrator.Free;
   end;

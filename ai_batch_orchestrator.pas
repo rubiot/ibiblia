@@ -61,12 +61,12 @@ type
     constructor Create(AConfig: TProjectConfig; AContext: IAIBatchContext;
       AGlobalSettings: TAIGlobalSettings = nil);
     function PrepareBatch(const FlowId: string; WorkItems: TAIBatchWorkItemList;
-      MaxParallel: Integer): TAIBatchPreparation;
+      MaxParallel: Integer; AssociationMode: TAssociationBatchMode = abmUnassociated): TAIBatchPreparation;
   end;
 
 implementation
 
-uses ai_translation_flow, ai_credential_store, ai_effective_settings;
+uses ai_association_flow, ai_translation_flow, ai_credential_store, ai_effective_settings;
 
 resourcestring
   SAIConfigurationMissing = 'Configure the AI model and API key in LLM Options before processing.';
@@ -174,7 +174,8 @@ begin
 end;
 
 function TAIBatchOrchestrator.PrepareBatch(const FlowId: string;
-  WorkItems: TAIBatchWorkItemList; MaxParallel: Integer): TAIBatchPreparation;
+  WorkItems: TAIBatchWorkItemList; MaxParallel: Integer;
+  AssociationMode: TAssociationBatchMode): TAIBatchPreparation;
 var
   FlowConfig: IAIFlowConfig;
   ForceOverwrite: Boolean;
@@ -190,7 +191,9 @@ begin
   if not Assigned(WorkItems) or (WorkItems.Count = 0) then
     Exit;
 
-  if SameText(FlowId, 'translation') then
+  if SameText(FlowId, 'association') then
+    Result.SkippedCount := FilterAssociationItems(WorkItems, AssociationMode)
+  else if SameText(FlowId, 'translation') then
   begin
     ForceOverwrite := False;
     if Assigned(FConfig) then
@@ -198,15 +201,18 @@ begin
         AI_TRANSLATION_CONFIG_KEY_FORCE_OVERWRITE))) = 'true';
     Result.SkippedCount := FilterIneligibleTranslationItems(
       WorkItems, ForceOverwrite);
-    if WorkItems.Count = 0 then
-      Exit;
   end;
+  if WorkItems.Count = 0 then
+    Exit;
 
   FlowConfig := GetFlowConfigById(FlowId);
   if not Assigned(FlowConfig) then
     Exit;
 
-  Result.Flow := FlowConfig.CreateFlowInstance(CreateAIFlowContext(FConfig));
+  if SameText(FlowId, 'association') and (AssociationMode = abmComplete) then
+    Result.Flow := CreateCompletionAssociationFlow(CreateAIFlowContext(FConfig))
+  else
+    Result.Flow := FlowConfig.CreateFlowInstance(CreateAIFlowContext(FConfig));
   if not Assigned(Result.Flow) then
     Exit;
 

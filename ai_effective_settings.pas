@@ -41,6 +41,8 @@ function ResolveCommonAISettings(Config: TProjectConfig;
 function ResolveDraftAIConnection(const Draft: TAIProjectAISettings; Global: TAIGlobalSettings;
   const FlowProvider, FlowModel, FlowKey, FlowKeyProvider: string;
   RequireModel: Boolean = True): TAIResolvedConnection;
+function ConnectionForModel(const Connection: TAIResolvedConnection;
+  const Model: string): TAIResolvedConnection;
 function ResolveAIConnection(const Draft: TAIProjectAISettings;
   Global: TAIGlobalSettings): TAIResolvedConnection; overload;
 function ResolveAIConnection(Config: TProjectConfig; Global: TAIGlobalSettings = nil;
@@ -227,6 +229,23 @@ begin
   end;
 end;
 
+procedure ResolveModelOptions(var Connection: TAIResolvedConnection);
+begin
+  Connection.UseResponses := RouteToResponses(Connection.Definition, Connection.Model);
+  Connection.UseNativeJSON := Connection.Definition.IsBuiltin and
+    SameText(AIProviderForModel(Connection.Model), Connection.Provider) and
+    GetModelInfo(Connection.Model).SupportsStructOutput;
+end;
+
+function ConnectionForModel(const Connection: TAIResolvedConnection;
+  const Model: string): TAIResolvedConnection;
+begin
+  Result := Connection;
+  Result.Model := Trim(Model);
+  if Result.Model = '' then raise EAICredentialError.Create(SAIConfigurationMissing);
+  ResolveModelOptions(Result);
+end;
+
 function ResolveDraftAIConnection(const Draft: TAIProjectAISettings; Global: TAIGlobalSettings;
   const FlowProvider, FlowModel, FlowKey, FlowKeyProvider: string;
   RequireModel: Boolean): TAIResolvedConnection;
@@ -268,10 +287,7 @@ begin
   if not Global.TryGetProvider(Result.Provider, Result.Definition) then
     raise EAICredentialError.Create(SAIUnsupportedProvider);
   Result.Provider := Result.Definition.Id;
-  Result.UseResponses := RouteToResponses(Result.Definition, Result.Model);
-  Result.UseNativeJSON := Result.Definition.IsBuiltin and
-    SameText(AIProviderForModel(Result.Model), Result.Provider) and
-    GetModelInfo(Result.Model).SupportsStructOutput;
+  ResolveModelOptions(Result);
   if FlowKey <> '' then
   begin
     if FlowKeyProvider = '' then raise EAICredentialError.Create(SAIUnboundCredential);
@@ -383,8 +399,7 @@ begin
 end;
 
 procedure MigrateLegacyAISettings(Config: TProjectConfig);
-var Setting: TAICommonSetting; Value, LegacyPrompt: string;
-  FlowConfig: IAIFlowConfig;
+var Setting: TAICommonSetting; Value: string;
 begin
   if not Assigned(Config) then Exit;
   for Setting in TAICommonSetting do
@@ -393,15 +408,13 @@ begin
       Value := Config.ReadString(AISettingLegacyKey(Setting));
       if Value <> '' then Config.WriteString(AISettingConfigKey(Setting), Value);
     end;
-  LegacyPrompt := Config.ReadString(LEGACY_PROMPT_KEY);
-  if (LegacyPrompt <> '') and
-     (Config.ReadString(AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS) = '') then
+  if (Config.ReadString(AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS) = '') and
+     (Config.ReadString(LEGACY_PROMPT_KEY) <> '') then
   begin
-    FlowConfig := GetFlowConfigById('association');
-    Value := ExtractCustomInstructions(LegacyPrompt, FlowConfig.BuildPromptFromConfig([
-      AI_ASSOCIATION_CONFIG_KEY_USE_INDICES, False]));
-    if Value = '' then Value := FlowConfig.GetDefaultCustomInstructions;
-    Config.WriteString(AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS, Value);
+    Value := CreateAIFlowContext(Config).GetProjectInfo(
+      AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS);
+    if Value <> '' then
+      Config.WriteString(AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS, Value);
   end;
   BindProjectAICredentials(Config);
 end;
