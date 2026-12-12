@@ -44,6 +44,7 @@ type
     FApiKey: string;
     FProvider: string;
     FTimeout: Integer;
+    FPreferFastResponse: Boolean;
     procedure ClearUsage(out Usage: TLLMUsage); virtual;
     procedure ParseUsage(const JsonResponse: TJSONObject; out Usage: TLLMUsage); virtual;
     // Utility: Perform HTTP POST and return response as string
@@ -55,6 +56,7 @@ type
     property ApiKey: string read FApiKey;
     property Provider: string read FProvider;
     property Timeout: Integer read FTimeout write FTimeout;
+    property PreferFastResponse: Boolean read FPreferFastResponse write FPreferFastResponse;
   end;
 
   { Base class for OpenAI-compatible backends }
@@ -127,8 +129,11 @@ type
 
 const
   MODEL_REGISTRY_FILE_NAME = 'iBiblia.models.json';
-  DEFAULT_MODEL_INFO: array[0..11] of TLLMModelEntry = (
+  DEFAULT_MODEL_INFO: array[0..14] of TLLMModelEntry = (
     (Name: 'gpt-4o-mini';       Info: (Backend: lbOpenAI;   SupportsStructOutput: True)),
+    (Name: 'gpt-6-luna';        Info: (Backend: lbOpenAI;   SupportsStructOutput: True)),
+    (Name: 'gpt-6.1-terra';     Info: (Backend: lbOpenAI;   SupportsStructOutput: True)),
+    (Name: 'deepseek-flash';    Info: (Backend: lbDeepSeek; SupportsStructOutput: True)),
     (Name: 'o1';                Info: (Backend: lbOpenAI;   SupportsStructOutput: True)),
     (Name: 'o1-mini';           Info: (Backend: lbOpenAI;   SupportsStructOutput: False)),
     (Name: 'o3-mini';           Info: (Backend: lbOpenAI;   SupportsStructOutput: True)),
@@ -554,6 +559,14 @@ begin
     arr := MessagesToJSONArray(Messages);
     req.Add('messages', arr);
     req.Add('stream', False);
+    if PreferFastResponse then
+    begin
+      if (FProvider = 'OpenAI') and
+         ((FModel = 'gpt-6-luna') or (FModel = 'gpt-6.1-terra')) then
+        req.Add('reasoning_effort', 'none')
+      else if (FProvider = 'DeepSeek') and (FModel = 'deepseek-flash') then
+        req.Add('thinking', TJSONObject.Create(['type', 'disabled']));
+    end;
     // Only request json_object mode when the model supports it AND the prompt
     // actually mentions JSON — APIs (e.g. DeepSeek) reject the combination otherwise.
     if info.SupportsStructOutput and MessagesContainWord(Messages, 'json') then

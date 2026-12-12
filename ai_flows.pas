@@ -34,6 +34,7 @@ type
     FAcceptedStatus: TOptionalInt;
   public
     ParseError: string; // non-empty when ParseResponse could not parse the response
+    SkippedAssociationCount: Integer;
     procedure CaptureAcceptedVerseState(Verse: TVerse);
     procedure SetAcceptedSourceText(const Value: string);
     procedure SetAcceptedDestinationText(const Value: string);
@@ -167,7 +168,8 @@ begin
     if LegacyPrompt <> '' then
     begin
       FlowConfig := GetFlowConfigById('association');
-      Result := ExtractCustomInstructions(LegacyPrompt, FlowConfig.BuildPromptFromConfig([]));
+      Result := ExtractCustomInstructions(LegacyPrompt, FlowConfig.BuildPromptFromConfig([
+        AI_ASSOCIATION_CONFIG_KEY_USE_INDICES, False]));
       if Result = '' then Result := FlowConfig.GetDefaultCustomInstructions;
     end;
   end;

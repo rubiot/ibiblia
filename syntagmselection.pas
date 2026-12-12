@@ -12,6 +12,8 @@ type
   TSyntagmStyleRequirement = (ssrAny, ssrRegular, ssrItalic);
   TSyntagmStyleRequirementArray = array of TSyntagmStyleRequirement;
 
+function ExpandConnectedSyntagms(Syntagms: TSyntagmList;
+  const WordIndexes: TSyntagmIndexArray): TSyntagmIndexArray;
 function ResolveSyntagmSelectionIndexes(Syntagms: TSyntagmList; Words: TStrings;
   Partial: Boolean = False; JoinConnected: Boolean = True): TSyntagmIndexArray; overload;
 function ResolveSyntagmSelectionIndexes(Syntagms: TSyntagmList; Words: TStrings;
@@ -344,6 +346,15 @@ begin
   end;
 end;
 
+function ExpandConnectedSyntagms(Syntagms: TSyntagmList;
+  const WordIndexes: TSyntagmIndexArray): TSyntagmIndexArray;
+begin
+  Result := WordIndexes;
+  if Length(Result) > 1 then
+    Result := ExpandConnectedPunctuation(Syntagms, Result);
+  Result := ExpandAttachedApostrophes(Syntagms, Result);
+end;
+
 function ResolveSyntagmSelectionIndexes(Syntagms: TSyntagmList; Words: TStrings;
   Partial: Boolean; JoinConnected: Boolean): TSyntagmIndexArray;
 var
@@ -374,11 +385,7 @@ begin
         RequestedStyles, Partial);
 
     if JoinConnected then
-    begin
-      if Length(Result) > 1 then
-        Result := ExpandConnectedPunctuation(Syntagms, Result);
-      Result := ExpandAttachedApostrophes(Syntagms, Result);
-    end;
+      Result := ExpandConnectedSyntagms(Syntagms, Result);
   finally
     RequestedWords.Free;
   end;

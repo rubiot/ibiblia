@@ -836,6 +836,7 @@ begin
       // HTTP clients are created and used in the worker thread, matching the
       // batch-processing lifecycle.
       Client := llmclient.CreateBackend(FProvider, FModel, FApiKey);
+      Client.PreferFastResponse := True;
       FResponse := Client.AskChatCompletions(FMessages);
     except
       on E: Exception do
@@ -5536,6 +5537,8 @@ var
   ApiKey: string;
   RequestedReference: string;
   RequestedGeneration: QWord;
+  RequestedSource, RequestedTarget: string;
+  RequestedTokenizer: Integer;
   ErrorMessage: string;
   WaitFormStarted: Boolean;
   AssociationChanged: Boolean;
@@ -5550,7 +5553,10 @@ var
       Assigned(v) and (v.ReferenceID = RequestedReference) and
       Assigned(v.PairedVerse) and
       (v.PairedVerse = FAVersiculo[tbDestino]) and
-      (v.PairedVerse.ReferenceID = RequestedReference);
+      (v.PairedVerse.ReferenceID = RequestedReference) and
+      (v.TokenizerVersion = RequestedTokenizer) and
+      (v.PairedVerse.TokenizerVersion = RequestedTokenizer) and
+      (v.Text = RequestedSource) and (v.PairedVerse.Text = RequestedTarget);
   end;
 begin
   if FSaveAsInProgress then Exit;
@@ -5575,6 +5581,9 @@ begin
   end;
   RequestedReference := ID;
   RequestedGeneration := FVerseLoadGeneration;
+  RequestedSource := v.Text;
+  RequestedTarget := v.PairedVerse.Text;
+  RequestedTokenizer := v.TokenizerVersion;
 
   ErrorMessage := '';
   WaitFormStarted := False;

@@ -318,6 +318,7 @@ begin
           msgs := job.Flow.BuildMessages(job.Verse);
           if FManager.CancellationRequested then
             Continue;
+          FClient.PreferFastResponse := job.Flow.Name = 'association';
           resp := FClient.AskChatCompletions(msgs);
           job.RawContent := resp.Content;
           job.Usage := resp.Usage;

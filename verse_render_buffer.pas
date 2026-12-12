@@ -202,10 +202,13 @@ end;
 
 destructor TVerseRenderBuffer.Destroy;
 begin
+  // Each syntagm checks its paired verse during teardown.
   if Assigned(FSourceVerse) then
-    FSourceVerse.Destroy;
+    FSourceVerse.PairedVerse := nil;
   if Assigned(FDestinationVerse) then
-    FDestinationVerse.Destroy;
+    FDestinationVerse.PairedVerse := nil;
+  FSourceVerse.Free;
+  FDestinationVerse.Free;
   inherited Destroy;
 end;
 

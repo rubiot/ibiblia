@@ -338,7 +338,8 @@ begin
      (Config.ReadString(AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS) = '') then
   begin
     FlowConfig := GetFlowConfigById('association');
-    Value := ExtractCustomInstructions(LegacyPrompt, FlowConfig.BuildPromptFromConfig([]));
+    Value := ExtractCustomInstructions(LegacyPrompt, FlowConfig.BuildPromptFromConfig([
+      AI_ASSOCIATION_CONFIG_KEY_USE_INDICES, False]));
     if Value = '' then Value := FlowConfig.GetDefaultCustomInstructions;
     Config.WriteString(AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS, Value);
   end;

@@ -21,6 +21,7 @@ type
     LblInstructions: TLabel;
     MemoInstructions: TMemo;
     ChkIncludeComments: TCheckBox;
+    ChkUseIndices: TCheckBox;
     ChkForceOverwrite: TCheckBox;
     ChkIncludeAssociations: TCheckBox;
     ChkMarkAddedWords: TCheckBox;
@@ -146,6 +147,7 @@ type
     procedure OnManageExamplesClick(Sender: TObject);
     procedure OnFlowProviderChange(Sender: TObject);
     procedure OnFlowOverrideToggle(Sender: TObject);
+    procedure OnUseIndicesChange(Sender: TObject);
     procedure RefreshFlowExamplesUI(const AFlowId: string);
     procedure UpdateFlowOverrideControls(TabIdx: Integer);
     function BuildCurrentPrompt(TabIdx: Integer): string;
@@ -527,6 +529,12 @@ begin
   begin
     FlowConfig := GetFlowConfigById(FFlowTabs[I].FlowId);
     FFlowTabs[I].TabSheet.Caption := FlowConfig.GetDisplayName;
+    if Assigned(FFlowTabs[I].ChkUseIndices) then
+    begin
+      FFlowTabs[I].ChkUseIndices.Caption := ai_association_flow.SConfigUseIndicesDisplayName;
+      FFlowTabs[I].ChkUseIndices.Hint := ai_association_flow.SConfigUseIndicesDescription;
+      OnUseIndicesChange(FFlowTabs[I].ChkUseIndices);
+    end;
     FFlowTabs[I].chkUseOverride.Caption := rsUseFlowOverride;
     FFlowTabs[I].gbOverride.Caption := rsProviderOverride;
     FFlowTabs[I].CbProvider.Hint := ai_association_flow.SConfigProviderOverrideDescription;
@@ -785,6 +793,7 @@ begin
   SetWidthIfAssigned(tabControls.LblInstructions, contentWidth);
   SetWidthIfAssigned(tabControls.MemoInstructions, contentWidth);
   SetWidthIfAssigned(tabControls.ChkIncludeComments, contentWidth);
+  SetWidthIfAssigned(tabControls.ChkUseIndices, contentWidth);
   SetWidthIfAssigned(tabControls.ChkForceOverwrite, contentWidth);
   SetWidthIfAssigned(tabControls.ChkIncludeAssociations, contentWidth);
   SetWidthIfAssigned(tabControls.ChkMarkAddedWords, contentWidth);
@@ -1023,6 +1032,7 @@ begin
   TabControls.BtnReset := TButton.Create(AParent);
   with TabControls.BtnReset do
   begin
+    Name := 'BtnReset';
     Parent := AParent;
     Left := 248;
     Top := YPos;
@@ -1037,6 +1047,7 @@ begin
   TabControls.LblFormatInfo := TLabel.Create(AParent);
   with TabControls.LblFormatInfo do
   begin
+    Name := 'LblFormatInfo';
     Parent := AParent;
     Left := 16;
     Top := YPos;
@@ -1083,6 +1094,22 @@ begin
     Caption := ai_association_flow.SConfigIncludeCommentsDisplayName;
     Hint := ai_association_flow.SConfigIncludeCommentsDescription;
     ShowHint := True;
+  end;
+  Inc(yPos, 32);
+
+  tabControls.ChkUseIndices := TCheckBox.Create(tabControls.ScrollBox);
+  with tabControls.ChkUseIndices do
+  begin
+    Name := 'ChkUseIndices';
+    Parent := tabControls.ScrollBox;
+    Left := 16;
+    Top := yPos;
+    Width := 600;
+    Anchors := [akTop, akLeft];
+    ShowHint := True;
+    Checked := True;
+    Tag := TabIdx;
+    OnChange := @OnUseIndicesChange;
   end;
   Inc(yPos, 32);
 
@@ -1279,7 +1306,7 @@ begin
       begin
         FlowConfig := GetFlowConfigById('association');
         LegacyPrompt := ExtractCustomInstructions(LegacyPrompt,
-          FlowConfig.BuildPromptFromConfig([]));
+          FlowConfig.BuildPromptFromConfig([AI_ASSOCIATION_CONFIG_KEY_USE_INDICES, False]));
         if LegacyPrompt <> '' then
           FFlowTabs[tabIdx].MemoInstructions.Lines.Text := LegacyPrompt;
       end;
@@ -1288,6 +1315,8 @@ begin
     if Assigned(FFlowTabs[tabIdx].ChkIncludeComments) then
       FFlowTabs[tabIdx].ChkIncludeComments.Checked :=
         LowerCase(StoredOrDefault(AI_ASSOCIATION_CONFIG_KEY_INCLUDE_COMMENTS, 'false')) = 'true';
+    FFlowTabs[tabIdx].ChkUseIndices.Checked := StrToBoolDef(
+      Trim(FProject.GetInfo(AI_ASSOCIATION_CONFIG_KEY_USE_INDICES)), True);
 
     providerValue := FProject.GetInfo(AI_ASSOCIATION_CONFIG_KEY_PROVIDER);
     modelValue := FProject.GetInfo(AI_ASSOCIATION_CONFIG_KEY_MODEL);
@@ -1370,6 +1399,8 @@ begin
     if Assigned(tabControls.ChkIncludeComments) then
       FProject.SetInfo(AI_ASSOCIATION_CONFIG_KEY_INCLUDE_COMMENTS,
         BoolToStr(tabControls.ChkIncludeComments.Checked, True));
+    FProject.SetInfo(AI_ASSOCIATION_CONFIG_KEY_USE_INDICES,
+      BoolToStr(tabControls.ChkUseIndices.Checked, True));
     if Assigned(tabControls.CbProvider) then
       FProject.SetInfo(AI_ASSOCIATION_CONFIG_KEY_PROVIDER, tabControls.CbProvider.Text);
     if Assigned(tabControls.CbModel) then
@@ -1405,6 +1436,19 @@ begin
     Exit;
 
   FProject.SetFlowExamples(AFlowId, FFlowTabs[tabIdx].WorkingExamples);
+end;
+
+procedure TFrmLLMOptions.OnUseIndicesChange(Sender: TObject);
+var
+  CheckBox: TCheckBox;
+  FormatInfo: string;
+begin
+  CheckBox := TCheckBox(Sender);
+  if CheckBox.Checked then
+    FormatInfo := ai_association_flow.SOutputFormatInfoIndexed
+  else
+    FormatInfo := ai_association_flow.SOutputFormatInfoAssociation;
+  FFlowTabs[CheckBox.Tag].LblFormatInfo.Caption := Format(rsFormatInfoFmt, [FormatInfo]);
 end;
 
 procedure TFrmLLMOptions.OnFlowOverrideToggle(Sender: TObject);
@@ -1537,6 +1581,7 @@ begin
       tabControls.MemoInstructions.Lines.Text := DEFAULT_ASSOCIATION_CUSTOM_INSTRUCTIONS;
     if Assigned(tabControls.ChkIncludeComments) then
       tabControls.ChkIncludeComments.Checked := False;
+    tabControls.ChkUseIndices.Checked := True;
   end
   else if SameText(tabControls.FlowId, 'translation') then
   begin
@@ -1589,6 +1634,7 @@ begin
     Result := flowConfig.BuildPromptFromConfig([
       AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS, customInstructions,
       AI_ASSOCIATION_CONFIG_KEY_INCLUDE_COMMENTS, includeComments,
+      AI_ASSOCIATION_CONFIG_KEY_USE_INDICES, tabControls.ChkUseIndices.Checked,
       AI_ASSOCIATION_EXAMPLES_KEY, serializedExamples
     ]);
   end

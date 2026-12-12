@@ -6,7 +6,7 @@ interface
 
 uses
   Classes, SysUtils, ai_flows, Verse, Syntagm, ONTParser, ONTTokenizer,
-  fpjson, jsonparser, llmclient, ai_debug, ai_credential_store;
+  fpjson, jsonparser, llmclient, ai_debug, ai_credential_store, ai_association_indices;
 
 const
   // Prompt components to keep it DRY
@@ -26,23 +26,35 @@ const
     'Output Format:' + LineEnding +
     'Return a JSON object with this exact structure:';
 
-  ASSOCIATION_PROMPT_FOOTER = 
-    'Each pair in "data" must contain exactly 2 strings.' + LineEnding +
+  ASSOCIATION_ACCURACY_RULES =
     'If you cannot find a clear correspondence for a word, you may omit it from the pairs.' + LineEnding +
     'Focus on accuracy over completeness.';
+
+  ASSOCIATION_PROMPT_FOOTER =
+    'Each pair in "data" must contain exactly 2 strings.' + LineEnding +
+    ASSOCIATION_ACCURACY_RULES;
+
+  INDEXED_ASSOCIATION_RULES =
+    'Each [sN] or [tN] labels one occurrence of the following word. Match repeated words by context, even when clauses are reordered.' + LineEnding +
+    'Each pair in "data" contains two nonempty arrays of IDs: original (s) first, translation (t) second.' + LineEnding +
+    'Copy only IDs from this input, without brackets or word text. Use each ID at most once. Group related IDs in one pair, even when they are not adjacent.' + LineEnding +
+    ASSOCIATION_ACCURACY_RULES;
+
+  INDEXED_DATA_EXAMPLE = '  "data": [[["s1"], ["t2"]], [["s2", "s3"], ["t1"]]]';
 
   DEFAULT_ASSOCIATION_PROMPT =
     ASSOCIATION_PROMPT_HEADER + LineEnding + LineEnding +
     ASSOCIATION_PROMPT_RULES + LineEnding + LineEnding +
     ASSOCIATION_PROMPT_FORMAT_HEADER + LineEnding +
     '{' + LineEnding +
-    '  "data": [["word_or_phrase_from_original", "word_or_phrase_from_translation"], ...]' + LineEnding +
+    INDEXED_DATA_EXAMPLE + LineEnding +
     '}' + LineEnding + LineEnding +
-    ASSOCIATION_PROMPT_FOOTER;
+    INDEXED_ASSOCIATION_RULES;
     
   // Configuration keys for this flow
   AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS = 'ai.flow.association.custom_instructions';
   AI_ASSOCIATION_CONFIG_KEY_INCLUDE_COMMENTS = 'ai.flow.association.include_comments';
+  AI_ASSOCIATION_CONFIG_KEY_USE_INDICES = 'ai.flow.association.use_indices';
   AI_ASSOCIATION_CONFIG_KEY_MODEL = 'ai.flow.association.model';
   AI_ASSOCIATION_CONFIG_KEY_API_KEY = 'ai.flow.association.api_key';
   AI_ASSOCIATION_CONFIG_KEY_PROVIDER = 'ai.flow.association.provider';
@@ -65,8 +77,11 @@ type
   TAssociationResult = class(TAIFlowResult)
   public
     Pairs: array of TAssociationPair;
+    IndexedPairs: TIndexedAssociationPairs;
+    ReceivedPairCount: Integer;
     Comments: string;
     PairsXML: string;  // XML representation of pairs after associations are applied (populated by ApplyResult)
+    function PairCount: Integer;
   end;
   
   { TAIAssociationFlowConfig - Configuration provider for association flow }
@@ -87,6 +102,7 @@ type
   private
     FPrompt: string;
     FIncludeComments: Boolean;
+    FUseIndices: Boolean;
     FProviderOverride: string;
     FModelOverride: string;
     FApiKeyOverride: string;
@@ -101,20 +117,23 @@ type
     function ApiKeyOverride: string;
     function ProviderOverride: string;
   public
-    constructor Create(const APrompt: string = DEFAULT_ASSOCIATION_PROMPT; 
+    constructor Create(const APrompt: string = '';
                        AIncludeComments: Boolean = False;
                        const AProvider: string = '';
                        const AModel: string = '';
-                       const AApiKey: string = '');
+                       const AApiKey: string = '';
+                       AUseIndices: Boolean = True);
   end;
 
   // Helper to parse raw json into TAssociationResult (pure)
-  function ParseAssociationJson(const RawJson: string): TAssociationResult; // Parses expected JSON structure
+  function ParseAssociationJson(const RawJson: string;
+    UseIndices: Boolean = False): TAssociationResult;
   function ExtractJsonFromMarkdown(const RawContent: string): string;
   function BuildAssociationPromptSection(const CustomInstructions,
     SerializedExamples, OutputObject: string;
     ExamplesAsDataValue: Boolean = False;
-    MarkTargetAddedWords: Boolean = False): string;
+    MarkTargetAddedWords: Boolean = False;
+    UseIndices: Boolean = False): string;
   function ApplyAssociationPairs(Association: TAssociationResult;
     Verse: TVerse): Integer; overload;
   function ApplyAssociationPairs(Association: TAssociationResult;
@@ -125,6 +144,9 @@ resourcestring
   SDisplayNameAssociation = 'Association';
   SDescriptionAssociation = 'Matches corresponding phrases between original and translated texts';
   SOutputFormatInfoAssociation = 'This flow expects JSON output: {"data": [[original, translation], ...], "comments": "..." (optional)}';
+  SOutputFormatInfoIndexed = 'JSON with word IDs, for example {"data":[[["s1"],["t2","t3"]]]}.';
+  SConfigUseIndicesDisplayName = 'Identify repeated words by position (experimental)';
+  SConfigUseIndicesDescription = 'Send a unique ID for each word and use these IDs to apply associations. Clear this option to match by text.';
   SConfigAdditionalInstructionsDisplayName = 'Additional Instructions';
   SConfigAdditionalInstructionsDescription = 'Add specific guidelines for your project (e.g., handling of poetry, examples for edge cases)';
   SConfigIncludeCommentsDisplayName = 'Include AI Comments';
@@ -140,25 +162,60 @@ implementation
 
 uses
   ai_flow_config, ai_added_words_markup, SyntagmSelection,
-  AssociationTextMatching, StrUtils;
+  AssociationTextMatching, StrUtils, verse_render_buffer;
 
-function FormatAssociationExamplesPromptSection(const Examples: TAIFlowExampleArray): string;
+function FormatIndexedExample(const Example: TAIFlowExample): string;
 var
-  I: Integer;
+  Buffer: TVerseRenderBuffer;
+  Data: string;
 begin
   Result := '';
-  if Length(Examples) = 0 then
+  // Text-only examples cannot reliably distinguish repeated occurrences.
+  if (Example.SourceXml = '') or (Example.TargetXml = '') or (Example.PairsXml = '') then
     Exit;
+  Buffer := TVerseRenderBuffer.Create;
+  try
+    try
+      Buffer.LoadPair(Example.SourceXml, Example.TargetXml, Example.PairsXml);
+      Data := IndexedExampleData(Buffer.SourceVerse);
+      if Data = '' then Exit;
+      Result := 'Original: ' + IndexedVerseText(Buffer.SourceVerse, 's') + LineEnding +
+        'Translated: ' + IndexedVerseText(Buffer.DestinationVerse, 't') + LineEnding +
+        'Expected response: {"data":' + Data + '}';
+    except
+      on E: Exception do
+        AIDebugLogFmt('[Association] Skipped invalid example %s: %s',
+          [Example.ReferenceId, E.Message]);
+    end;
+  finally
+    Buffer.Free;
+  end;
+end;
 
-  Result := '=== Association Examples ===' + LineEnding +
-            'Use these examples as guidance for the expected matching style and JSON output.';
+function FormatAssociationExamplesPromptSection(const Examples: TAIFlowExampleArray;
+  UseIndices: Boolean): string;
+var
+  I, Included: Integer;
+  ExampleText: string;
+begin
+  Result := '';
+  Included := 0;
   for I := 0 to High(Examples) do
   begin
+    if UseIndices then
+      ExampleText := FormatIndexedExample(Examples[I])
+    else
+      ExampleText := Format('Original: "%s"', [Examples[I].SourceText]) + LineEnding +
+        Format('Translation: "%s"', [Examples[I].TargetText]) + LineEnding +
+        'Expected response: ' + Examples[I].ExpectedResponse;
+    if ExampleText = '' then Continue;
+    Inc(Included);
+    if Included = 1 then
+      Result := '=== Association Examples ===' + LineEnding +
+        'Use these examples as guidance for the expected matching style and JSON output.';
     Result := Result + LineEnding + LineEnding +
-              Format('Example %d - %s', [I + 1, Examples[I].ReferenceCaption]) + LineEnding +
-              Format('Original: "%s"', [Examples[I].SourceText]) + LineEnding +
-              Format('Translation: "%s"', [Examples[I].TargetText]) + LineEnding +
-              'Expected response: ' + Examples[I].ExpectedResponse;
+      Format('Example %d - %s', [Included, Examples[I].ReferenceCaption]) +
+      LineEnding + ExampleText;
   end;
 end;
 
@@ -372,16 +429,20 @@ end;
 
 function BuildAssociationPromptSection(const CustomInstructions,
   SerializedExamples, OutputObject: string;
-  ExamplesAsDataValue, MarkTargetAddedWords: Boolean): string;
+  ExamplesAsDataValue, MarkTargetAddedWords, UseIndices: Boolean): string;
 var
-  ExamplesSection: string;
+  ExamplesSection, Rules: string;
 begin
+  if UseIndices then
+    Rules := INDEXED_ASSOCIATION_RULES
+  else
+    Rules := ASSOCIATION_PROMPT_FOOTER;
   Result :=
     ASSOCIATION_PROMPT_HEADER + LineEnding + LineEnding +
     ASSOCIATION_PROMPT_RULES + LineEnding + LineEnding +
     ASSOCIATION_PROMPT_FORMAT_HEADER + LineEnding +
     OutputObject + LineEnding + LineEnding +
-    ASSOCIATION_PROMPT_FOOTER;
+    Rules;
 
   if Trim(CustomInstructions) <> '' then
     Result := Result + LineEnding + LineEnding +
@@ -393,7 +454,7 @@ begin
       LoadFlowExamples(SerializedExamples), MarkTargetAddedWords)
   else
     ExamplesSection := FormatAssociationExamplesPromptSection(
-      LoadFlowExamples(SerializedExamples));
+      LoadFlowExamples(SerializedExamples), UseIndices);
   if ExamplesSection <> '' then
     Result := Result + LineEnding + LineEnding + ExamplesSection;
 end;
@@ -433,7 +494,36 @@ begin
   Result := Content;
 end;
 
-function ParseAssociationJson(const RawJson: string): TAssociationResult;
+function TAssociationResult.PairCount: Integer;
+begin
+  Result := Length(Pairs) + Length(IndexedPairs);
+end;
+
+function ReadAssociationIDs(Node: TJSONData; Prefix: Char;
+  out IDs: TAssociationIDs): Boolean;
+var
+  I, J, Number: Integer;
+  ID: string;
+begin
+  Result := False;
+  if not (Node is TJSONArray) or (Node.Count = 0) then Exit;
+  SetLength(IDs, Node.Count);
+  for I := 0 to Node.Count - 1 do
+  begin
+    if not (Node.Items[I] is TJSONString) then Exit;
+    ID := Node.Items[I].AsString;
+    if (Length(ID) < 2) or (ID[1] <> Prefix) or
+       not TryStrToInt(Copy(ID, 2, MaxInt), Number) or (Number < 1) or
+       (ID <> Prefix + IntToStr(Number)) then Exit;
+    for J := 0 to I - 1 do
+      if IDs[J] = Number then Exit;
+    IDs[I] := Number;
+  end;
+  Result := True;
+end;
+
+function ParseAssociationJson(const RawJson: string;
+  UseIndices: Boolean): TAssociationResult;
 var
   Parser: TJSONParser;
   Data, CommentsNode, PairsNode: TJSONData;
@@ -441,6 +531,7 @@ var
   Arr, PArr: TJSONArray;
   I: Integer;
   Pair: TAssociationPair;
+  Indexed: TIndexedAssociationPair;
   CleanJson: string;
 begin
   Result := TAssociationResult.Create;
@@ -472,12 +563,24 @@ begin
       end;
 
       Arr := TJSONArray(PairsNode);
+      Result.ReceivedPairCount := Arr.Count;
       for I := 0 to Arr.Count - 1 do
       begin
         if not (Arr.Items[I] is TJSONArray) then
           Continue;
         PArr := TJSONArray(Arr.Items[I]);
-        if (PArr.Count <> 2) or not (PArr.Items[0] is TJSONString) or
+        if PArr.Count <> 2 then Continue;
+        if UseIndices then
+        begin
+          if ReadAssociationIDs(PArr.Items[0], 's', Indexed.Source) and
+             ReadAssociationIDs(PArr.Items[1], 't', Indexed.Target) then
+          begin
+            SetLength(Result.IndexedPairs, Length(Result.IndexedPairs) + 1);
+            Result.IndexedPairs[High(Result.IndexedPairs)] := Indexed;
+          end;
+          Continue;
+        end;
+        if not (PArr.Items[0] is TJSONString) or
            not (PArr.Items[1] is TJSONString) then
           Continue;
         Pair.OriginalPhrase := TJSONString(PArr.Items[0]).Value;
@@ -488,6 +591,8 @@ begin
         SetLength(Result.Pairs, Length(Result.Pairs) + 1);
         Result.Pairs[High(Result.Pairs)] := Pair;
       end;
+      if UseIndices and (Arr.Count > 0) and (Result.PairCount = 0) then
+        Result.ParseError := 'Expected pairs of non-empty arrays of source and translation IDs';
     except
       on E: Exception do
         Result.ParseError := E.Message;
@@ -516,7 +621,7 @@ end;
 
 function TAIAssociationFlowConfig.GetOutputFormatInfo: string;
 begin
-  Result := SOutputFormatInfoAssociation;
+  Result := SOutputFormatInfoIndexed;
 end;
 
 function TAIAssociationFlowConfig.GetDefaultCustomInstructions: string;
@@ -526,7 +631,7 @@ end;
 
 function TAIAssociationFlowConfig.GetConfigFields: TAIFlowConfigFieldArray;
 begin
-  SetLength(Result, 5);
+  SetLength(Result, 6);
   
   // Custom instructions field
   Result[0].Key := AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS;
@@ -567,17 +672,25 @@ begin
   Result[4].DefaultValue := '';
   Result[4].Description := SConfigApiKeyOverrideDescription;
   Result[4].Required := False;
+
+  Result[5].Key := AI_ASSOCIATION_CONFIG_KEY_USE_INDICES;
+  Result[5].DisplayName := SConfigUseIndicesDisplayName;
+  Result[5].FieldType := 'boolean';
+  Result[5].DefaultValue := 'true';
+  Result[5].Description := SConfigUseIndicesDescription;
+  Result[5].Required := False;
 end;
 
 function TAIAssociationFlowConfig.BuildPromptFromConfig(const ConfigValues: array of const): string;
 var
   customInstructions: string;
-  includeComments: Boolean;
+  includeComments, useIndices: Boolean;
   serializedExamples: string;
   outputObject: string;
   I: Integer;
 begin
   includeComments := False;
+  useIndices := True;
   customInstructions := '';
   serializedExamples := '';
   
@@ -601,6 +714,14 @@ begin
           end;
         end;
       end
+      else if string(ConfigValues[I].VAnsiString) = AI_ASSOCIATION_CONFIG_KEY_USE_INDICES then
+      begin
+        if I + 1 < Length(ConfigValues) then
+          case ConfigValues[I+1].VType of
+            vtBoolean: useIndices := ConfigValues[I+1].VBoolean;
+            vtAnsiString: useIndices := StrToBoolDef(string(ConfigValues[I+1].VAnsiString), True);
+          end;
+      end
       else if string(ConfigValues[I].VAnsiString) = AI_ASSOCIATION_EXAMPLES_KEY then
       begin
         if (I + 1 < Length(ConfigValues)) and (ConfigValues[I+1].VType = vtAnsiString) then
@@ -610,9 +731,12 @@ begin
     Inc(I, 2);
   end;
 
-  outputObject :=
-    '{' + LineEnding +
-    '  "data": [["phrase_from_original", "phrase_from_translation"], ...]';
+  outputObject := '{' + LineEnding;
+  if useIndices then
+    outputObject := outputObject + INDEXED_DATA_EXAMPLE
+  else
+    outputObject := outputObject +
+      '  "data": [["phrase_from_original", "phrase_from_translation"], ...]';
     
   if includeComments then
     outputObject := outputObject + ',' + LineEnding +
@@ -620,13 +744,13 @@ begin
 
   outputObject := outputObject + LineEnding + '}';
   Result := BuildAssociationPromptSection(customInstructions,
-    serializedExamples, outputObject);
+    serializedExamples, outputObject, False, False, useIndices);
 end;
 
 function TAIAssociationFlowConfig.CreateFlowInstance(Context: IAIFlowContext): IAIVerseFlow;
 var
   customInstructions: string;
-  includeComments: Boolean;
+  includeComments, useIndices: Boolean;
   overrideEnabled: Boolean;
   overrideEnabledValue: string;
   providerOverride, modelOverride, apiKeyOverride: string;
@@ -640,6 +764,7 @@ begin
   // Read configuration from project
   customInstructions := Context.GetProjectInfo(AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS);
   includeComments := LowerCase(Context.GetProjectInfo(AI_ASSOCIATION_CONFIG_KEY_INCLUDE_COMMENTS)) = 'true';
+  useIndices := StrToBoolDef(Context.GetProjectInfo(AI_ASSOCIATION_CONFIG_KEY_USE_INDICES), True);
   providerOverride := Context.GetProjectInfo(AI_ASSOCIATION_CONFIG_KEY_PROVIDER);
   modelOverride := Context.GetProjectInfo(AI_ASSOCIATION_CONFIG_KEY_MODEL);
   apiKeyOverride := '';
@@ -664,12 +789,14 @@ begin
     BuildPromptFromConfig([
       AI_ASSOCIATION_CONFIG_KEY_CUSTOM_INSTRUCTIONS, customInstructions,
       AI_ASSOCIATION_CONFIG_KEY_INCLUDE_COMMENTS, includeComments,
+      AI_ASSOCIATION_CONFIG_KEY_USE_INDICES, useIndices,
       AI_ASSOCIATION_EXAMPLES_KEY, serializedExamples
     ]),
     includeComments,
     providerOverride,
     modelOverride,
-    apiKeyOverride
+    apiKeyOverride,
+    useIndices
   );
   
   Result := flow;
@@ -677,11 +804,17 @@ end;
 
 { TAIAssociationFlow }
 
-constructor TAIAssociationFlow.Create(const APrompt: string; AIncludeComments: Boolean; const AProvider, AModel, AApiKey: string);
+constructor TAIAssociationFlow.Create(const APrompt: string; AIncludeComments: Boolean;
+  const AProvider, AModel, AApiKey: string; AUseIndices: Boolean);
 begin
   inherited Create;
   FPrompt := APrompt;
+  FUseIndices := AUseIndices;
   FIncludeComments := AIncludeComments;
+  if FPrompt = '' then
+    FPrompt := GetFlowConfigById('association').BuildPromptFromConfig([
+      AI_ASSOCIATION_CONFIG_KEY_INCLUDE_COMMENTS, FIncludeComments,
+      AI_ASSOCIATION_CONFIG_KEY_USE_INDICES, FUseIndices]);
   FProviderOverride := AProvider;
   FModelOverride := AModel;
   FApiKeyOverride := AApiKey;
@@ -715,7 +848,10 @@ begin
     Messages[0].Role := 'system';
     Messages[0].Content := FPrompt;
     Messages[1].Role := 'user';
-    if Assigned(Verse.PairedVerse) then
+    if FUseIndices then
+      Messages[1].Content := 'Original: ' + IndexedVerseText(Verse, 's') + LineEnding +
+        'Translated: ' + IndexedVerseText(Verse.PairedVerse, 't')
+    else if Assigned(Verse.PairedVerse) then
       Messages[1].Content := Format('Original: "%s"\nTranslated: "%s"',[Verse.PlainText, Verse.PairedVerse.PlainText])
     else
       Messages[1].Content := Format('Original: "%s"\nTranslated: ""',[Verse.PlainText]);
@@ -737,18 +873,15 @@ function TAIAssociationFlow.ParseResponse(const RawContent: string; Verse: TVers
 var
   AssocResult: TAssociationResult;
 begin
-  // Verse parameter not used in association parsing, but required by interface
-  if Verse = nil then ; // Suppress unused parameter warning
-  
   AIDebugLogFmt('[Association] ParseResponse - Raw content length: %d', [Length(RawContent)]);
   AIDebugLog('[Association] Raw JSON: ' + RawContent);
   
-  Result := ParseAssociationJson(RawContent);
+  Result := ParseAssociationJson(RawContent, FUseIndices);
   
   if Result is TAssociationResult then
   begin
     AssocResult := TAssociationResult(Result);
-    if (AssocResult.ParseError = '') and (Length(AssocResult.Pairs) = 0) and
+    if (AssocResult.ParseError = '') and (AssocResult.PairCount = 0) and
        Assigned(Verse) then
     begin
       if (Trim(Verse.Text) <> '') or
@@ -763,7 +896,7 @@ begin
     if not FIncludeComments then
       AssocResult.Comments := '';
 
-    AIDebugLogFmt('[Association] Parsed %d association pairs', [Length(AssocResult.Pairs)]);
+    AIDebugLogFmt('[Association] Parsed %d association pairs', [AssocResult.PairCount]);
     if AssocResult.Comments <> '' then
       AIDebugLogFmt('[Association] Comments: %s', [AssocResult.Comments]);
   end;
@@ -950,15 +1083,24 @@ begin
       [Verse.Reference]);
 
   AIDebugLogFmt('[Association] ApplyResult for verse: %s', [Verse.Reference]);
-  AIDebugLogFmt('[Association] Processing %d pairs', [Length(Assoc.Pairs)]);
+  AIDebugLogFmt('[Association] Processing %d pairs', [Assoc.PairCount]);
   OldPairs := Verse.Pairs;
   try
-    AppliedPairCount := ApplyAssociationPairs(Assoc, Verse);
+    if FUseIndices then
+    begin
+      AppliedPairCount := ApplyIndexedAssociations(Assoc.IndexedPairs, Verse);
+      Assoc.PairsXML := Verse.Pairs;
+      Assoc.SkippedAssociationCount := Assoc.ReceivedPairCount - AppliedPairCount;
+      AIDebugLogFmt('[Association] Applied %d of %d proposed groups',
+        [AppliedPairCount, Assoc.ReceivedPairCount]);
+    end
+    else
+      AppliedPairCount := ApplyAssociationPairs(Assoc, Verse);
     if AppliedPairCount = 0 then
     begin
       if (Trim(Verse.Text) <> '') or
          (Trim(Verse.PairedVerse.Text) <> '') or
-         (Length(Assoc.Pairs) > 0) then
+         (Assoc.PairCount > 0) then
         raise Exception.Create('No association pair could be applied to the verse pair');
       Exit;
     end;

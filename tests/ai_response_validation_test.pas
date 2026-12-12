@@ -31,6 +31,10 @@ type
     procedure AssociationFailureAfterMutationRestoresPairs;
     procedure AssociationMixedMatchesPublishesOnlyUsefulPairs;
     procedure AssociationEmptyVersePairIsNeutral;
+    procedure IndexedAssociationDistinguishesRepeatedOccurrences;
+    procedure IndexedAssociationAppliesDisjointGroupsWithConnectedPunctuation;
+    procedure IndexedAssociationRejectsMalformedGroupsWithoutTextFallback;
+    procedure IndexedAssociationSkipsWholeConflictingGroups;
     procedure TranslationPlainRejectsDestructiveEmptyResponses;
     procedure TranslationApplyRejectsEmptyResultWithoutParseContext;
     procedure TranslationPlainEmptyVersePairIsNeutral;
@@ -40,6 +44,8 @@ type
   end;
 
 implementation
+
+uses ai_flow_config, llmclient;
 
 procedure FreeVersePair(var Source, Destination: TVerse);
 begin
@@ -213,8 +219,9 @@ end;
 
 procedure TAIResponseValidationTests.AssociationRejectedTemporaryResultCannotEraseExistingPairs;
 const
-  Responses: array[0..3] of string = (
-    '{}', '[]', '{"data":[]}', '{"data":[["missing","absent"]]}');
+  Responses: array[0..4] of string = (
+    '{}', '[]', '{"data":[]}', '{"data":[["missing","absent"]]}',
+    '{"data":[[["s1","s3"],["t1"]]]}');
 var
   Flow: IAIVerseFlow;
   Parsed: TAIFlowResult;
@@ -263,7 +270,7 @@ begin
   OriginalPairs := FSource.Pairs;
   Flow := TAIAssociationFlow.Create(DEFAULT_ASSOCIATION_PROMPT, True);
   Parsed := Flow.ParseResponse(
-    '{"data":[["next","other"]],"comments":"must not be published"}', FSource);
+    '{"data":[[["s2"],["t2"]]],"comments":"must not be published"}', FSource);
   try
     AssertEquals('', Parsed.ParseError);
     FThrowOnNextChange := True;
@@ -283,7 +290,7 @@ var
   Flow: IAIVerseFlow;
   Parsed: TAIFlowResult;
 begin
-  Flow := TAIAssociationFlow.Create(DEFAULT_ASSOCIATION_PROMPT, True);
+  Flow := TAIAssociationFlow.Create('', True, '', '', '', False);
   Parsed := Flow.ParseResponse(
     '{"data":[["missing","absent"],["source","target"],["next",42]],"comments":"review"}',
     FSource);
@@ -314,6 +321,117 @@ begin
     Flow.ApplyResult(Parsed, FSource);
     AssertNoAcceptedFields(Parsed);
     AssertNoPatch(Parsed, '');
+  finally
+    Parsed.Free;
+  end;
+end;
+
+procedure TAIResponseValidationTests.IndexedAssociationDistinguishesRepeatedOccurrences;
+var
+  Flow: IAIVerseFlow;
+  Messages: TLLMMessageArray;
+  Parsed: TAIFlowResult;
+begin
+  FSource.Text := 'word was word';
+  FDestination.Text := 'palavra era palavra';
+  Flow := GetFlowConfigById('association').CreateFlowInstance(CreateAIFlowContext(nil));
+  Messages := Flow.BuildMessages(FSource);
+  AssertEquals(2, Length(Messages));
+  AssertTrue(Pos('[s1]word [s2]was [s3]word', Messages[1].Content) > 0);
+  AssertTrue(Pos('[t1]palavra [t2]era [t3]palavra', Messages[1].Content) > 0);
+  AssertEquals(0, Pos(FSource.PlainText, Messages[1].Content));
+  AssertEquals(0, Pos(FDestination.PlainText, Messages[1].Content));
+  Parsed := Flow.ParseResponse(
+    '{"data":[[["s3"],["t1"]],[["s1"],["t3"]]],"comments":"ignored"}', FSource);
+  try
+    AssertEquals('', Parsed.ParseError);
+    AssertNoAcceptedFields(Parsed);
+    Flow.ApplyResult(Parsed, FSource);
+    AssertEquals('<par a="0" b="4"><par a="4" b="0">', Parsed.AcceptedPairs);
+    AssertEquals(FSource.Pairs, Parsed.AcceptedPairs);
+    AssertFalse(Parsed.AcceptedCommentsSet);
+  finally
+    Parsed.Free;
+  end;
+end;
+
+procedure TAIResponseValidationTests.IndexedAssociationAppliesDisjointGroupsWithConnectedPunctuation;
+var
+  Flow: IAIVerseFlow;
+  Parsed: TAIFlowResult;
+begin
+  FSource.Text := 'one,two three four';
+  FDestination.Text := 'um dois tres quatro';
+  Flow := TAIAssociationFlow.Create;
+  Parsed := Flow.ParseResponse(
+    '{"data":[[["s1","s2"],["t1","t3"]],[["s4"],["t2","t4"]]]}', FSource);
+  try
+    AssertEquals('', Parsed.ParseError);
+    Flow.ApplyResult(Parsed, FSource);
+    AssertEquals('<par a="0,1,2" b="0,4"><par a="6" b="2,6">', Parsed.AcceptedPairs);
+    AssertTrue(FSource.Selection.Empty);
+    AssertTrue(FDestination.Selection.Empty);
+  finally
+    Parsed.Free;
+  end;
+end;
+
+procedure TAIResponseValidationTests.IndexedAssociationRejectsMalformedGroupsWithoutTextFallback;
+const
+  Invalid: array[0..13] of string = (
+    '["source","target"]', '["s1","t1"]', '[["source"],["target"]]',
+    '[[],["t1"]]', '[["s1"],[]]', '[["s1"]]', '[["s1"],["t1"],["t2"]]',
+    '[["t1"],["s1"]]', '[["s0"],["t1"]]', '[["s1"],["t01"]]',
+    '[["s1 s2"],["t1"]]', '[["s1"],[1]]', '[["s1","s1"],["t1"]]',
+    '[["s1"],["t1","t1"]]');
+var
+  Flow: IAIVerseFlow;
+  Parsed: TAIFlowResult;
+  Group: string;
+begin
+  Flow := TAIAssociationFlow.Create;
+  for Group in Invalid do
+  begin
+    Parsed := Flow.ParseResponse('{"data":[' + Group + ']}', FSource);
+    try
+      AssertTrue('Invalid association group: ' + Group, Parsed.ParseError <> '');
+      AssertApplicationRejected(Flow, Parsed, FSource);
+      AssertEquals('', FSource.Pairs);
+    finally
+      Parsed.Free;
+    end;
+  end;
+end;
+
+procedure TAIResponseValidationTests.IndexedAssociationSkipsWholeConflictingGroups;
+var
+  Flow: IAIVerseFlow;
+  Parsed: TAIFlowResult;
+  Batch: TAIProcessingBatch;
+begin
+  FSource.Text := 'source next last';
+  FDestination.Text := 'target other final';
+  AddOriginalAssociation;
+  Flow := TAIAssociationFlow.Create(DEFAULT_ASSOCIATION_PROMPT, True);
+  Parsed := Flow.ParseResponse('{"data":[' +
+    '[["s1","s2"],["t3"]],[["s2"],["t3","t99"]],[["s2"],["s1"]],' +
+    '[["s2"],["t2"]],[["s2"],["t3"]],[["s3"],["t2"]]],"comments":"review"}',
+    FSource);
+  try
+    AssertEquals('', Parsed.ParseError);
+    Flow.ApplyResult(Parsed, FSource);
+    AssertEquals('<par a="0" b="0"><par a="2" b="2">', Parsed.AcceptedPairs);
+    AssertTrue(Parsed.AcceptedCommentsSet);
+    AssertEquals('review', Parsed.AcceptedComments);
+    Batch := TAIProcessingBatch.Create;
+    try
+      Batch.Add('1,1,1', FSource.Text, FDestination.Text, '', '', 0);
+      Batch.ApplyAcceptedResult(0, Parsed);
+      AssertEquals(5, Batch.SkippedAssociationCount[0]);
+      AssertEquals('', Batch.Errors[0]);
+    finally
+      Batch.Free;
+    end;
   finally
     Parsed.Free;
   end;

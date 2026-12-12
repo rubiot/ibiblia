@@ -15,6 +15,7 @@ type
     procedure ExamplesRoundTripPreservesPairsXml;
     procedure LegacyExamplesWithoutPairsXmlStillLoad;
     procedure AssociationPromptUsesExpectedResponseNotPairsXml;
+    procedure IndexedAssociationPromptUsesStoredOccurrencesForExamples;
     procedure TranslationConfigDefaultsIncludeAssociationsToFalse;
     procedure TranslationConfigDefaultsMarkAddedWordsToFalse;
     procedure TranslationPromptWithoutAssociationsStaysPlainText;
@@ -102,6 +103,7 @@ begin
   Serialized := SaveFlowExamples(Examples);
   FlowConfig := TAIAssociationFlowConfig.Create;
   Prompt := FlowConfig.BuildPromptFromConfig([
+    AI_ASSOCIATION_CONFIG_KEY_USE_INDICES, False,
     AI_ASSOCIATION_EXAMPLES_KEY, Serialized
   ]);
 
@@ -112,6 +114,45 @@ begin
   AssertEquals(0, Pos('source-xml-secret', Prompt));
   AssertEquals(0, Pos('target-xml-secret', Prompt));
   AssertEquals(0, Pos('visual-only-secret', Prompt));
+end;
+
+procedure TAIFlowConfigTests.IndexedAssociationPromptUsesStoredOccurrencesForExamples;
+var
+  Examples: TAIFlowExampleArray;
+  FlowConfig: IAIFlowConfig;
+  Prompt: string;
+begin
+  SetLength(Examples, 3);
+  Examples[0].ReferenceId := '1,1,1';
+  Examples[0].ReferenceCaption := 'Genesis 1:1';
+  Examples[0].SourceText := 'word was word';
+  Examples[0].TargetText := 'era palavra';
+  Examples[0].SourceXml := Examples[0].SourceText;
+  Examples[0].TargetXml := Examples[0].TargetText;
+  Examples[0].ExpectedResponse := '{"data":[["word","palavra"]]}';
+  Examples[0].PairsXml := '<par a="4" b="2">';
+  Examples[1].ReferenceId := '1,1,2';
+  Examples[1].ReferenceCaption := 'Genesis 1:2';
+  Examples[1].SourceText := 'legacy example';
+  Examples[1].TargetText := 'exemplo antigo';
+  Examples[1].ExpectedResponse := '{"data":[["legacy","antigo"]]}';
+  Examples[2] := Examples[0];
+  Examples[2].ReferenceCaption := 'Invalid example';
+  Examples[2].PairsXml := '<par a="4,99" b="2">';
+
+  FlowConfig := GetFlowConfigById('association');
+  Prompt := FlowConfig.BuildPromptFromConfig([
+    AI_ASSOCIATION_EXAMPLES_KEY, SaveFlowExamples(Examples)
+  ]);
+  AssertTrue(Pos('[s1]word [s2]was [s3]word', Prompt) > 0);
+  AssertTrue(Pos('[t1]era [t2]palavra', Prompt) > 0);
+  AssertTrue('The stored association refers to the second occurrence of word',
+    Pos('[["s3"],["t2"]]', Prompt.Replace(' ', '')) > 0);
+  AssertEquals(0, Pos('<par ', Prompt));
+  AssertEquals(0, Pos(Examples[0].ExpectedResponse, Prompt));
+  AssertEquals(0, Pos(Examples[1].SourceText, Prompt));
+  AssertEquals(0, Pos(Examples[1].ExpectedResponse, Prompt));
+  AssertEquals(0, Pos(Examples[2].ReferenceCaption, Prompt));
 end;
 
 

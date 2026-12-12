@@ -24,6 +24,7 @@ type
     Status: Integer;
     ProcessingState: string;
     Error: string;
+    SkippedAssociationCount: Integer;
     AcceptedFields: TAIReviewFields;
     CommentsDecision: TAICommentsDecision;
     CommentsDecisionSet: Boolean;
@@ -47,6 +48,7 @@ type
     function GetStatus(I: Integer): string;
     function GetProcessingState(I: Integer): string;
     function GetErrors(I: Integer): string;
+    function GetSkippedAssociationCount(I: Integer): Integer;
     function DefaultCommentsDecision(OriginalData: TAIProcessingBatch;
       Index: Integer): TAICommentsDecision;
     procedure EnsureDefaultCommentsDecision(OriginalData: TAIProcessingBatch;
@@ -93,6 +95,7 @@ type
     property Status[I: Integer]: string read GetStatus;
     property ProcessingState[I: Integer]: string read GetProcessingState;
     property Errors[I: Integer]: string read GetErrors;
+    property SkippedAssociationCount[I: Integer]: Integer read GetSkippedAssociationCount;
   end;
 
 implementation
@@ -149,6 +152,11 @@ begin Result := FEntries[I].ProcessingState; end;
 function TAIProcessingBatch.GetErrors(I: Integer): string;
 begin Result := FEntries[I].Error; end;
 
+function TAIProcessingBatch.GetSkippedAssociationCount(I: Integer): Integer;
+begin
+  Result := FEntries[I].SkippedAssociationCount;
+end;
+
 { Core methods }
 
 procedure TAIProcessingBatch.Add(ref, src, dst, pairs, comments: string; status: integer);
@@ -163,6 +171,7 @@ begin
   entry.Status := status;
   entry.ProcessingState := 'pending';
   entry.Error := '';
+  entry.SkippedAssociationCount := 0;
   entry.AcceptedFields := [];
   entry.CommentsDecision := acdKeepCurrent;
   entry.CommentsDecisionSet := False;
@@ -194,6 +203,7 @@ begin
   if (Index < 0) or (Index >= Count) or not Assigned(ResultObj) then
     Exit;
 
+  FEntries[Index].SkippedAssociationCount := ResultObj.SkippedAssociationCount;
   if ResultObj.AcceptedSourceTextSet then
   begin
     FEntries[Index].SourceText := ResultObj.AcceptedSourceText;

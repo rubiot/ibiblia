@@ -34,6 +34,7 @@ type
     procedure OKSavesGlobalDraftWithoutAnOpenProject;
     procedure OpeningAndCancellingDoesNotChangeProjectMetadata;
     procedure OneProjectOverrideDoesNotCopyInheritedValues;
+    procedure AssociationWordIndicesRoundTripAndReset;
     procedure DetachingProjectClearsHiddenCredentialEdits;
     procedure MachineDefaultLabelsFollowSelectedLanguage;
     procedure ProjectInheritanceLabelsFollowSelectedLanguage;
@@ -44,7 +45,8 @@ implementation
 
 uses
   LResources, LCLTranslator, BibleScope, project_database_bootstrap, sqlite3conn, sqldb,
-  ai_global_settings, ai_settings_types, ai_effective_settings;
+  ai_global_settings, ai_settings_types, ai_effective_settings, ai_association_flow,
+  ai_flows, ai_flow_config, llmclient, verse_render_buffer;
 
 const
   SyntheticGlobalKey = 'synthetic-ui-global-key';
@@ -343,6 +345,74 @@ begin
         FProject.AIConfig.HasKey(AISettingConfigKey(Setting)));
   AssertFalse(FProject.HasAIKey(acsCommon));
   AssertTrue(FProject.Modificado);
+end;
+
+procedure TLLMOptionsFormTests.AssociationWordIndicesRoundTripAndReset;
+var
+  UseIndices: TCheckBox;
+  FormatInfo: TLabel;
+  ResetButton: TButton;
+
+  procedure CheckSavedProtocol(Indexed: Boolean);
+  var
+    Flow: IAIVerseFlow;
+    Buffer: TVerseRenderBuffer;
+    Messages: TLLMMessageArray;
+  begin
+    Flow := GetFlowConfigById('association').CreateFlowInstance(
+      CreateAIFlowContext(FProject.AIConfig));
+    Buffer := TVerseRenderBuffer.Create;
+    try
+      Buffer.LoadTexts('word word', 'palavra palavra');
+      Messages := Flow.BuildMessages(Buffer.SourceVerse);
+      AssertEquals(Indexed, Pos('[s2]word', Messages[1].Content) > 0);
+      AssertEquals(Indexed, Pos('"s1"', Messages[0].Content) > 0);
+    finally
+      Buffer.Free;
+    end;
+  end;
+
+  procedure OpenAssociationOptions;
+  var
+    ScrollBox: TScrollBox;
+  begin
+    FForm.SetProject(FProject, FSettingsFile, FStore);
+    FForm.pcFlows.ActivePage := FForm.tsAssociation;
+    ScrollBox := FForm.tsAssociation.Controls[0] as TScrollBox;
+    UseIndices := ScrollBox.FindComponent('ChkUseIndices') as TCheckBox;
+    FormatInfo := ScrollBox.FindComponent('LblFormatInfo') as TLabel;
+    ResetButton := ScrollBox.FindComponent('BtnReset') as TButton;
+  end;
+
+begin
+  SeedGlobalSettings;
+  CreateTemporaryProject;
+  OpenAssociationOptions;
+  AssertTrue(UseIndices.Checked);
+  AssertTrue(Pos(SOutputFormatInfoIndexed, FormatInfo.Caption) > 0);
+  UseIndices.Checked := False;
+  AssertTrue(Pos(SOutputFormatInfoAssociation, FormatInfo.Caption) > 0);
+  AssertFalse(FProject.AIConfig.HasKey(AI_ASSOCIATION_CONFIG_KEY_USE_INDICES));
+  FForm.btnOKClick(FForm.btnOK);
+  AssertEquals(Integer(mrOK), Integer(FForm.ModalResult));
+  AssertEquals('false', LowerCase(FProject.GetInfo(AI_ASSOCIATION_CONFIG_KEY_USE_INDICES)));
+  FreeAndNil(FForm);
+  AssertTrue(FProject.SaveProject);
+  FProject.CloseProject(False);
+  FProject.OpenProject(FProjectFile);
+  CreateOptionsForm;
+  OpenAssociationOptions;
+  AssertFalse(UseIndices.Checked);
+  CheckSavedProtocol(False);
+  AssertTrue(Pos(SOutputFormatInfoAssociation, FormatInfo.Caption) > 0);
+  ResetButton.Click;
+  AssertTrue(UseIndices.Checked);
+  AssertTrue(Pos(SOutputFormatInfoIndexed, FormatInfo.Caption) > 0);
+  AssertEquals('false', LowerCase(FProject.GetInfo(AI_ASSOCIATION_CONFIG_KEY_USE_INDICES)));
+  FForm.btnOKClick(FForm.btnOK);
+  AssertEquals(Integer(mrOK), Integer(FForm.ModalResult));
+  AssertEquals('true', LowerCase(FProject.GetInfo(AI_ASSOCIATION_CONFIG_KEY_USE_INDICES)));
+  CheckSavedProtocol(True);
 end;
 
 procedure TLLMOptionsFormTests.DetachingProjectClearsHiddenCredentialEdits;

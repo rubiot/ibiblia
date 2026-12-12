@@ -199,6 +199,7 @@ resourcestring
   SAIReviewVersePending = 'Waiting for AI result.';
   SAIReviewVerseProcessing = 'Processing this verse...';
   SAIReviewAssociationSummaryFmt = 'Associations proposed: %d (current project: %d).';
+  SAIReviewSkippedAssociationsFmt = 'Skipped %d groups with invalid or reused word IDs.';
   SAIReviewAssociationProgressFmt = 'Association coverage in displayed preview: %.0f%%.';
   SAIReviewTranslationSummary = 'Review the proposed destination text above.';
   SAIReviewCommentsAvailable = 'AI comments are shown below.';
@@ -1179,6 +1180,9 @@ begin
         CurrentAssociations := CountAssociations(FOriginalData.Pairs[FIndex]);
         Lines.Add(Format(SAIReviewAssociationSummaryFmt,
           [ProposedAssociations, CurrentAssociations]));
+        if FBatch.SkippedAssociationCount[FIndex] > 0 then
+          Lines.Add(Format(SAIReviewSkippedAssociationsFmt,
+            [FBatch.SkippedAssociationCount[FIndex]]));
         Lines.Add(Format(SAIReviewAssociationProgressFmt,
           [FSrcVerse.AssociationProgress * 100]));
       end
