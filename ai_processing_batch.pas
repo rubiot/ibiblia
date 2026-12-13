@@ -5,7 +5,7 @@ unit ai_processing_batch;
 interface
 
 uses
-  Classes, SysUtils, ai_flows, PatchFile;
+  Classes, SysUtils, ai_flows, PatchFile, ai_batch_work_item;
 
 type
   TAIBatchIndexList = class(TStringList);
@@ -28,6 +28,7 @@ type
     AcceptedFields: TAIReviewFields;
     CommentsDecision: TAICommentsDecision;
     CommentsDecisionSet: Boolean;
+    Outdated: Boolean;
   end;
 
   TAIProcessingBatch = class
@@ -62,6 +63,9 @@ type
     procedure Clear;
     procedure SetState(index: integer; state: string);
     procedure SetError(index: integer; error: string);
+    function MatchesInput(Index: Integer; const Data: TVerseData): Boolean;
+    procedure MarkOutdated(Index: Integer; const Reason: string);
+    function IsOutdated(Index: Integer): Boolean;
     procedure ApplyAcceptedResult(Index: Integer; ResultObj: TAIFlowResult);
     procedure SetFieldAccepted(Index: Integer; Field: TAIReviewField; Accepted: Boolean);
     procedure AcceptAllChangedFields(OriginalData: TAIProcessingBatch; Index: Integer);
@@ -175,6 +179,7 @@ begin
   entry.AcceptedFields := [];
   entry.CommentsDecision := acdKeepCurrent;
   entry.CommentsDecisionSet := False;
+  entry.Outdated := False;
   Inc(FCount);
   SetLength(FEntries, FCount);
   FEntries[FCount - 1] := entry;
@@ -198,9 +203,28 @@ begin
     FEntries[index].Error := error;
 end;
 
+function TAIProcessingBatch.MatchesInput(Index: Integer; const Data: TVerseData): Boolean;
+begin
+  with FEntries[Index] do
+    Result := (Reference = Data.ReferenceID) and (SourceText = Data.OriginalText) and
+      (DestinationText = Data.TranslatedText) and (Pairs = Data.Associations) and
+      (Comments = Data.Comments) and (Status = Data.Status);
+end;
+
+procedure TAIProcessingBatch.MarkOutdated(Index: Integer; const Reason: string);
+begin
+  FEntries[Index].Outdated := True;
+  FEntries[Index].Error := Reason;
+end;
+
+function TAIProcessingBatch.IsOutdated(Index: Integer): Boolean;
+begin
+  Result := FEntries[Index].Outdated;
+end;
+
 procedure TAIProcessingBatch.ApplyAcceptedResult(Index: Integer; ResultObj: TAIFlowResult);
 begin
-  if (Index < 0) or (Index >= Count) or not Assigned(ResultObj) then
+  if (Index < 0) or (Index >= Count) or IsOutdated(Index) or not Assigned(ResultObj) then
     Exit;
 
   FEntries[Index].SkippedAssociationCount := ResultObj.SkippedAssociationCount;
@@ -271,6 +295,7 @@ end;
 procedure TAIProcessingBatch.AcceptVerseProposal(OriginalData: TAIProcessingBatch;
   Index: Integer);
 begin
+  if (Index < 0) or (Index >= Count) or IsOutdated(Index) then Exit;
   AcceptAllChangedFields(OriginalData, Index);
 end;
 
@@ -282,7 +307,7 @@ end;
 function TAIProcessingBatch.IsFieldAccepted(Index: Integer;
   Field: TAIReviewField): Boolean;
 begin
-  Result := (Index >= 0) and (Index < Count) and
+  Result := (Index >= 0) and (Index < Count) and not IsOutdated(Index) and
             (Field in FEntries[Index].AcceptedFields);
 end;
 
@@ -405,7 +430,10 @@ begin
   if not FEntries[Index].CommentsDecisionSet then
   begin
     FEntries[Index].CommentsDecision := DefaultCommentsDecision(OriginalData, Index);
-    FEntries[Index].CommentsDecisionSet := True;
+    // Previewing a pending verse must not decide how to handle a future comment.
+    if not Assigned(OriginalData) or (Index >= OriginalData.Count) or
+       (FEntries[Index].Comments <> OriginalData.FEntries[Index].Comments) then
+      FEntries[Index].CommentsDecisionSet := True;
   end;
 end;
 
@@ -476,7 +504,7 @@ var
   HasOriginal: Boolean;
 begin
   Result := False;
-  if (Index < 0) or (Index >= Count) then
+  if (Index < 0) or (Index >= Count) or IsOutdated(Index) then
     Exit;
 
   HasOriginal := Assigned(OriginalData) and (Index >= 0) and (Index < OriginalData.Count);

@@ -6,6 +6,20 @@ interface
 
 uses Classes, SysUtils, ai_chatgpt_accounts;
 
+type
+  TChatGPTUsageGuard = class
+  private
+    FMutex, FLimit: THandle;
+    FOwned: Boolean;
+  public
+    constructor Create(Version: Int64);
+    destructor Destroy; override;
+    procedure Pause;
+  end;
+
+function ChatGPTSessionClient: string;
+function ChatGPTUsagePaused: Boolean;
+procedure ResumeChatGPTUsage;
 function OpenChatGPTAccounts: TChatGPTAccounts;
 procedure ListChatGPTAccounts(IDs, Names, SignedOut: TStrings);
 procedure LoadChatGPTAccount(const ID: string);
@@ -17,7 +31,7 @@ procedure CheckChatGPTSession(Version: Int64);
 procedure SetChatGPTTestDirectory(const DirectoryName: string);
 {$ENDIF}
 procedure ActivateChatGPTSession(const Token, Account: string; ExpiresUTC: TDateTime;
-  Slugs, Names: TStrings);
+  Slugs, Names: TStrings; const ClientID: string = '');
 procedure ClearChatGPTSession;
 procedure UpdateChatGPTModels(const Token: string; Slugs, Names: TStrings);
 function ChatGPTAccount: string;
@@ -28,7 +42,8 @@ function ChatGPTAccessTokenFor(const Model: string; Version: Int64 = -1): string
 
 implementation
 
-uses DateUtils, ai_credential_store, ai_chatgpt_login;
+uses DateUtils, ai_credential_store, ai_chatgpt_login, ai_chatgpt_crypto, ai_chatgpt_http
+  {$IFDEF MSWINDOWS}, Windows{$ENDIF};
 
 resourcestring
   SChatGPTLoginRequired = 'Sign in to ChatGPT in AI options to use your plan.';
@@ -37,7 +52,8 @@ resourcestring
 
 var
   SessionLock: TRTLCriticalSection;
-  ActiveID, AccountLabel, RestoreError: string;
+  ActiveID, TemporaryID, AccountLabel, RestoreError: string;
+  LimitEvents: TStringList;
   Loaded: Boolean;
   Generation: Int64;
   // Only a grant without a refresh token uses a process-local bearer.
@@ -93,6 +109,7 @@ begin
   Inc(Generation);
   Loaded := True;
   ActiveID := '';
+  TemporaryID := '';
   AccessToken := '';
   AccountLabel := '';
   RestoreError := '';
@@ -194,6 +211,112 @@ begin
   end;
 end;
 
+function ChatGPTSessionClient: string;
+begin
+  EnterCriticalSection(SessionLock);
+  try
+    EnsureLoaded;
+    if ActiveID <> '' then Result := ActiveID else Result := TemporaryID;
+  finally
+    LeaveCriticalSection(SessionLock);
+  end;
+end;
+
+{$IFDEF MSWINDOWS}
+// Keep the same event alive through a change of account. A second process
+// must see the limit before beginning another request on this registration.
+function AccountEvent(Version: Int64; out Key: string): THandle;
+var I: Integer; ID: string;
+begin
+  EnterCriticalSection(SessionLock);
+  try
+    ID := ChatGPTSessionClient;
+    if (Version >= 0) and (Version <> Generation) then
+      raise EAICredentialError.Create(SChatGPTChanged);
+    if ID = '' then ID := IntToStr(GetCurrentProcessId) + '.' + IntToStr(Generation);
+    Key := 'Local\iBiblia.ChatGPT.' + ChatGPTChallenge(ID);
+    I := LimitEvents.IndexOf(Key);
+    if I >= 0 then Exit(THandle(PtrUInt(LimitEvents.Objects[I])));
+    Result := CreateEventW(nil,True,False,PWideChar(UTF8Decode(Key + '.limit')));
+    if Result = 0 then RaiseLastOSError;
+    LimitEvents.AddObject(Key,TObject(PtrUInt(Result)));
+  finally
+    LeaveCriticalSection(SessionLock);
+  end;
+end;
+{$ENDIF}
+
+constructor TChatGPTUsageGuard.Create(Version: Int64);
+{$IFDEF MSWINDOWS}
+var Key: string; Wait: DWORD;
+{$ENDIF}
+begin
+  inherited Create;
+  {$IFDEF MSWINDOWS}
+  FLimit := AccountEvent(Version,Key);
+  FMutex := CreateMutexW(nil,False,PWideChar(UTF8Decode(Key + '.request')));
+  if FMutex = 0 then RaiseLastOSError;
+  repeat
+    if (GetCurrentThreadId <> MainThreadID) and TThread.CheckTerminated then Abort;
+    Wait := WaitForSingleObject(FMutex,100);
+    if Wait = WAIT_FAILED then RaiseLastOSError;
+  until Wait <> WAIT_TIMEOUT;
+  FOwned := True;
+  CheckChatGPTSession(Version);
+  if WaitForSingleObject(FLimit,0) = WAIT_OBJECT_0 then
+    RaiseChatGPTFailure('subscription_sharing_usage_limit_exceeded');
+  {$ENDIF}
+end;
+
+destructor TChatGPTUsageGuard.Destroy;
+begin
+  {$IFDEF MSWINDOWS}
+  if FOwned then ReleaseMutex(FMutex);
+  if FMutex <> 0 then CloseHandle(FMutex);
+  {$ENDIF}
+  inherited Destroy;
+end;
+
+procedure TChatGPTUsageGuard.Pause;
+begin
+  {$IFDEF MSWINDOWS}
+  if not SetEvent(FLimit) then RaiseLastOSError;
+  {$ENDIF}
+end;
+
+function ChatGPTUsagePaused: Boolean;
+{$IFDEF MSWINDOWS}
+var Key: string;
+{$ENDIF}
+begin
+  {$IFDEF MSWINDOWS}
+  Result := WaitForSingleObject(AccountEvent(-1,Key),0) = WAIT_OBJECT_0;
+  {$ELSE}
+  Result := False;
+  {$ENDIF}
+end;
+
+procedure ResumeChatGPTUsage;
+{$IFDEF MSWINDOWS}
+var Key: string;
+{$ENDIF}
+begin
+  {$IFDEF MSWINDOWS}
+  if not ResetEvent(AccountEvent(-1,Key)) then RaiseLastOSError;
+  {$ENDIF}
+end;
+
+procedure CloseLimitEvents;
+{$IFDEF MSWINDOWS}
+var I: Integer;
+{$ENDIF}
+begin
+  {$IFDEF MSWINDOWS}
+  for I := 0 to LimitEvents.Count-1 do CloseHandle(THandle(PtrUInt(LimitEvents.Objects[I])));
+  {$ENDIF}
+  LimitEvents.Free;
+end;
+
 function ChatGPTSessionVersion: Int64;
 begin
   EnterCriticalSection(SessionLock);
@@ -224,7 +347,7 @@ begin
 end;
 
 procedure ActivateChatGPTSession(const Token, Account: string; ExpiresUTC: TDateTime;
-  Slugs, Names: TStrings);
+  Slugs, Names: TStrings; const ClientID: string);
 begin
   if (Token = '') or (Account = '') or (ExpiresUTC <= LocalTimeToUniversal(Now)) then
     raise EAICredentialError.Create(SChatGPTLoginRequired);
@@ -233,6 +356,7 @@ begin
     ResetSession;
     SetModels(Slugs, Names);
     AccessToken := Token;
+    TemporaryID := ClientID;
     AccountLabel := Account;
     ValidUntil := ExpiresUTC;
   finally
@@ -333,10 +457,13 @@ end;
 
 initialization
   InitCriticalSection(SessionLock);
+  LimitEvents := TStringList.Create;
+  LimitEvents.CaseSensitive := True;
   Models := TStringList.Create;
   Labels := TStringList.Create;
 
 finalization
+  CloseLimitEvents;
   Models.Free;
   Labels.Free;
   DoneCriticalSection(SessionLock);

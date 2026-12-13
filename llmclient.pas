@@ -126,7 +126,7 @@ implementation
 
 uses
   jsonparser, httpprotocol, tls_runtime, ai_debug, ai_provider_http, DateUtils, Math,
-  ai_chatgpt_session, ai_chatgpt_responses;
+  ai_chatgpt_session, ai_chatgpt_responses, ai_chatgpt_http;
 
 resourcestring
   SAIProviderUnknown = 'Unknown AI provider.';
@@ -739,21 +739,35 @@ function TProviderLLMClient.Generate(const Messages: array of TLLMMessage;
   Format: TLLMOutputFormat): TLLMResponse;
 var Request, Obj: TJSONObject; Raw, ErrorField: TJSONData;
     URL, ModelName, Reply: string; NativeJSON: Boolean;
+    PlanRequest: TChatGPTUsageGuard;
 begin
   Result := Default(TLLMResponse);
   FLastUsage := Default(TLLMUsage);
   if UsesChatGPTPlan(FProvider) then
   begin
-    FLastUsage.RequestUTC := LocalTimeToUniversal(Now);
-    Obj := SendChatGPTRequest(ChatGPTRequestBody(FModel,MessagesToJSONArray(Messages)));
+    PlanRequest := TChatGPTUsageGuard.Create(FChatGPTVersion);
     try
-      CheckChatGPTSession(FChatGPTVersion);
-      ReadUsage(Obj,appOpenAIResponses,'',FLastUsage);
-      Result.Usage := FLastUsage;
-      ParseResponses(Obj,Result);
-      if Trim(Result.Content) = '' then raise EConvertError.Create(SAINoUsableText);
+      FLastUsage.RequestUTC := LocalTimeToUniversal(Now);
+      try
+        Obj := SendChatGPTRequest(ChatGPTRequestBody(FModel,MessagesToJSONArray(Messages)));
+      except
+        on E: EChatGPTRequestError do
+        begin
+          if E.Kind = cfLimit then PlanRequest.Pause;
+          raise;
+        end;
+      end;
+      try
+        CheckChatGPTSession(FChatGPTVersion);
+        ReadUsage(Obj,appOpenAIResponses,'',FLastUsage);
+        Result.Usage := FLastUsage;
+        ParseResponses(Obj,Result);
+        if Trim(Result.Content) = '' then raise EConvertError.Create(SAINoUsableText);
+      finally
+        Obj.Free;
+      end;
     finally
-      Obj.Free;
+      PlanRequest.Free;
     end;
     Exit;
   end;

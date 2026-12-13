@@ -102,6 +102,42 @@ object FrmAIProcessing: TFrmAIProcessing
       TabOrder = 1
       OnClick = BtnCancelClick
     end
+    object BtnPausePlan: TButton
+      Left = 144
+      Top = 120
+      Height = 32
+      Width = 160
+      Visible = False
+      TabOrder = 7
+      OnClick = PlanAction
+    end
+    object BtnManageUsage: TButton
+      Left = 16
+      Top = 120
+      Height = 32
+      Width = 144
+      Visible = False
+      TabOrder = 4
+      OnClick = PlanAction
+    end
+    object BtnResumePlan: TButton
+      Left = 168
+      Top = 120
+      Height = 32
+      Width = 212
+      Visible = False
+      TabOrder = 5
+      OnClick = PlanAction
+    end
+    object BtnContinueAPI: TButton
+      Left = 388
+      Top = 120
+      Height = 32
+      Width = 252
+      Visible = False
+      TabOrder = 6
+      OnClick = PlanAction
+    end
     object BtnApply: TButton
       Left = 744
       Height = 32

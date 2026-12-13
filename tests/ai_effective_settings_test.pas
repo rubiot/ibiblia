@@ -811,11 +811,15 @@ begin
     end;
     Data.ReferenceID := '1,1,2';
     WorkItems.AddItem(TAIBatchWorkItem.Create(1,Data));
+    Preparation := Orchestrator.PrepareBatch('association',WorkItems,8);
     try
-      Preparation := Orchestrator.PrepareBatch('association',WorkItems,8);
+      AssertTrue(Assigned(Preparation.Manager));
+      AssertEquals(2,WorkItems.Count);
+      AssertEquals(1,Preparation.Manager.MaxRetries);
+      AssertEquals(0,Preparation.Manager.AutoSaveInterval);
+    finally
       Preparation.Manager.Free;
-      Fail('Multi-verse subscription processing must be blocked');
-    except on E: EAICredentialError do AssertTrue(E.Message <> '') end;
+    end;
   finally
     Orchestrator.Free;
     WorkItems.Free;

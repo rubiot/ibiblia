@@ -9,6 +9,7 @@ uses
   ai_generation_transport_test, ai_model_discovery_test,
   ai_chatgpt_crypto_test, ai_chatgpt_login_test, ai_chatgpt_transport_test,
   ai_chatgpt_vault_test, ai_chatgpt_accounts_test,
+  ai_batch_api_test, ai_plan_review_test,
   ai_association_benchmark_test,
   association_benchmark_form_test,
   ai_model_pricing_test,

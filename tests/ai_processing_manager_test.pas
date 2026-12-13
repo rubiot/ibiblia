@@ -21,6 +21,9 @@ type
       NewState: TAIJobState; ErrorMsg: string);
     procedure JobCompleted(Sender: TObject; JobIndex: Integer; Result: TAIFlowResult);
     procedure StartJobs(Count: Integer);
+    procedure StartPlan(Count, InterruptAt: Integer);
+    procedure WaitPaused;
+    procedure VerifyQuotaPause(Streaming: Boolean);
     procedure WaitStopped;
     procedure WaitCalls(Count: Integer);
   protected
@@ -34,6 +37,7 @@ type
     procedure FailureReturningAfterCancelIsNotRetried;
     procedure LateResponseIsNotParsedOrApplied;
     procedure RetryAndNewBatchWorkAfterWorkersStop;
+    procedure RetryCannotRequeueExcludedOrPreviousBatchIndexes;
     procedure PendingCountsDoNotDoubleCountTerminalQueue;
     procedure CancelledFormKeepsTimerAndBlocksCloseUntilStopped;
     procedure ForcedBatchReleaseWaitsOutsideUIAndDetachesCallbacks;
@@ -41,12 +45,24 @@ type
     procedure ReentrantReleaseIsRefusedUntilPumpReturns;
     procedure ResolvedConnectionStaysFrozenAfterProcessingStarts;
     procedure CompletionWorkerPreservesPairsThroughRetryAndReview;
+    procedure PlanStopsAtHTTPQuotaAndResumesInOrder;
+    procedure PlanStopsAtStreamQuotaAndResumesInOrder;
+    procedure ManualPlanPauseCompletesCurrentAndHoldsNext;
+    procedure ManualPlanPausePreservesTemporaryErrorWithoutRetry;
+    procedure PlanCanCancelWhilePaused;
+    procedure PlanRetriesOnlyTemporaryRefusalsWithinBound;
+    procedure PlanRequiresSameAccountForReauthorization;
+    procedure ExplicitAPIResumeKeepsPriorUsageAndSkipsChangedVerses;
+    procedure StaleOnlyResumeLeavesNothingToRetry;
+    procedure InterruptedStreamRequiresExplicitResume;
   end;
 
 implementation
 
 uses
-  Forms, Graphics, LResources, formaiprocessing, ai_association_flow;
+  Forms, Graphics, LResources, formaiprocessing, ai_association_flow, DateUtils,
+  ai_chatgpt_http, ai_chatgpt_responses, ai_chatgpt_session, ai_effective_settings,
+  ai_providers;
 
 type
   TTestControl = class
@@ -57,6 +73,10 @@ type
     Reply, LastVerseMessage: string;
     BlockRequest: Integer;
     BlockFactory, FailFirst: Boolean;
+    PlanTest, Streaming: Boolean;
+    InterruptAt, FailureCount, InvalidReplyAt: Integer;
+    FailureKind: TChatGPTFailureKind;
+    Requests: array[1..64] of string;
     constructor Create;
     destructor Destroy; override;
   end;
@@ -78,7 +98,7 @@ type
   protected
     function CreateLLMClient(const Provider, Model, ApiKey: string): TBaseLLMClient; override;
   public
-    constructor Create(Control: TTestControl);
+    constructor Create(Control: TTestControl; Parallel: Integer = 1);
     destructor Destroy; override;
   end;
 
@@ -147,11 +167,38 @@ begin
   FControl := Control;
 end;
 
+procedure SimulatePlanFailure(Control: TTestControl);
+var Stream: TChatGPTResponseStream;
+begin
+  case Control.FailureKind of
+    cfTransient: RaiseChatGPTFailure('subscription_sharing_usage_unavailable',503);
+    cfUnsupported: RaiseChatGPTFailure('subscription_sharing_unsupported_capability',400);
+    cfSignIn: RaiseChatGPTFailure('subscription_sharing_invalid_user',401);
+    cfInterrupted: RaiseChatGPTConnectionFailure(True);
+    cfLimit:
+      if Control.Streaming then
+      begin
+        Stream := TChatGPTResponseStream.Create;
+        try
+          Stream.Feed('data: {"type":"response.output_text.delta","delta":"partial"}'#10#10);
+          Stream.Feed('data: {"type":"response.failed","response":{"error":'+
+            '{"code":"subscription_sharing_usage_limit_exceeded","message":"private"}}}'#10#10);
+        finally
+          Stream.Free;
+        end;
+      end
+      else RaiseChatGPTHTTPFailure(
+        '{"error":{"code":"subscription_sharing_usage_limit_exceeded","message":"private"}}',
+        429,'req_fixture');
+  end;
+end;
+
 function TFakeClient.AskChatCompletions(const Messages: array of TLLMMessage): TLLMResponse;
 var
   Call: Integer;
 begin
   Call := InterlockedIncrement(FControl.Calls);
+  if FControl.PlanTest then FControl.Requests[Call] := Messages[0].Content;
   if Length(Messages) > 1 then FControl.LastVerseMessage := Messages[1].Content;
   if Call = FControl.BlockRequest then
   begin
@@ -161,8 +208,20 @@ begin
   end;
   if FControl.FailFirst and (Call = 1) then
     raise Exception.Create('Simulated request failure');
+  if FControl.PlanTest and (Call >= FControl.InterruptAt) and
+     (Call < FControl.InterruptAt + FControl.FailureCount) then
+    SimulatePlanFailure(FControl);
   Result := Default(TLLMResponse);
+  if FControl.PlanTest then
+  begin
+    Result.Usage.PromptTokens := 11;
+    Result.Usage.CompletionTokens := 5;
+    Result.Usage.TotalTokens := 16;
+    Result.Usage.CostKnown := True;
+    Result.Usage.CostUSD := 0.0004;
+  end;
   Result.Content := 'proposal';
+  if Call = FControl.InvalidReplyAt then Result.Content := 'invalid';
   if FControl.Reply <> '' then Result.Content := FControl.Reply;
 end;
 
@@ -173,9 +232,9 @@ begin
   raise Exception.Create('Network access is not allowed in this test client');
 end;
 
-constructor TTestManager.Create(Control: TTestControl);
+constructor TTestManager.Create(Control: TTestControl; Parallel: Integer);
 begin
-  inherited Create('model', 'test-key', 1);
+  inherited Create('model', 'test-key', Parallel, False);
   FControl := Control;
 end;
 
@@ -225,12 +284,14 @@ begin
   SetLength(Result, 1);
   Result[0].Role := 'user';
   Result[0].Content := 'offline test';
+  if FControl.PlanTest then Result[0].Content := AVerse.ReferenceID;
 end;
 
 function TFakeFlow.ParseResponse(const RawContent: string; AVerse: TVerse): TAIFlowResult;
 begin
   InterlockedIncrement(FControl.Parses);
   Result := TAIFlowResult.Create;
+  if RawContent = 'invalid' then Result.ParseError := 'Simulated invalid suggestion';
 end;
 
 procedure TFakeFlow.ApplyResult(ResultObj: TAIFlowResult; AVerse: TVerse);
@@ -275,6 +336,7 @@ begin
   else
     TTestControl(FControl).Disposed.WaitFor(10000);
   FFlow := nil;
+  if TTestControl(FControl).PlanTest then ClearChatGPTSession;
   FControl.Free;
 end;
 
@@ -316,6 +378,317 @@ begin
   end;
 end;
 
+procedure SetTestPlan(const ID: string);
+var Names: TStringList;
+begin
+  Names := TStringList.Create;
+  try
+    Names.Add('plan-model');
+    ActivateChatGPTSession('synthetic-session','Fixture',IncHour(LocalTimeToUniversal(Now)),
+      Names,Names,ID);
+  finally
+    Names.Free;
+  end;
+end;
+
+procedure TAIProcessingManagerTests.StartPlan(Count, InterruptAt: Integer);
+var Control: TTestControl;
+begin
+  Control := TTestControl(FControl);
+  Control.PlanTest := True;
+  Control.InterruptAt := InterruptAt;
+  if Control.FailureCount = 0 then Control.FailureCount := 1;
+  SetTestPlan('test-workspace');
+  FreeAndNil(FManager);
+  Control.Disposed.ResetEvent;
+  // A high API parallelism setting must never start multiple subscription workers.
+  FManager := TTestManager.Create(Control,8);
+  FManager.ConfigureResolvedConnection(ChatGPTProviderId,'plan-model','');
+  FManager.MaxRetries := 1;
+  FManager.RetryBaseDelay := 1;
+  FManager.OnJobStateChange := @StateChanged;
+  FManager.OnJobCompleted := @JobCompleted;
+  StartJobs(Count);
+end;
+
+procedure TAIProcessingManagerTests.WaitPaused;
+var Deadline: QWord;
+begin
+  Deadline := GetTickCount64 + 5000;
+  repeat
+    FManager.PumpApply;
+    if FManager.IsPaused then Exit;
+    AssertFalse('A paused batch must not end',FManager.IsStopped);
+    Sleep(5);
+  until GetTickCount64 >= Deadline;
+  Fail('Manager did not pause and drain its completed proposals');
+end;
+
+procedure TAIProcessingManagerTests.VerifyQuotaPause(Streaming: Boolean);
+var Control: TTestControl; I: Integer; Pending: TStringList; A,B: Int64; Price: Double;
+begin
+  Control := TTestControl(FControl);
+  Control.Streaming := Streaming;
+  StartPlan(50,38);
+  WaitPaused;
+  AssertEquals(38,AtomicValue(Control.Calls));
+  AssertEquals(37,FCompleted);
+  AssertEquals(37,AtomicValue(Control.Applies));
+  AssertEquals(37,AtomicValue(Control.Parses));
+  AssertEquals(0,FManager.InFlightJobs);
+  AssertEquals(0,FManager.FailedJobs);
+  AssertEquals(13,FManager.PendingJobs);
+  AssertEquals(37,FManager.PausedIndex);
+  AssertTrue(FManager.PauseKind = cfLimit);
+  AssertTrue(Pos('private',FManager.PauseMessage) = 0);
+  if Streaming then AssertTrue(Pos('HTTP 200',FManager.PauseMessage) > 0)
+  else AssertTrue(Pos('req_fixture',FManager.PauseMessage) > 0);
+  AssertFalse(FManager.IsIdle);
+  AssertFalse(FManager.IsStopped);
+  AssertEquals(0,FManager.RetryFailedJobs);
+  Pending := TStringList.Create;
+  try
+    FManager.PendingIndexes(Pending);
+    AssertEquals(13,Pending.Count);
+    for I := 0 to 12 do AssertEquals(IntToStr(37+I),Pending[I]);
+    Pending.Text := '0';
+    try
+      FManager.ResumeChatGPT(Pending);
+      Fail('An index outside the pending set must reject the entire resume');
+    except on E: EInvalidOperation do ; end;
+    AssertTrue(FManager.IsPaused);
+  finally
+    Pending.Free;
+  end;
+  FManager.PlanAverages(A,B);
+  AssertEquals(11,A);
+  AssertEquals(5,B);
+  AssertFalse(FManager.APIEstimatedCost(Price));
+  AssertEquals(13,FManager.ResumeChatGPT);
+  WaitStopped;
+  AssertEquals(51,AtomicValue(Control.Calls));
+  for I := 1 to 38 do AssertEquals('1,1,'+IntToStr(I),Control.Requests[I]);
+  for I := 38 to 50 do AssertEquals('1,1,'+IntToStr(I),Control.Requests[I+1]);
+  AssertEquals(50,FManager.TotalJobs);
+  AssertEquals(50,FCompleted);
+  AssertEquals(50,AtomicValue(Control.Applies));
+  AssertEquals('plan-model',Control.CapturedModel);
+  AssertEquals('',Control.CapturedApiKey);
+  AssertEquals('plan-model',FManager.JobUsage(49).Model);
+  AssertEquals(50*16,FManager.PlanTokens);
+  AssertEquals(0,FManager.APITokens);
+  AssertFalse(FCallbackOnWorker);
+end;
+
+procedure TAIProcessingManagerTests.PlanStopsAtHTTPQuotaAndResumesInOrder;
+begin
+  VerifyQuotaPause(False);
+end;
+
+procedure TAIProcessingManagerTests.PlanStopsAtStreamQuotaAndResumesInOrder;
+begin
+  VerifyQuotaPause(True);
+end;
+
+procedure TAIProcessingManagerTests.ManualPlanPauseCompletesCurrentAndHoldsNext;
+var Control: TTestControl; I: Integer;
+begin
+  Control := TTestControl(FControl);
+  Control.BlockRequest := 2;
+  StartPlan(4,0);
+  AssertEquals(Ord(wrSignaled),Ord(Control.RequestEntered.WaitFor(5000)));
+  AssertTrue(FManager.PauseAfterCurrent);
+  AssertFalse(FManager.PauseAfterCurrent);
+  AssertFalse(FManager.IsPaused);
+  AssertEquals(1,FManager.InFlightJobs);
+  Control.ReleaseRequest.SetEvent;
+  WaitPaused;
+  AssertTrue(FManager.PauseKind = cfManual);
+  AssertEquals('',FManager.PauseMessage);
+  AssertEquals(2,FCompleted);
+  AssertEquals(2,FManager.PausedIndex);
+  AssertEquals(2,FManager.PendingJobs);
+  AssertEquals(2,AtomicValue(Control.Calls));
+  AssertEquals(2,FManager.ResumeChatGPT);
+  WaitStopped;
+  AssertEquals(4,FCompleted);
+  AssertEquals(4,AtomicValue(Control.Calls));
+  for I := 1 to 4 do AssertEquals('1,1,'+IntToStr(I),Control.Requests[I]);
+  AssertFalse(FManager.PauseAfterCurrent);
+end;
+
+procedure TAIProcessingManagerTests.ManualPlanPausePreservesTemporaryErrorWithoutRetry;
+var Control: TTestControl;
+begin
+  Control := TTestControl(FControl);
+  Control.BlockRequest := 1;
+  Control.FailureKind := cfTransient;
+  StartPlan(2,1);
+  AssertEquals(Ord(wrSignaled),Ord(Control.RequestEntered.WaitFor(5000)));
+  AssertTrue(FManager.PauseAfterCurrent);
+  Control.ReleaseRequest.SetEvent;
+  WaitPaused;
+  AssertTrue(FManager.PauseKind = cfTransient);
+  AssertTrue(FManager.PauseMessage <> '');
+  AssertEquals(0,FCompleted);
+  AssertEquals(0,FManager.PausedIndex);
+  AssertEquals(1,AtomicValue(Control.Calls));
+  AssertEquals(2,FManager.ResumeChatGPT);
+  WaitStopped;
+  AssertEquals(2,FCompleted);
+  AssertEquals(3,AtomicValue(Control.Calls));
+  AssertEquals('1,1,1',Control.Requests[2]);
+  AssertEquals('1,1,2',Control.Requests[3]);
+end;
+
+procedure TAIProcessingManagerTests.PlanCanCancelWhilePaused;
+begin
+  StartPlan(4,2);
+  WaitPaused;
+  FManager.CancelAll;
+  WaitStopped;
+  AssertFalse(FManager.IsPaused);
+  AssertEquals(1,FCompleted);
+  AssertEquals(3,FCancelled);
+  AssertEquals(0,FFailed);
+  AssertEquals(2,AtomicValue(TTestControl(FControl).Calls));
+  try
+    FManager.ResumeChatGPT;
+    Fail('A canceled batch cannot resume');
+  except on E: EInvalidOperation do ; end;
+end;
+
+procedure TAIProcessingManagerTests.PlanRetriesOnlyTemporaryRefusalsWithinBound;
+var Control: TTestControl;
+begin
+  Control := TTestControl(FControl);
+  Control.FailureKind := cfTransient;
+  Control.FailureCount := 3;
+  StartPlan(2,1);
+  WaitPaused;
+  AssertEquals(3,AtomicValue(Control.Calls));
+  AssertEquals('1,1,1',Control.Requests[2]);
+  AssertEquals('1,1,1',Control.Requests[3]);
+  AssertTrue(FManager.PauseKind = cfTransient);
+  AssertEquals(2,FManager.ResumeChatGPT);
+  WaitStopped;
+  AssertEquals(5,AtomicValue(Control.Calls));
+  AssertEquals('1,1,1',Control.Requests[4]);
+  AssertEquals('1,1,2',Control.Requests[5]);
+end;
+
+procedure TAIProcessingManagerTests.PlanRequiresSameAccountForReauthorization;
+begin
+  TTestControl(FControl).FailureKind := cfSignIn;
+  StartPlan(2,2);
+  WaitPaused;
+  AssertEquals('test-workspace',FManager.PlanAccountID);
+  AssertEquals('plan-model',FManager.PlanModel);
+  SetTestPlan('different-workspace');
+  try
+    FManager.ResumeChatGPT;
+    Fail('A second workspace cannot silently take over the batch');
+  except on E: EInvalidOperation do ; end;
+  AssertTrue(FManager.IsPaused);
+  SetTestPlan('test-workspace');
+  AssertEquals(1,FManager.ResumeChatGPT);
+  WaitStopped;
+  AssertEquals(2,FCompleted);
+end;
+
+procedure TAIProcessingManagerTests.ExplicitAPIResumeKeepsPriorUsageAndSkipsChangedVerses;
+var Control: TTestControl; API: TAIResolvedConnection; Stale: TStringList; USD: Double;
+begin
+  Control := TTestControl(FControl);
+  Control.FailureKind := cfUnsupported;
+  Control.InvalidReplyAt := 2;
+  StartPlan(6,3);
+  WaitPaused;
+  AssertEquals(1,FCompleted);
+  AssertEquals(1,FFailed);
+  AssertEquals(0,FManager.RetryFailedJobs);
+  try
+    FManager.ResumeChatGPT;
+    Fail('Unsupported request should not be resent');
+  except on E: EInvalidOperation do ; end;
+  API := Default(TAIResolvedConnection);
+  API.Model := 'api-model';
+  API.Definition.DisplayName := 'Local fixture';
+  API.Definition.BaseURL := 'http://127.0.0.1:1/v1';
+  API.Definition := CustomProviderDefinition(API.Definition);
+  API.Provider := API.Definition.Id;
+  API.ApiKey := 'synthetic-key';
+  API.Definition.BaseURL := 'http://127.0.0.1:2/v1';
+  try
+    FManager.ResumeWithAPI(API);
+    Fail('Modified endpoint is not authorized to receive the key or verses');
+  except on E: EInvalidOperation do ; end;
+  AssertTrue(FManager.IsPaused);
+  AssertEquals(3,AtomicValue(Control.Calls));
+  API.Definition.BaseURL := 'http://127.0.0.1:1/v1';
+  Stale := TStringList.Create;
+  try
+    Stale.Add('3');
+    AssertEquals(3,FManager.ResumeWithAPI(API,Stale));
+  finally
+    Stale.Free;
+  end;
+  WaitStopped;
+  AssertEquals(6,AtomicValue(Control.Calls));
+  AssertEquals('1,1,3',Control.Requests[4]);
+  AssertEquals('1,1,5',Control.Requests[5]);
+  AssertEquals('1,1,6',Control.Requests[6]);
+  AssertEquals(4,FCompleted);
+  AssertEquals(2,FFailed);
+  AssertEquals(0,FManager.RetryFailedJobs);
+  AssertEquals(ChatGPTProviderId,FManager.JobUsage(0).Provider);
+  AssertEquals(API.Provider,FManager.JobUsage(2).Provider);
+  AssertEquals('api-model',FManager.JobUsage(2).Model);
+  AssertEquals(16,FManager.JobUsage(2).APITokens);
+  AssertEquals(0,FManager.JobUsage(3).APITokens);
+  AssertEquals(32,FManager.PlanTokens);
+  AssertEquals(48,FManager.APITokens);
+  AssertEquals(80,FManager.TotalTokens);
+  AssertTrue(FManager.APIEstimatedCost(USD));
+  AssertEquals(0.0012,USD,1e-10);
+  try
+    StartJobs(1);
+    Fail('API continuation does not authorize a new batch');
+  except on E: EInvalidOperation do ; end;
+end;
+
+procedure TAIProcessingManagerTests.StaleOnlyResumeLeavesNothingToRetry;
+var Stale: TStringList;
+begin
+  StartPlan(3,2);
+  WaitPaused;
+  Stale := TStringList.Create;
+  try
+    FManager.PendingIndexes(Stale);
+    AssertEquals(0,FManager.ResumeChatGPT(Stale));
+  finally
+    Stale.Free;
+  end;
+  WaitStopped;
+  AssertEquals(2,FFailed);
+  AssertEquals(1,FCompleted);
+  AssertEquals(0,FManager.RetryFailedJobs);
+  AssertEquals(2,AtomicValue(TTestControl(FControl).Calls));
+end;
+
+procedure TAIProcessingManagerTests.InterruptedStreamRequiresExplicitResume;
+begin
+  TTestControl(FControl).FailureKind := cfInterrupted;
+  StartPlan(2,1);
+  WaitPaused;
+  AssertEquals(1,AtomicValue(TTestControl(FControl).Calls));
+  AssertEquals(0,AtomicValue(TTestControl(FControl).Parses));
+  AssertTrue(FManager.PauseKind = cfInterrupted);
+  AssertEquals(2,FManager.ResumeChatGPT);
+  WaitStopped;
+  AssertEquals(2,FCompleted);
+end;
+
 procedure TAIProcessingManagerTests.WaitStopped;
 var
   Deadline: QWord;
@@ -350,6 +723,7 @@ begin
   Control.BlockRequest := 1;
   StartJobs(3);
   AssertEquals(Ord(wrSignaled), Ord(Control.RequestEntered.WaitFor(5000)));
+  AssertFalse(FManager.PauseAfterCurrent);
   Started := GetTickCount64;
   FManager.CancelAll;
   FManager.CancelAll;
@@ -481,6 +855,28 @@ begin
   WaitStopped;
   AssertEquals(2, FManager.CompletedJobs);
   AssertEquals(3, AtomicValue(Control.Calls));
+end;
+
+procedure TAIProcessingManagerTests.RetryCannotRequeueExcludedOrPreviousBatchIndexes;
+var Selection: TStringList;
+begin
+  TTestControl(FControl).InvalidReplyAt := 3;
+  FManager.MaxRetries := 1;
+  StartJobs(3);
+  WaitStopped;
+  AssertEquals(1,FManager.FailedJobs);
+  Selection := TStringList.Create;
+  try
+    AssertEquals(0,FManager.RetryFailedJobs(Selection));
+    Selection.Add('0');
+    AssertEquals(0,FManager.RetryFailedJobs(Selection));
+  finally
+    Selection.Free;
+  end;
+  StartJobs(1);
+  WaitStopped;
+  AssertEquals(0,FManager.RetryFailedJobs);
+  AssertEquals(4,AtomicValue(TTestControl(FControl).Calls));
 end;
 
 procedure TAIProcessingManagerTests.PendingCountsDoNotDoubleCountTerminalQueue;

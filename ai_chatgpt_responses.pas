@@ -10,8 +10,9 @@ type
   TChatGPTResponseStream = class
   private
     FLine, FEvent, FData: string;
-    FSkipLF: Boolean;
+    FSkipLF, FClosed: Boolean;
     FCompleted: TJSONObject;
+    function ReadChunk(const Chunk: string): Boolean;
     procedure ProcessLine;
     procedure ProcessEvent;
   public
@@ -66,62 +67,64 @@ begin
 end;
 
 procedure RequireCompleted(Reply: TJSONObject);
-var Items, Parts: TJSONArray; Item, Part: TJSONObject; I, J: Integer;
+var Items, Parts: TJSONArray; Item, Part, Error: TJSONObject; I, J: Integer;
+  HasAnswer: Boolean;
 begin
+  if Reply.Find('error',Error) then RaiseChatGPTFailure(Error.Get('code',''),200);
   if (Reply.Get('status','') <> 'completed') or HasValue(Reply,'error') or
     HasValue(Reply,'incomplete_details') or not Reply.Find('output',Items) then
-    raise EChatGPTRequestError.Create(SIncomplete);
+    raise EChatGPTRequestError.Create(SIncomplete,cfInterrupted,200);
+  HasAnswer := False;
   for I := 0 to Items.Count-1 do
   begin
-    if not (Items[I] is TJSONObject) then raise EChatGPTRequestError.Create(SInvalidEvent);
+    if not (Items[I] is TJSONObject) then raise EChatGPTRequestError.Create(SInvalidEvent,cfInterrupted,200);
     Item := Items.Objects[I];
     if Item.Get('type','') <> 'message' then Continue;
     if (Item.Get('status','completed') <> 'completed') or not Item.Find('content',Parts) then
-      raise EChatGPTRequestError.Create(SIncomplete);
+      raise EChatGPTRequestError.Create(SIncomplete,cfInterrupted,200);
     for J := 0 to Parts.Count-1 do
     begin
-      if not (Parts[J] is TJSONObject) then raise EChatGPTRequestError.Create(SInvalidEvent);
+      if not (Parts[J] is TJSONObject) then raise EChatGPTRequestError.Create(SInvalidEvent,cfInterrupted,200);
       Part := Parts.Objects[J];
+      if Part.Get('type','') = 'refusal' then
+        raise EChatGPTRequestError.Create(SIncomplete,cfUnsupported,200);
       if (Part.Get('type','') <> 'output_text') or (Part.Find('text',jtString) = nil) then
-        raise EChatGPTRequestError.Create(SIncomplete);
+        raise EChatGPTRequestError.Create(SIncomplete,cfInterrupted,200);
+      if (Item.Get('role','assistant') = 'assistant') and (Item.Get('phase','') <> 'commentary')
+        and (Trim(Part.Strings['text']) <> '') then HasAnswer := True;
     end;
   end;
+  if not HasAnswer then raise EChatGPTRequestError.Create(SIncomplete,cfInterrupted,200);
 end;
 
 procedure TChatGPTResponseStream.ProcessEvent;
 var Doc: TJSONData; Parser: TJSONParser; Event, Reply, Error: TJSONObject; Kind, Code: string;
 begin
   if FData = '' then Exit;
-  if FData = '[DONE]' then raise EChatGPTRequestError.Create(SIncomplete);
+  if FData = '[DONE]' then raise EChatGPTRequestError.Create(SIncomplete,cfInterrupted,200);
+  Parser := TJSONParser.Create(FData,[joUTF8,joStrict]);
   try
-    Parser := TJSONParser.Create(FData,[joUTF8,joStrict]);
-    try
-      Doc := Parser.Parse;
-    finally
-      Parser.Free;
-    end;
-  except
-    on E: Exception do raise EChatGPTRequestError.Create(SInvalidEvent);
+    Doc := Parser.Parse;
+  finally
+    Parser.Free;
   end;
   try
-    if not (Doc is TJSONObject) then raise EChatGPTRequestError.Create(SInvalidEvent);
+    if not (Doc is TJSONObject) then raise EChatGPTRequestError.Create(SInvalidEvent,cfInterrupted,200);
     Event := TJSONObject(Doc);
     Kind := Event.Get('type','');
     if (Kind = '') or ((FEvent <> '') and (FEvent <> Kind)) then
-      raise EChatGPTRequestError.Create(SInvalidEvent);
+      raise EChatGPTRequestError.Create(SInvalidEvent,cfInterrupted,200);
     case Kind of
-      'response.failed','error':
+      'response.failed','error','response.incomplete','response.cancelled':
         begin
           Code := Event.Get('code','');
           if Event.Find('response',Reply) then Event := Reply;
-          if Event.Find('error',Error) then Code := Error.Get('code','');
-          RaiseChatGPTFailure(Code);
+          if Event.Find('error',Error) then Code := Error.Get('code',Code);
+          RaiseChatGPTFailure(Code,200);
         end;
-      'response.incomplete','response.cancelled':
-        raise EChatGPTRequestError.Create(SIncomplete);
       'response.completed':
         begin
-          if not Event.Find('response',Reply) then raise EChatGPTRequestError.Create(SInvalidEvent);
+          if not Event.Find('response',Reply) then raise EChatGPTRequestError.Create(SInvalidEvent,cfInterrupted,200);
           RequireCompleted(Reply);
           // The terminal snapshot already contains the assembled text and usage.
           // Earlier deltas must never be applied or appended a second time.
@@ -156,7 +159,7 @@ begin
   end;
 end;
 
-function TChatGPTResponseStream.Feed(const Chunk: string): Boolean;
+function TChatGPTResponseStream.ReadChunk(const Chunk: string): Boolean;
 var I, Start: Integer;
 begin
   if Assigned(FCompleted) then Exit(True);
@@ -185,9 +188,28 @@ begin
   Result := False;
 end;
 
+function TChatGPTResponseStream.Feed(const Chunk: string): Boolean;
+begin
+  if FClosed then raise EChatGPTRequestError.Create(SIncomplete,cfInterrupted,200);
+  try
+    Result := ReadChunk(Chunk);
+  except
+    // Once any event failed, no subsequent bytes may produce a suggestion.
+    // Parser diagnostics can contain the user's text.
+    FClosed := True;
+    FLine := '';
+    FData := '';
+    FEvent := '';
+    FreeAndNil(FCompleted);
+    if ExceptObject is EChatGPTRequestError then raise;
+    raise EChatGPTRequestError.Create(SInvalidEvent,cfInterrupted,200);
+  end;
+end;
+
 function TChatGPTResponseStream.TakeCompleted: TJSONObject;
 begin
-  if FCompleted = nil then raise EChatGPTRequestError.Create(SIncomplete);
+  FClosed := True;
+  if FCompleted = nil then raise EChatGPTRequestError.Create(SIncomplete,cfInterrupted,200);
   Result := FCompleted;
   FCompleted := nil;
 end;

@@ -1,5 +1,5 @@
 resourcestring
-  rsPlanHint = 'Choose a model above. Requests for one verse at a time use your ChatGPT plan or credits.';
+  rsPlanHint = 'Choose a model above. Batches use your ChatGPT plan or credits, one verse per request.';
   rsPlanReady = 'Test connection refreshes the model list without sending a verse.';
   rsPlanSession = 'Windows protects saved sessions for this user. Switching accounts takes effect immediately across projects. API keys are kept separately.';
   rsPlanFirst = 'To use your plan, authorize iBiblia in your browser. No API key is required.';
@@ -17,8 +17,8 @@ resourcestring
   rsPlanConfirm = 'Sign out of %s on this computer? Its saved session and model list will be removed. Other accounts will stay signed in.';
   rsPlanCancel = 'Cancel request';
   rsPlanUsage = 'Manage usage';
-  rsPlanInfo = 'One verse at a time. Verses, examples and instructions are sent to OpenAI and may use your ChatGPT plan or credits. Saved sessions renew automatically.';
-  rsPlanChoose = 'Choose a model from the account list. Chapters and model ranking are unavailable in this preview.';
+  rsPlanInfo = 'Batches send one verse per request to OpenAI, including examples and instructions. This may use your plan or credits. Keep the review window open to resume.';
+  rsPlanChoose = 'Choose a model from the account list. Model ranking is unavailable with the ChatGPT plan.';
   rsPlanSignedOut = 'Sign in below to load the models available to your account.';
   rsPlanSignedIn = 'Using ChatGPT plan · %s';
   rsPlanOpening = 'Finish signing in with your browser. Waiting for authorization and models...';

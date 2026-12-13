@@ -7,11 +7,19 @@ interface
 uses Classes, SysUtils;
 
 type
+  TChatGPTFailureKind = (cfLimit, cfTransient, cfSignIn, cfUnsupported, cfInterrupted, cfManual);
   EChatGPTRequestError = class(Exception)
   private
+    FKind: TChatGPTFailureKind;
+    FRequestID, FCode: string;
     FStatus: Integer;
     FRefreshRejected: Boolean;
   public
+    constructor Create(const Detail: string; AKind: TChatGPTFailureKind = cfInterrupted;
+      AStatus: Integer = 0; const ARequestID: string = ''); reintroduce;
+    property Kind: TChatGPTFailureKind read FKind;
+    property RequestID: string read FRequestID;
+    property Code: string read FCode;
     property Status: Integer read FStatus;
     property RefreshRejected: Boolean read FRefreshRejected;
   end;
@@ -22,8 +30,12 @@ procedure ParseChatGPTModels(const JSON, AccessToken: string; Slugs, DisplayName
 procedure FetchChatGPTModels(const AccessToken: string; Slugs, DisplayNames: TStrings);
 procedure StreamChatGPTResponse(const AccessToken, JSON: string; Timeout: Integer;
   Reader: TChatGPTStreamReader);
-procedure RaiseChatGPTFailure(const Code: string; Status: Integer = 0);
-procedure RaiseChatGPTHTTPFailure(const Body: string; Status: Integer);
+procedure RaiseChatGPTFailure(const Code: string; Status: Integer = 0;
+  const RequestID: string = '');
+procedure RaiseChatGPTHTTPFailure(const Body: string; Status: Integer;
+  const RequestID: string = '');
+procedure RaiseChatGPTConnectionFailure(MayHaveBeenSent: Boolean;
+  Status: Integer = 0; const RequestID: string = '');
 
 implementation
 
@@ -40,35 +52,78 @@ resourcestring
   SNotEligible = 'The selected account or workspace cannot use its ChatGPT plan for this request.';
   SRateLimit = 'ChatGPT is limiting requests. Check usage and try again later.';
   SRequestFailed = 'The ChatGPT request failed.';
+  SInterrupted = 'The ChatGPT response was interrupted. This request may have used your plan or credits.';
   STooLarge = 'The ChatGPT response exceeds the size limit.';
   SNotWindows = 'The ChatGPT plan is only supported on Windows.';
 
-procedure RaiseChatGPTFailure(const Code: string; Status: Integer);
-var Detail: string; Failure: EChatGPTRequestError;
+function SafeRequestID(const Value: string): string;
+var C: Char;
 begin
-  // Never expose arbitrary server diagnostics, OAuth parameters or response bodies.
+  Result := '';
+  if (Length(Value) < 5) or (Length(Value) > 128) or not Value.StartsWith('req_') or
+     (Pos('sk-', LowerCase(Value)) > 0) then Exit;
+  for C in Value do
+    if not (C in ['a'..'z', 'A'..'Z', '0'..'9', '-', '_']) then Exit;
+  Result := Value;
+end;
+
+constructor EChatGPTRequestError.Create(const Detail: string; AKind: TChatGPTFailureKind;
+  AStatus: Integer; const ARequestID: string);
+begin
+  inherited Create(Detail);
+  FKind := AKind;
+  FStatus := AStatus;
+  FRequestID := SafeRequestID(ARequestID);
+end;
+
+procedure RaiseChatGPTConnectionFailure(MayHaveBeenSent: Boolean; Status: Integer;
+  const RequestID: string);
+begin
+  if MayHaveBeenSent then
+    raise EChatGPTRequestError.Create(SInterrupted,cfInterrupted,Status,RequestID);
+  raise EChatGPTRequestError.Create(SUnavailable,cfTransient,Status,RequestID);
+end;
+
+procedure RaiseChatGPTFailure(const Code: string; Status: Integer; const RequestID: string);
+var Detail, SafeCode: string; Failure: EChatGPTRequestError; Kind: TChatGPTFailureKind;
+begin
+  // Only known codes can cross the transport boundary. Provider diagnostics
+  // and even the code field can contain arbitrary user-supplied text.
+  SafeCode := Code;
   case Code of
-    'subscription_sharing_usage_limit_exceeded': Detail := SLimit;
+    'subscription_sharing_usage_limit_exceeded':
+      begin Kind := cfLimit; Detail := SLimit end;
     'subscription_sharing_user_not_eligible', 'chatpass_v2_scope_not_authorized',
-    'chatpass_v2_invalid_authorization_context': Detail := SNotEligible;
+    'chatpass_v2_invalid_authorization_context':
+      begin Kind := cfUnsupported; Detail := SNotEligible end;
     'subscription_sharing_usage_unavailable',
-    'subscription_sharing_user_unavailable': Detail := SUnavailable;
+    'subscription_sharing_user_unavailable':
+      begin Kind := cfTransient; Detail := SUnavailable end;
+    'rate_limit_exceeded':
+      begin Kind := cfTransient; Detail := SRateLimit end;
     'subscription_sharing_unsupported_capability',
-    'subscription_sharing_route_not_supported': Detail := SUnsupported;
-    'subscription_sharing_invalid_user': Detail := SSignIn;
+    'subscription_sharing_route_not_supported', 'model_not_found',
+    'unsupported_parameter', 'unsupported_value':
+      begin Kind := cfUnsupported; Detail := SUnsupported end;
+    'subscription_sharing_invalid_user':
+      begin Kind := cfSignIn; Detail := SSignIn end;
   else
+    SafeCode := '';
     case Status of
-      401: Detail := SSignIn;
-      403: Detail := SNotEligible;
-      429: Detail := SRateLimit;
-      500..599: Detail := SUnavailable;
+      401: begin Kind := cfSignIn; Detail := SSignIn end;
+      403: begin Kind := cfUnsupported; Detail := SNotEligible end;
+      429: begin Kind := cfTransient; Detail := SRateLimit end;
+      500, 501, 503, 505..599: begin Kind := cfTransient; Detail := SUnavailable end;
+      // A failed gateway cannot confirm whether the upstream model ran.
+      0, 200, 408, 502, 504: begin Kind := cfInterrupted; Detail := SInterrupted end;
     else
+      Kind := cfUnsupported;
       Detail := SRequestFailed;
     end;
   end;
-  if Status <> 0 then Detail := Detail + ' (HTTP ' + IntToStr(Status) + ')';
-  Failure := EChatGPTRequestError.Create(Detail);
-  Failure.FStatus := Status;
+  if (Status <> 0) and (Status <> 200) then Detail := Detail + ' (HTTP ' + IntToStr(Status) + ')';
+  Failure := EChatGPTRequestError.Create(Detail,Kind,Status,RequestID);
+  Failure.FCode := SafeCode;
   // Only a confirmed token-endpoint rejection is grounds to forget a session.
   if (Status = 400) or (Status = 401) or (Status = 403) then
     case Code of
@@ -98,9 +153,9 @@ begin
   end;
 end;
 
-procedure RaiseChatGPTHTTPFailure(const Body: string; Status: Integer);
+procedure RaiseChatGPTHTTPFailure(const Body: string; Status: Integer; const RequestID: string);
 begin
-  RaiseChatGPTFailure(ReadErrorCode(Body), Status);
+  RaiseChatGPTFailure(ReadErrorCode(Body), Status, RequestID);
 end;
 
 type
@@ -117,6 +172,18 @@ const
 // Not declared by the WinHTTP unit shipped with FPC 3.2.2.
 function WinHttpSetTimeouts(Session: HINTERNET; ResolveMS, ConnectMS, SendMS,
   ReceiveMS: Integer): BOOL; stdcall; external 'winhttp.dll';
+
+function ResponseRequestID(Handle: HINTERNET): string;
+var Buffer: array[0..128] of WideChar; Size: DWORD; Value: UnicodeString;
+begin
+  Result := '';
+  Size := SizeOf(Buffer);
+  if not WinHttpQueryHeaders(Handle, WINHTTP_QUERY_CUSTOM, 'x-request-id',
+    @Buffer[0], @Size, nil) then Exit;
+  // The WinHTTP result length is in bytes, excluding the terminating NUL.
+  SetString(Value, PWideChar(@Buffer[0]), Size div SizeOf(WideChar));
+  Result := SafeRequestID(UTF8Encode(Value));
+end;
 {$ENDIF}
 
 function Request(Endpoint: TChatGPTEndpoint; const AccessToken, Body: string;
@@ -128,17 +195,29 @@ var
   Options, Status, Size, Count: DWORD;
   Chunk: array[0..8191] of AnsiChar;
   Buffer: TMemoryStream;
-  Bytes: string;
+  Bytes, RequestID: string;
   Started, Total: QWord;
   C: Char;
-  Streaming, RotationSent: Boolean;
+  Streaming, RotationSent, MayHaveBeenSent: Boolean;
+
+  procedure NetworkError(SendFailed: Boolean = False);
+  var Error: DWORD;
+  begin
+    Error := GetLastError;
+    if Endpoint <> ceResponses then RaiseLastOSError(Error);
+    // A failed send may already have handed bytes to the service. Only
+    // failures known to precede delivery can be retried automatically.
+    if SendFailed and ((Error = ERROR_WINHTTP_NAME_NOT_RESOLVED) or
+       (Error = ERROR_WINHTTP_CANNOT_CONNECT)) then MayHaveBeenSent := False;
+    RaiseChatGPTConnectionFailure(MayHaveBeenSent,Status,RequestID);
+  end;
 
   procedure CheckRunning;
   begin
     if not RotationSent and (GetCurrentThreadId <> MainThreadID) and
        TThread.CheckTerminated then Abort;
     if GetTickCount64 - Started > QWord(Timeout) then
-      raise EChatGPTRequestError.Create(SUnavailable);
+      RaiseChatGPTConnectionFailure(MayHaveBeenSent,Status,RequestID);
   end;
 
 begin
@@ -148,6 +227,9 @@ begin
     raise EArgumentException.Create(SInvalidRequest);
   Started := GetTickCount64;
   RotationSent := False;
+  MayHaveBeenSent := False;
+  Status := 0;
+  RequestID := '';
   CheckRunning;
   Host := AuthHost;
   Path := UTF8Decode(EndpointPaths[Endpoint]);
@@ -157,7 +239,7 @@ begin
   if Endpoint in [ceModels,ceResponses] then
   begin
     Host := APIHost;
-    if AccessToken = '' then raise EChatGPTRequestError.Create(SSignIn);
+    if AccessToken = '' then raise EChatGPTRequestError.Create(SSignIn,cfSignIn);
     for C in AccessToken do
       if (Ord(C) < 33) or (Ord(C) > 126) then raise EArgumentException.Create(SInvalidRequest);
     Headers := Headers + #13#10'Authorization: Bearer ' + UTF8Decode(AccessToken);
@@ -168,47 +250,60 @@ begin
     Headers := Headers + #13#10'Content-Type: application/json';
   Headers := Headers + #13#10;
   Session := WinHttpOpen('iBiblia',WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,nil,nil,0);
-  if Session = nil then RaiseLastOSError;
+  if Session = nil then NetworkError;
   Connection := nil;
   Handle := nil;
   try
-    if not WinHttpSetTimeouts(Session,Timeout,Timeout,Timeout,Timeout) then RaiseLastOSError;
+    if not WinHttpSetTimeouts(Session,Timeout,Timeout,Timeout,Timeout) then NetworkError;
     Connection := WinHttpConnect(Session,PWideChar(Host),443,0);
-    if Connection = nil then RaiseLastOSError;
+    if Connection = nil then NetworkError;
     Handle := WinHttpOpenRequest(Connection,PWideChar(Verb),PWideChar(Path),nil,nil,nil,WINHTTP_FLAG_SECURE);
-    if Handle = nil then RaiseLastOSError;
+    if Handle = nil then NetworkError;
     Options := WINHTTP_DISABLE_REDIRECTS or WINHTTP_DISABLE_COOKIES or WINHTTP_DISABLE_AUTHENTICATION;
-    if not WinHttpSetOption(Handle,WINHTTP_OPTION_DISABLE_FEATURE,@Options,SizeOf(Options)) then RaiseLastOSError;
+    if not WinHttpSetOption(Handle,WINHTTP_OPTION_DISABLE_FEATURE,@Options,SizeOf(Options)) then NetworkError;
     CheckRunning;
+    MayHaveBeenSent := Endpoint = ceResponses;
     if not WinHttpSendRequest(Handle,PWideChar(Headers),Length(Headers),Pointer(Body),
-      Length(Body),Length(Body),0) then RaiseLastOSError;
+      Length(Body),Length(Body),0) then NetworkError(True);
     // A canceled caller may discard its own result, but the account owner must
     // finish receiving and saving a refresh token already rotated by OpenAI.
     RotationSent := (Endpoint = ceToken) and Body.StartsWith('grant_type=refresh_token&');
-    if not WinHttpReceiveResponse(Handle,nil) then RaiseLastOSError;
+    if not WinHttpReceiveResponse(Handle,nil) then NetworkError;
     Size := SizeOf(Status);
     if not WinHttpQueryHeaders(Handle,WINHTTP_QUERY_STATUS_CODE or WINHTTP_QUERY_FLAG_NUMBER,
-      nil,@Status,@Size,nil) then RaiseLastOSError;
+      nil,@Status,@Size,nil) then NetworkError;
+    RequestID := ResponseRequestID(Handle);
     Streaming := (Status = 200) and Assigned(Reader);
     Buffer := TMemoryStream.Create;
     try
       Total := 0;
       repeat
         CheckRunning;
-        if not WinHttpReadData(Handle,@Chunk,SizeOf(Chunk),@Count) then RaiseLastOSError;
+        if not WinHttpReadData(Handle,@Chunk,SizeOf(Chunk),@Count) then NetworkError;
         CheckRunning;
         if Count = 0 then Break;
         Inc(Total,Count);
-        if Total > 16 * 1024 * 1024 then raise EChatGPTRequestError.Create(STooLarge);
+        if Total > 16 * 1024 * 1024 then
+          raise EChatGPTRequestError.Create(STooLarge, cfInterrupted, Status, RequestID);
         if Streaming then
         begin
           SetString(Bytes,PAnsiChar(@Chunk),Count);
-          if Reader(Bytes) then Exit;
+          try
+            if Reader(Bytes) then Exit;
+          except
+            on E: EChatGPTRequestError do
+            begin
+              E.FStatus := Status;
+              E.FRequestID := RequestID;
+              raise;
+            end;
+          end;
         end
         else Buffer.WriteBuffer(Chunk,Count);
       until False;
+      if Streaming then RaiseChatGPTConnectionFailure(True,Status,RequestID);
       if Buffer.Size > 0 then SetString(Result,PAnsiChar(Buffer.Memory),Buffer.Size);
-      if Status <> 200 then RaiseChatGPTHTTPFailure(Result,Status);
+      if Status <> 200 then RaiseChatGPTHTTPFailure(Result,Status,RequestID);
     finally
       Buffer.Free;
     end;
@@ -220,7 +315,7 @@ begin
 end;
 {$ELSE}
 begin
-  raise EChatGPTRequestError.Create(SNotWindows);
+  raise EChatGPTRequestError.Create(SNotWindows,cfUnsupported);
 end;
 {$ENDIF}
 

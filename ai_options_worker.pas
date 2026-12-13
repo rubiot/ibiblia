@@ -119,7 +119,7 @@ begin
           UpdateChatGPTModels(FTemporary.AccessToken,FSlugs,Names)
         else
           ActivateChatGPTSession(FTemporary.AccessToken,FTemporary.AccountLabel,
-            FTemporary.ExpiresUTC,FSlugs,Names);
+            FTemporary.ExpiresUTC,FSlugs,Names,FTemporary.ClientID);
       else Models.Assign(Names);
     end;
   except

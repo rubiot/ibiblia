@@ -10,7 +10,8 @@ uses
 
 type
   TCancelAIBatchProc = procedure of object;
-  TConfirmAIUsage = function(const Provider, Model: string; OverridesPlan: Boolean): Boolean;
+  TConfirmAIUsage = function(const Provider, Model: string; OverridesPlan: Boolean;
+    VerseCount: Integer): Boolean;
   TFindTreeNodeByReferenceFunc = function(const Ref: string): TTreeNode of object;
   TMarkNodePendingProc = procedure(Node: TTreeNode; const Ref: string) of object;
 
@@ -73,7 +74,6 @@ uses ai_association_flow, ai_translation_flow, ai_credential_store, ai_effective
   ai_providers;
 
 resourcestring
-  SPlanSingleVerse = 'This ChatGPT preview processes one verse at a time. Select a single verse in the Bible tree.';
   SAIConfigurationMissing = 'Configure the AI model and API key in LLM Options before processing.';
 
 { TAIBatchContextAdapter }
@@ -188,7 +188,6 @@ var
   Connection: TAIResolvedConnection;
   Global: TAIGlobalSettings;
   Scope: TAICredentialScope;
-  RequestedCount: Integer;
 begin
   Result.Flow := nil;
   Result.Manager := nil;
@@ -196,7 +195,6 @@ begin
 
   if not Assigned(WorkItems) or (WorkItems.Count = 0) then
     Exit;
-  RequestedCount := WorkItems.Count;
 
   if SameText(FlowId, 'association') then
     Result.SkippedCount := FilterAssociationItems(WorkItems, AssociationMode)
@@ -235,12 +233,13 @@ begin
   end;
   if UsesChatGPTPlan(Connection.Provider) then
   begin
-    if RequestedCount <> 1 then raise EAICredentialError.Create(SPlanSingleVerse);
     MaxParallel := 1;
     Settings.MaxRetries := 1;
+    // Results are proposals in the open review window until explicitly applied.
+    Settings.AutoSaveInterval := 0;
   end;
   if Assigned(FConfirmUsage) and not FConfirmUsage(Connection.Provider,
-    Connection.Model, Connection.OverridesChatGPTPlan) then Exit;
+    Connection.Model, Connection.OverridesChatGPTPlan, WorkItems.Count) then Exit;
   if MaxParallel <= 0 then MaxParallel := Settings.MaxParallel;
   if Assigned(FContext) then FContext.CancelCurrentBatch;
   MarkPendingNodes(WorkItems);

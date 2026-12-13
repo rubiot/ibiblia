@@ -390,6 +390,8 @@ type
     procedure UpdateTree(id: string);
   public
     procedure OnAIBatchClick(Sender: TObject);
+    procedure FindChangedBatchVerses(OriginalData: TAIProcessingBatch;
+      OriginalTokenizer: Integer; Changed: TStrings);
     procedure OnAICancelClick(Sender: TObject);
     constructor Create; overload;
     constructor Create(paineis: array of TScrollbox; navegador: TTreeView; rsituacao: TComboBox; rcomentarios: TControl); overload;
@@ -655,6 +657,8 @@ resourcestring
   STranslationExampleRequiresText = 'Translation examples require translated text in the destination verse.';
   SCancelAIProcessing = 'Cancel AI processing';
   SConfirmChatGPT = 'Send this verse, examples and instructions to OpenAI using your ChatGPT plan or credits?';
+  SConfirmPlanBatch = 'Send %d verses, examples and instructions to OpenAI using your ChatGPT plan or credits? Verses are sent one at a time. Keep the review window open to resume a paused batch.';
+  SConfirmResumeUsage = 'Your last attempt reached a ChatGPT usage limit. Do you want to try using this account again?';
   SConfirmChatGPTOverride = 'This flow uses an API key instead of the ChatGPT plan. API charges may apply. Continue?';
   SConfirmApplyAIToBook = 'Are you sure you want to apply the AI flow to the entire book %s?';
   SConfirmApplyAIToChapter = 'Are you sure you want to apply the AI flow to chapter %s?';
@@ -2279,16 +2283,53 @@ begin
   end;
 end;
 
-function ConfirmAIUsage(const Provider, Model: string; OverridesPlan: Boolean): Boolean;
-var Prompt: string;
+function ConfirmAIUsage(const Provider, Model: string; OverridesPlan: Boolean;
+  VerseCount: Integer): Boolean;
+var Prompt: string; ResumePlan: Boolean;
 begin
+  ResumePlan := False;
   if UsesChatGPTPlan(Provider) then
-    Prompt := SConfirmChatGPT + LineEnding + ChatGPTAccount
+  begin
+    if VerseCount = 1 then Prompt := SConfirmChatGPT
+    else Prompt := Format(SConfirmPlanBatch,[VerseCount]);
+    ResumePlan := ChatGPTUsagePaused;
+    if ResumePlan then Prompt := SConfirmResumeUsage + LineEnding + LineEnding + Prompt;
+    Prompt := Prompt + LineEnding + ChatGPTAccount;
+  end
   else if OverridesPlan then
     Prompt := SConfirmChatGPTOverride
   else Exit(True);
   Result := MessageDlg(SConfirmation, Prompt + LineEnding + Provider + ' / ' + Model,
     mtConfirmation, [mbYes, mbNo], 0) = mrYes;
+  if Result and ResumePlan then ResumeChatGPTUsage;
+end;
+
+procedure TProject.FindChangedBatchVerses(OriginalData: TAIProcessingBatch;
+  OriginalTokenizer: Integer; Changed: TStrings);
+var I, CurrentTokenizer: Integer; Ref, Saved: string; Events: Boolean; Data: TVerseData;
+begin
+  // Compare with the project's working dataset, including unsaved changes.
+  // Avoid navigation callbacks, which can write back the visible verse.
+  Saved := FVerseRepository.CurrentReferenceID;
+  Events := ScrollEventsEnabled;
+  CurrentTokenizer := TokenizerVersion;
+  ScrollEventsEnabled := False;
+  try
+    for I := 0 to OriginalData.Count - 1 do
+    begin
+      Ref := OriginalData.Reference[I];
+      if (CurrentTokenizer <> OriginalTokenizer) or
+         not FVerseRepository.TryReadVerseData(Ref,Ref,Data) or
+         not OriginalData.MatchesInput(I,Data) then Changed.Add(IntToStr(I));
+    end;
+  finally
+    try
+      if FVerseRepository.CurrentReferenceID <> Saved then
+        FVerseRepository.ReadVerseData(Saved,Saved);
+    finally
+      ScrollEventsEnabled := Events;
+    end;
+  end;
 end;
 
 procedure TProject.OnAIBatchClick(Sender: TObject);
@@ -2427,7 +2468,8 @@ begin
     // Use global form instance instead of creating new one
     if Assigned(FrmAIProcessing) then
     begin
-      if FrmAIProcessing.StartProcessing(FAIManager, flow, list, previewOptions, @ApplyAcceptedBatch) then
+      if FrmAIProcessing.StartProcessing(FAIManager, flow, list, previewOptions,
+        @ApplyAcceptedBatch, @FindChangedBatchVerses) then
       begin
         FAIManager.StartBatch(flow, list);
         if FrmAIProcessing.ShowModal = mrOK then
@@ -5583,7 +5625,7 @@ begin
     ShowMessage(SNoVerseToAssociate);
     Exit;
   end;
-  if not ConfirmAIUsage(Connection.Provider, Connection.Model, Connection.OverridesChatGPTPlan) then Exit;
+  if not ConfirmAIUsage(Connection.Provider, Connection.Model, Connection.OverridesChatGPTPlan, 1) then Exit;
   RequestedReference := ID;
   RequestedGeneration := FVerseLoadGeneration;
   RequestedSource := v.Text;

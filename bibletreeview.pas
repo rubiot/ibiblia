@@ -280,6 +280,7 @@ begin
   P := ScreenToClient(P);
   ht := GetHitTestInfoAt(P.X, P.Y);
   if (htOnStateIcon in ht) then begin // checkbox
+    if FAIStatesEnabled then Exit;
     node := GetNodeAt(P.X, P.Y);
     ToggleTreeViewCheckBoxes(node);
     if Assigned(FOnSelectionChanged) then
@@ -499,7 +500,7 @@ begin
   // Convert AI state icons back to checkboxes:
   // - Success (green) -> Checked (for user to review and optionally uncheck)
   // - Error (red) -> Unchecked (failed verses not applied by default)
-  // - Pending/Processing -> Checked (incomplete jobs marked for retry)
+  // - Pending/Processing -> Unchecked (no proposal to apply yet)
   AIDebugLog('[ClearAllAIStates] Converting AI states to checkboxes');
   nb := Items[0];
   while assigned(nb) do
@@ -515,11 +516,13 @@ begin
         else if nv.StateIndex = ImgIndexAIError then
           nv.StateIndex := ImgIndexUnchecked // Error -> unchecked (user can check to retry)
         else if (nv.StateIndex = ImgIndexAIPending) or (nv.StateIndex = ImgIndexAIProcessing) then
-          nv.StateIndex := ImgIndexChecked; // Incomplete -> checked
+          nv.StateIndex := ImgIndexUnchecked;
         nv := nv.GetNextSibling;
       end;
+      UpdateParentState(nc);
       nc := nc.GetNextSibling;
     end;
+    UpdateParentState(nb);
     nb := nb.GetNextSibling;
   end;
   FAIStatesEnabled := False; // Disable AI state mode

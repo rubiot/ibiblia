@@ -362,7 +362,7 @@ msgstr "Amós"
 #: bibletreeview.schapterfmt
 #, object-pascal-format
 msgid "Chapter %d"
-msgstr ""
+msgstr "Capítulo %d"
 
 #: bibletreeview.scolossians
 #, fuzzy
@@ -10756,7 +10756,7 @@ msgstr "O ChatGPT não retornou uma lista válida de modelos para esta conta."
 #: ai_chatgpt_http.slimit
 msgctxt "ai_chatgpt_http.slimit"
 msgid "ChatGPT usage limit reached. Select Manage usage in AI options."
-msgstr "Você atingiu um limite de uso do ChatGPT. Em Opções de IA, clique em Gerenciar uso."
+msgstr "Você atingiu um limite de uso do ChatGPT. Clique em Gerenciar uso."
 
 #: ai_chatgpt_http.sunavailable
 msgctxt "ai_chatgpt_http.sunavailable"
@@ -10900,13 +10900,13 @@ msgstr "Gerenciar uso"
 
 #: formllmoptions.rsplaninfo
 msgctxt "formllmoptions.rsplaninfo"
-msgid "One verse at a time. Verses, examples and instructions are sent to OpenAI and may use your ChatGPT plan or credits. Saved sessions renew automatically."
-msgstr "Um versículo por vez. Enviar versículos, exemplos e instruções à OpenAI pode consumir sua franquia ou seus créditos. As sessões salvas são renovadas automaticamente."
+msgid "Batches send one verse per request to OpenAI, including examples and instructions. This may use your plan or credits. Keep the review window open to resume."
+msgstr "Cada solicitação do lote envia à OpenAI um versículo, exemplos e instruções. Isso pode consumir sua franquia ou seus créditos. Mantenha a janela de revisão aberta para retomar o lote."
 
 #: formllmoptions.rsplanchoose
 msgctxt "formllmoptions.rsplanchoose"
-msgid "Choose a model from the account list. Chapters and model ranking are unavailable in this preview."
-msgstr "Escolha um modelo da conta. Esta prévia não permite processar capítulos nem comparar modelos."
+msgid "Choose a model from the account list. Model ranking is unavailable with the ChatGPT plan."
+msgstr "Escolha um modelo da lista da conta. O ranking de modelos não está disponível no plano do ChatGPT."
 
 #: formllmoptions.rsplansignedout
 msgctxt "formllmoptions.rsplansignedout"
@@ -10942,8 +10942,8 @@ msgstr "Conexão com o ChatGPT confirmada. Lista de modelos atualizada. Nenhum v
 
 #: formllmoptions.rsplanhint
 msgctxt "formllmoptions.rsplanhint"
-msgid "Choose a model above. Requests for one verse at a time use your ChatGPT plan or credits."
-msgstr "Escolha um modelo acima. Cada solicitação processa um versículo e usa seu plano ou seus créditos do ChatGPT."
+msgid "Choose a model above. Batches use your ChatGPT plan or credits, one verse per request."
+msgstr "Escolha um modelo acima. Os lotes usam seu plano ou seus créditos do ChatGPT, com um versículo por solicitação."
 
 #: formllmoptions.rsplanready
 msgctxt "formllmoptions.rsplanready"
@@ -10959,11 +10959,6 @@ msgstr "O Windows protege as sessões deste usuário. A troca de conta vale de i
 msgctxt "formllmoptions.rsplanfirst"
 msgid "To use your plan, authorize iBiblia in your browser. No API key is required."
 msgstr "Para usar seu plano, autorize o iBíblia no navegador. Não é preciso informar uma chave de API."
-
-#: ai_batch_orchestrator.splansingleverse
-msgctxt "ai_batch_orchestrator.splansingleverse"
-msgid "This ChatGPT preview processes one verse at a time. Select a single verse in the Bible tree."
-msgstr "Esta prévia do ChatGPT processa um versículo por vez. Selecione um único versículo na árvore da Bíblia."
 
 #: project.sconfirmchatgpt
 msgctxt "project.sconfirmchatgpt"
@@ -11086,3 +11081,245 @@ msgstr "As credenciais locais foram removidas. A OpenAI não confirmou o encerra
 msgctxt "formllmoptions.rsplanconfirm"
 msgid "Sign out of %s on this computer? Its saved session and model list will be removed. Other accounts will stay signed in."
 msgstr "Sair da conta %s neste computador? A sessão salva e a lista de modelos dessa conta serão removidas. As demais contas continuarão conectadas."
+
+#: form_ai_batch_api.sbatchapititle
+msgctxt "form_ai_batch_api.sbatchapititle"
+msgid "Continue with a paid API key"
+msgstr "Continuar com chave de API paga"
+
+#: form_ai_batch_api.sbatchapiremaining
+#, object-pascal-format
+msgctxt "form_ai_batch_api.sbatchapiremaining"
+msgid "Pending verses: %d"
+msgstr "Versículos pendentes: %d"
+
+#: form_ai_batch_api.sbatchapiscope
+msgctxt "form_ai_batch_api.sbatchapiscope"
+msgid "Only pending verses will be sent to the selected provider. Completed work and your default settings will stay unchanged."
+msgstr "Só os versículos pendentes serão enviados ao provedor escolhido. Os resultados já obtidos e as configurações padrão serão mantidos."
+
+#: form_ai_batch_api.sbatchapiprovider
+msgctxt "form_ai_batch_api.sbatchapiprovider"
+msgid "Provider with a saved API key"
+msgstr "Provedor com chave de API salva"
+
+#: form_ai_batch_api.sbatchapimodel
+msgctxt "form_ai_batch_api.sbatchapimodel"
+msgid "Model"
+msgstr "Modelo"
+
+#: form_ai_batch_api.sbatchapihint
+msgctxt "form_ai_batch_api.sbatchapihint"
+msgid "Choose a local suggestion or enter the exact model ID supplied by the provider."
+msgstr "Escolha uma sugestão da lista ou digite o ID exato do modelo informado pelo provedor."
+
+#: form_ai_batch_api.sbatchapimanual
+msgctxt "form_ai_batch_api.sbatchapimanual"
+msgid "Enter the exact model ID supplied by the provider."
+msgstr "Digite o ID exato do modelo informado pelo provedor."
+
+#: form_ai_batch_api.sbatchapinokey
+msgctxt "form_ai_batch_api.sbatchapinokey"
+msgid "No API key is configured on this computer. Add a key in AI options before continuing."
+msgstr "Nenhuma chave de API configurada neste computador. Adicione uma chave nas opções de IA antes de continuar."
+
+#: form_ai_batch_api.sbatchapiunavailable
+msgctxt "form_ai_batch_api.sbatchapiunavailable"
+msgid "The saved API key is unavailable. Check this provider in AI options."
+msgstr "A chave de API salva está indisponível. Verifique o provedor nas opções de IA."
+
+#: form_ai_batch_api.sbatchapiestimate
+#, object-pascal-format
+msgctxt "form_ai_batch_api.sbatchapiestimate"
+msgid "Estimated cost for the remaining verses: %s"
+msgstr "Custo estimado dos versículos pendentes: %s"
+
+#: form_ai_batch_api.sbatchapibasis
+#, object-pascal-format
+msgctxt "form_ai_batch_api.sbatchapibasis"
+msgid "Average per verse so far: %d input and %d output tokens. Actual charges may vary."
+msgstr "Cada versículo usou em média %d tokens de entrada e %d de saída. O custo real pode variar."
+
+#: form_ai_batch_api.sbatchapiunknown
+msgctxt "form_ai_batch_api.sbatchapiunknown"
+msgid "Cost estimate unavailable"
+msgstr "Estimativa de custo indisponível"
+
+#: form_ai_batch_api.sbatchapinoestimate
+msgctxt "form_ai_batch_api.sbatchapinoestimate"
+msgid "The price or token averages are unavailable. The provider may still charge for these requests."
+msgstr "O preço ou a média de tokens não está disponível. O provedor ainda pode cobrar por essas solicitações."
+
+#: form_ai_batch_api.sbatchapibilling
+msgctxt "form_ai_batch_api.sbatchapibilling"
+msgid "I authorize API charges for these pending verses outside my ChatGPT plan."
+msgstr "Autorizo a cobrança da API por estes versículos fora do meu plano do ChatGPT."
+
+#: form_ai_batch_api.sbatchapicontinue
+msgctxt "form_ai_batch_api.sbatchapicontinue"
+msgid "Continue with paid API"
+msgstr "Continuar com API paga"
+
+#: formaiprocessing.splanpaused
+#, object-pascal-format
+msgctxt "formaiprocessing.splanpaused"
+msgid "Plan usage paused. %d completed and %d pending."
+msgstr "Uso do plano pausado. %d concluídos e %d pendentes."
+
+#: formaiprocessing.splanmanage
+msgctxt "formaiprocessing.splanmanage"
+msgid "Manage usage"
+msgstr "Gerenciar uso"
+
+#: formaiprocessing.splanresume
+msgctxt "formaiprocessing.splanresume"
+msgid "Resume with ChatGPT"
+msgstr "Retomar com ChatGPT"
+
+#: formaiprocessing.splanapi
+msgctxt "formaiprocessing.splanapi"
+msgid "Continue with API key..."
+msgstr "Continuar com chave de API..."
+
+#: formaiprocessing.splansignin
+msgctxt "formaiprocessing.splansignin"
+msgid "Sign in again..."
+msgstr "Entrar novamente..."
+
+#: formaiprocessing.splancancellogin
+msgctxt "formaiprocessing.splancancellogin"
+msgid "Cancel sign-in"
+msgstr "Cancelar login"
+
+#: formaiprocessing.splanbrowser
+msgctxt "formaiprocessing.splanbrowser"
+msgid "Complete sign-in in your browser using the same ChatGPT account."
+msgstr "Conclua o login no navegador com a mesma conta do ChatGPT."
+
+#: formaiprocessing.splanauthorized
+msgctxt "formaiprocessing.splanauthorized"
+msgid "Signed in. Resume with ChatGPT when you are ready."
+msgstr "Login concluído. Quando quiser, clique em Retomar com ChatGPT."
+
+#: formaiprocessing.splandiscard
+msgctxt "formaiprocessing.splandiscard"
+msgid "Discard this batch, including all unapplied proposals and pending verses? You cannot resume it after closing this window."
+msgstr "Descartar este lote, incluindo todas as sugestões não aplicadas e os versículos pendentes? Ao fechar esta janela, você não poderá retomar o lote."
+
+#: formaiprocessing.splanfinish
+#, object-pascal-format
+msgctxt "formaiprocessing.splanfinish"
+msgid "Applying the accepted proposals will end this batch. The %d pending verses will not be processed."
+msgstr "Aplicar as sugestões aceitas encerrará este lote. Os %d versículos pendentes não serão processados."
+
+#: formaiprocessing.splaninterrupted
+msgctxt "formaiprocessing.splaninterrupted"
+msgid "The interrupted request may have used your plan or credits. Send that verse again and continue with the remaining verses?"
+msgstr "A solicitação interrompida pode ter consumido sua franquia ou seus créditos. Reenviar esse versículo e continuar com os demais?"
+
+#: formaiprocessing.splanchanged
+#, object-pascal-format
+msgctxt "formaiprocessing.splanchanged"
+msgid "%d verses changed in the project. Their previous proposals cannot be applied. Review the changes in a new batch."
+msgstr "%d versículos mudaram no projeto. As sugestões anteriores para esses versículos não podem ser aplicadas. Revise as alterações em um novo lote."
+
+#: formaiprocessing.splanstale
+msgctxt "formaiprocessing.splanstale"
+msgid "The verse or its syntagm boundaries changed. Review this verse in a new batch."
+msgstr "O versículo ou a divisão em sintagmas mudou. Revise este versículo em um novo lote."
+
+#: formaiprocessing.splannopending
+msgctxt "formaiprocessing.splannopending"
+msgid "All pending verses changed. Review the available proposals or discard the batch."
+msgstr "Todos os versículos pendentes mudaram. Revise as sugestões disponíveis ou descarte o lote."
+
+#: formaiprocessing.splansplit
+#, object-pascal-format
+msgctxt "formaiprocessing.splansplit"
+msgid "Reported tokens · ChatGPT: %s    |    API: %s    |    Estimated API cost: %s"
+msgstr "Tokens informados · ChatGPT: %s    |    API: %s    |    Custo estimado da API: %s"
+
+#: formaiprocessing.splanunknown
+msgctxt "formaiprocessing.splanunknown"
+msgid "unavailable"
+msgstr "indisponível"
+
+#: formaiprocessing.splanorigin
+#, object-pascal-format
+msgctxt "formaiprocessing.splanorigin"
+msgid "ChatGPT plan · %s"
+msgstr "Plano do ChatGPT · %s"
+
+#: formaiprocessing.splanapiorigin
+#, object-pascal-format
+msgctxt "formaiprocessing.splanapiorigin"
+msgid "API · %s · %s"
+msgstr "API · %s · %s"
+
+#: ai_processing_manager.sresumeunavailable
+msgctxt "ai_processing_manager.sresumeunavailable"
+msgid "The batch is not ready to resume."
+msgstr "O lote ainda não pode ser retomado."
+
+#: ai_processing_manager.sresumeaccount
+msgctxt "ai_processing_manager.sresumeaccount"
+msgid "Sign in with the same ChatGPT account and workspace to resume this batch."
+msgstr "Use a mesma conta e o mesmo espaço de trabalho do ChatGPT para retomar este lote."
+
+#: ai_processing_manager.sresumeapi
+msgctxt "ai_processing_manager.sresumeapi"
+msgid "Choose a valid API connection to continue this batch."
+msgstr "Escolha uma conexão de API válida para continuar este lote."
+
+#: ai_processing_manager.sresumeoutdated
+msgctxt "ai_processing_manager.sresumeoutdated"
+msgid "The verse or its associations changed. Review it separately."
+msgstr "O versículo ou suas associações mudaram. Revise o versículo separadamente."
+
+#: ai_processing_manager.splaninterrupted
+msgctxt "ai_processing_manager.splaninterrupted"
+msgid "The ChatGPT request was interrupted. It may have used your plan."
+msgstr "A solicitação ao ChatGPT foi interrompida e pode ter consumido parte da sua franquia."
+
+#: ai_chatgpt_http.sinterrupted
+msgctxt "ai_chatgpt_http.sinterrupted"
+msgid "The ChatGPT response was interrupted. This request may have used your plan or credits."
+msgstr "A resposta do ChatGPT foi interrompida. A solicitação pode ter consumido sua franquia ou seus créditos."
+
+#: project.sconfirmplanbatch
+#, object-pascal-format
+msgctxt "project.sconfirmplanbatch"
+msgid "Send %d verses, examples and instructions to OpenAI using your ChatGPT plan or credits? Verses are sent one at a time. Keep the review window open to resume a paused batch."
+msgstr "Enviar %d versículos, os exemplos e as instruções à OpenAI usando seu plano ou seus créditos do ChatGPT? Os versículos serão enviados um por vez. Mantenha a janela de revisão aberta para poder retomar o lote em caso de pausa."
+
+#: project.sconfirmresumeusage
+msgctxt "project.sconfirmresumeusage"
+msgid "Your last attempt reached a ChatGPT usage limit. Do you want to try using this account again?"
+msgstr "A última tentativa atingiu um limite de uso do ChatGPT. Deseja tentar novamente com esta conta?"
+
+#: formaiprocessing.splanpause
+msgctxt "formaiprocessing.splanpause"
+msgid "Pause"
+msgstr "Pausar"
+
+#: formaiprocessing.splanpausing
+msgctxt "formaiprocessing.splanpausing"
+msgid "Waiting for the current request to finish before pausing..."
+msgstr "Aguardando o fim da solicitação atual para pausar..."
+
+#: formaiprocessing.splanpausedhint
+msgctxt "formaiprocessing.splanpausedhint"
+msgid "You can review the completed verses now. Keep this window open to resume the batch."
+msgstr "Você já pode revisar os versículos concluídos. Mantenha esta janela aberta para retomar o lote."
+
+#: formaiprocessing.splanapiretry
+#, object-pascal-format
+msgctxt "formaiprocessing.splanapiretry"
+msgid "Retry %d failed verses using the paid API? This may incur additional charges."
+msgstr "Tentar novamente os %d versículos com falha usando a API paga? Isso pode gerar novas cobranças."
+
+#: formaiprocessing.splanreported
+#, object-pascal-format
+msgctxt "formaiprocessing.splanreported"
+msgid "Tokens reported by ChatGPT: %s"
+msgstr "Tokens informados pelo ChatGPT: %s"

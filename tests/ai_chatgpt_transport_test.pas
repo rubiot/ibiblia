@@ -21,6 +21,11 @@ type
     procedure InterruptedStreamNeverProducesAnAnswer;
     procedure MalformedAndIncompleteTerminalEventsCannotBeApplied;
     procedure FailedStreamReportsQuotaWithoutLeakingDiagnostics;
+    procedure LimitIsDistinctFromRateAndServiceErrors;
+    procedure AdmissionErrorsAreNotTransient;
+    procedure NeverExposeUntrustedCodesOrHeaderValues;
+    procedure OnlyUnsentRequestsMayBeRetriedAfterConnectionLoss;
+    procedure StreamSeparatesPlanErrorsFromIncompleteOutput;
   end;
 
 implementation
@@ -236,11 +241,165 @@ begin
         Error+'","message":"secret"}}}'#10#10);
       Fail('Expected a quota failure');
     except
-      on E: EChatGPTRequestError do AssertEquals(Expected,E.Message);
+      on E: EChatGPTRequestError do
+      begin
+        AssertEquals(Expected,E.Message);
+        AssertEquals(Ord(cfLimit),Ord(E.Kind));
+        AssertEquals(200,E.Status);
+        AssertEquals(Error,E.Code);
+      end;
     end;
+    try
+      Stream.Feed('data: {"type":"response.completed","response":{"status":"completed",'+
+        '"output":[{"type":"message","content":[{"type":"output_text","text":"secret"}]}]}}'#10#10);
+      Fail('Stream accepted data after failure');
+    except on E: EChatGPTRequestError do ; end;
+    try
+      Stream.TakeCompleted.Free;
+      Fail('Stream produced a suggestion after failure');
+    except on E: EChatGPTRequestError do ; end;
   finally
     Stream.Free;
   end;
+end;
+
+procedure CheckHTTPFailure(const Body, Code: string; Status: Integer; Kind: TChatGPTFailureKind);
+const ID = 'req_123-test';
+begin
+  try
+    RaiseChatGPTHTTPFailure(Body,Status,ID);
+    TAssert.Fail('Failure was not reported');
+  except
+    on E: EChatGPTRequestError do
+    begin
+      TAssert.AssertEquals(Status,E.Status);
+      TAssert.AssertEquals(Ord(Kind),Ord(E.Kind));
+      TAssert.AssertEquals(Code,E.Code);
+      TAssert.AssertEquals(ID,E.RequestID);
+      TAssert.AssertTrue(Pos('secret',E.Message) = 0);
+    end;
+  end;
+end;
+
+procedure TChatGPTTransportTests.LimitIsDistinctFromRateAndServiceErrors;
+const
+  Limit = 'subscription_sharing_usage_limit_exceeded';
+  Unavailable = 'subscription_sharing_usage_unavailable';
+begin
+  CheckHTTPFailure('{"error":{"message":"secret","code":"'+Limit+'"}}',Limit,429,cfLimit);
+  CheckHTTPFailure('{"detail":"'+Limit+' secret"}','',429,cfTransient);
+  CheckHTTPFailure('{"error":{"code":"rate_limit_exceeded"}}','rate_limit_exceeded',429,cfTransient);
+  CheckHTTPFailure('{"error":{"code":"'+Unavailable+'"}}',Unavailable,503,cfTransient);
+  CheckHTTPFailure('secret','',503,cfTransient);
+  CheckHTTPFailure('secret','',502,cfInterrupted);
+  CheckHTTPFailure('secret','',504,cfInterrupted);
+end;
+
+procedure TChatGPTTransportTests.AdmissionErrorsAreNotTransient;
+const
+  Session = 'subscription_sharing_invalid_user';
+  Ineligible = 'subscription_sharing_user_not_eligible';
+  Capability = 'subscription_sharing_unsupported_capability';
+begin
+  CheckHTTPFailure('{"detail":"secret"}','',401,cfSignIn);
+  CheckHTTPFailure('{"error":{"code":"'+Session+'"}}',Session,401,cfSignIn);
+  CheckHTTPFailure('{"detail":"secret"}','',403,cfUnsupported);
+  CheckHTTPFailure('{"error":{"code":"'+Ineligible+'"}}',Ineligible,403,cfUnsupported);
+  CheckHTTPFailure('{"error":{"code":"'+Capability+'","param":"secret"}}',Capability,400,cfUnsupported);
+  CheckHTTPFailure('{"detail":"secret"}','',400,cfUnsupported);
+end;
+
+procedure TChatGPTTransportTests.NeverExposeUntrustedCodesOrHeaderValues;
+var ID: string;
+begin
+  for ID in ['Bearer secret','req_1'#13#10'secret','req_a/secret','req_sk-secret',
+             'req_' + StringOfChar('x',130)] do
+  begin
+    try
+      RaiseChatGPTHTTPFailure('{"error":{"code":"secret","message":"secret"}}',400,ID);
+      Fail('Failure was not reported');
+    except
+      on E: EChatGPTRequestError do
+      begin
+        AssertEquals('',E.RequestID);
+        AssertEquals('',E.Code);
+        AssertTrue(Pos('secret',E.Message) = 0);
+      end;
+    end;
+  end;
+end;
+
+procedure TChatGPTTransportTests.OnlyUnsentRequestsMayBeRetriedAfterConnectionLoss;
+var Sent: Boolean;
+begin
+  for Sent := False to True do
+    try
+      RaiseChatGPTConnectionFailure(Sent);
+      Fail('Connection loss was not reported');
+    except
+      on E: EChatGPTRequestError do
+      begin
+        if Sent then AssertTrue(E.Kind = cfInterrupted)
+        else AssertTrue(E.Kind = cfTransient);
+        AssertEquals(0,E.Status);
+      end;
+    end;
+  try
+    RaiseChatGPTConnectionFailure(True,200,'req_x1');
+    Fail('Disconnection after headers was ignored');
+  except
+    on E: EChatGPTRequestError do
+    begin
+      AssertTrue(E.Kind = cfInterrupted);
+      AssertEquals(200,E.Status);
+      AssertEquals('req_x1',E.RequestID);
+    end;
+  end;
+end;
+
+procedure TChatGPTTransportTests.StreamSeparatesPlanErrorsFromIncompleteOutput;
+  procedure CheckStream(const Event, Code: string; Kind: TChatGPTFailureKind);
+  var Stream: TChatGPTResponseStream;
+  begin
+    Stream := TChatGPTResponseStream.Create;
+    try
+      try
+        Stream.Feed(Delta + 'data: ' + Event + #10#10);
+        Stream.TakeCompleted.Free;
+        Fail('Unexpected complete suggestion');
+      except
+        on E: EChatGPTRequestError do
+        begin
+          AssertEquals(Ord(Kind),Ord(E.Kind));
+          AssertEquals(Code,E.Code);
+          AssertEquals(200,E.Status);
+          AssertTrue(Pos('partial',E.Message) = 0);
+          AssertTrue(Pos('secret',E.Message) = 0);
+          AssertEquals('',E.RequestID);
+        end;
+      end;
+      try
+        Stream.Feed(Delta);
+        Fail('The decoder accepted data after a terminal failure or end of stream');
+      except on E: EChatGPTRequestError do ; end;
+    finally
+      Stream.Free;
+    end;
+  end;
+begin
+  CheckStream('{"type":"error","code":"subscription_sharing_user_unavailable"}',
+    'subscription_sharing_user_unavailable',cfTransient);
+  CheckStream('{"type":"response.failed","response":{"error":{"code":"subscription_sharing_invalid_user"}}}',
+    'subscription_sharing_invalid_user',cfSignIn);
+  CheckStream('{"type":"error","error":{"code":"subscription_sharing_route_not_supported"}}',
+    'subscription_sharing_route_not_supported',cfUnsupported);
+  CheckStream('{"type":"error","code":"secret","request_id":"req_secret"}','',cfInterrupted);
+  CheckStream('{"type":"response.incomplete"}','',cfInterrupted);
+  CheckStream('{"type":"response.cancelled"}','',cfInterrupted);
+  CheckStream('{"type":"response.completed","response":{"status":"completed","output":[]}}','',cfInterrupted);
+  CheckStream('{"type":"response.completed","response":{"status":"completed","output":['+EmptyMessage+']}}','',cfInterrupted);
+  CheckStream('{"type":"response.output_text.delta","delta":"partial"}','',cfInterrupted);
+  CheckStream('{secret','',cfInterrupted);
 end;
 
 initialization

@@ -7,10 +7,14 @@ interface
 uses
   ui_style, Classes, SysUtils, StrUtils, Forms, Controls, Graphics, Dialogs, StdCtrls,
   ComCtrls, ExtCtrls, BibleTreeView, Verse, CommentsView,
-  ai_processing_manager, ai_flows, ai_processing_batch, ai_batch_work_item;
+  ai_processing_manager, ai_flows, ai_processing_batch, ai_batch_work_item,
+  ai_options_worker;
 
 type
-  TAIProcessingStatus = (apsIdle, apsRunning, apsCancelling, apsCompleted, apsCancelled);
+  TAIProcessingStatus = (apsIdle, apsRunning, apsPaused, apsCancelling, apsCompleted, apsCancelled);
+
+  TFindChangedBatchVerses = procedure(OriginalData: TAIProcessingBatch;
+    OriginalTokenizer: Integer; Changed: TStrings) of object;
 
   TAIProcessingApplyBatchFunc = function(Batch, OriginalData: TAIProcessingBatch;
     SelectedIndexes: TAIBatchIndexList): Integer of object;
@@ -28,6 +32,7 @@ type
 
   TFrmAIProcessing = class(TForm)
     BtnCancel: TButton;
+    BtnManageUsage, BtnPausePlan, BtnResumePlan, BtnContinueAPI: TButton;
     BtnApply: TButton;
     BtnClose: TButton;
     BtnDeselectAll: TButton;
@@ -63,12 +68,17 @@ type
     procedure FormShow(Sender: TObject);
     procedure TabControlPreviewChange(Sender: TObject);
     procedure TimerUpdateTimer(Sender: TObject);
+    procedure PlanAction(Sender: TObject);
   private
     FBibleTreeView: TBibleTreeView;
     FBatch: TAIProcessingBatch;
     FManager: TAIProcessingManager;
     FFlow: IAIVerseFlow;
     FApplyAcceptedBatch: TAIProcessingApplyBatchFunc;
+    FFindChanges: TFindChangedBatchVerses;
+    FLoginTask: IAIOptionsTask;
+    FReauthorized, FUsingAPI, FPauseRequested: Boolean;
+    FReceived: array of Boolean;
     FPreviewOptions: TAIProcessingPreviewOptions;
     FIndex: integer;
     FSrcVerse: TVerse;
@@ -77,6 +87,7 @@ type
     FStatus: TAIProcessingStatus;
     FOriginalData: TAIProcessingBatch; // Store original project data for comparison
     FLastTotalTokens: Int64;
+    FPanelTexts: TPanel;
     FPanelReview: TPanel;
     FPanelReviewButtons: TPanel;
     FLabelReviewSummary: TLabel;
@@ -99,6 +110,7 @@ type
     procedure OnVerseChange(index: integer);
       procedure EnsureVersesCreated;
     procedure CreateReviewControls;
+    procedure SizePreviewTexts(Sender: TObject);
     procedure CreateCommentsReviewControls;
     procedure ApplyLocalizedCaptions;
     procedure LoadControlsFromBatch;
@@ -110,6 +122,11 @@ type
     procedure UpdateApplySummary;
     procedure UpdateTreeNodeStates;
     procedure PumpProcessing;
+    procedure UpdatePauseControls;
+    procedure PollLogin;
+    function CheckChanges: Integer;
+    procedure ResumePending(WithAPI: Boolean);
+    procedure EndPausedReview;
     procedure OnJobStateChanged(Sender: TObject; JobIndex: Integer; NewState: TAIJobState; ErrorMsg: string);
     procedure OnJobCompletedEvent(Sender: TObject; JobIndex: Integer; Result: TAIFlowResult);
     procedure OnTreeSelectionChanged(Sender: TObject);
@@ -131,6 +148,7 @@ type
     function FlowDisplayName(const Flow: IAIVerseFlow): string;
     function BuildSelectedIndexes: TAIBatchIndexList;
     function CountFailedVerses: Integer;
+    function CanRetryVerse(Index: Integer): Boolean;
     function BuildApplySummary(out SelectedVerseCount, AcceptedVerseCount,
       AcceptedChangeCount, FailedCount: Integer): string;
   public
@@ -138,7 +156,8 @@ type
     function StartProcessing(Manager: TAIProcessingManager; Flow: IAIVerseFlow; 
                              WorkItems: TAIBatchWorkItemList;
                              const PreviewOptions: TAIProcessingPreviewOptions;
-                             ApplyAcceptedBatch: TAIProcessingApplyBatchFunc): boolean;
+                             ApplyAcceptedBatch: TAIProcessingApplyBatchFunc;
+                             FindChanges: TFindChangedBatchVerses = nil): boolean;
     procedure Apply;
     procedure RequestCancellation(Manager: TAIProcessingManager = nil);
     procedure DetachManager(Manager: TAIProcessingManager);
@@ -222,7 +241,10 @@ implementation
 
 {$R *.lfm}
 
-uses ai_debug, FormAssociationBatch;
+uses ai_debug, FormAssociationBatch, LCLIntf, ai_chatgpt_http, ai_effective_settings,
+  ai_chatgpt_session, ai_providers, form_ai_batch_api;
+
+{$I formaiprocessing_plan.inc}
 
 { TFrmAIProcessing }
 
@@ -262,14 +284,31 @@ begin
   FBibleTreeView.OnVerseChange := @OnVerseChange;
   FBibleTreeView.OnSelectionChanged := @OnTreeSelectionChanged;
 
-  ScrollBoxSrcText.Constraints.MinHeight := 80;
-  ScrollBoxDstText.Constraints.MinHeight := 80;
-  MemoComments.Constraints.MinHeight := 45;
+  // Keep the adjustable text panes inside the space left by the review controls.
+  FPanelTexts := TPanel.Create(Self);
+  FPanelTexts.Parent := TabControlPreview;
+  FPanelTexts.BevelOuter := bvNone;
+  FPanelTexts.Align := alClient;
+  FPanelTexts.DisableAlign;
+  try
+    ScrollBoxSrcText.Parent := FPanelTexts;
+    Splitter1.Parent := FPanelTexts;
+    ScrollBoxDstText.Parent := FPanelTexts;
+    Splitter2.Parent := FPanelTexts;
+    MemoComments.Visible := False;
+    ScrollBoxSrcText.Constraints.MinHeight := 48;
+    ScrollBoxDstText.Constraints.MinHeight := 48;
+  finally
+    FPanelTexts.EnableAlign;
+  end;
 
   // Do not create TVerse here; create them in FormShow with the project
 
   FActualCommentsMemo := TCommentsView.Create(Self);
   FActualCommentsMemo.ReadOnly := True;
+  FActualCommentsMemo.Parent := FPanelTexts;
+  FActualCommentsMemo.Align := alClient;
+  FPanelTexts.OnResize := @SizePreviewTexts;
 
   CreateReviewControls;
   ApplyLocalizedCaptions;
@@ -283,6 +322,21 @@ begin
   BtnClose.Left := PanelBottom.ClientWidth - BtnClose.Width - 16;
   BtnApply.Left := BtnClose.Left - BtnApply.Width - 8;
   BtnApply.ModalResult := mrNone;
+end;
+
+procedure TFrmAIProcessing.SizePreviewTexts(Sender: TObject);
+var Space, TextHeight: Integer;
+begin
+  if (csDestroying in ComponentState) or (FPanelTexts.ClientHeight <= 0) then Exit;
+  Space := FPanelTexts.ClientHeight - Splitter1.Height - Splitter2.Height;
+  TextHeight := Space * 42 div 100;
+  FPanelTexts.DisableAlign;
+  try
+    ScrollBoxSrcText.Height := TextHeight;
+    ScrollBoxDstText.Height := TextHeight;
+  finally
+    FPanelTexts.EnableAlign;
+  end;
 end;
 
 procedure TFrmAIProcessing.BtnSelectAllClick(Sender: TObject);
@@ -445,6 +499,10 @@ end;
 
 procedure TFrmAIProcessing.ApplyLocalizedCaptions;
 begin
+  BtnManageUsage.Caption := SPlanManage;
+  BtnPausePlan.Caption := SPlanPause;
+  BtnResumePlan.Caption := SPlanResume;
+  BtnContinueAPI.Caption := SPlanAPI;
   Caption := SAIProcessingTitle;
   GroupBoxVerses.Caption := SAIReviewGroupCaption;
   BtnSelectAll.Caption := SAIReviewSelectAll;
@@ -492,6 +550,7 @@ begin
   if Assigned(Manager) and (Manager <> FManager) then Exit;
   FStatus := apsCancelling;
   FManager.CancelAll;
+  UpdatePauseControls;
   BtnCancel.Enabled := False;
   BtnApply.Enabled := False;
   BtnClose.Enabled := False;
@@ -510,6 +569,27 @@ end;
 
 procedure TFrmAIProcessing.FormCloseQuery(Sender: TObject; var CanClose: Boolean);
 begin
+  if FStatus = apsPaused then
+  begin
+    CanClose := False;
+    if Assigned(FLoginTask) then
+    begin
+      if not FLoginTask.Cancel then Exit;
+      FLoginTask := nil;
+      TimerUpdate.Enabled := False;
+      UpdatePauseControls;
+      UpdateProgress;
+      UpdateReviewButtons;
+    end;
+    if MessageDlg(SConfirmation,SPlanDiscard,mtWarning,[mbYes,mbNo],0) <> mrYes then
+    begin
+      ModalResult := mrNone;
+      Exit;
+    end;
+    EndPausedReview;
+    CanClose := FManager.IsStopped;
+    Exit;
+  end;
   CanClose := not Assigned(FManager) or FManager.IsStopped;
   if not CanClose then
   begin
@@ -526,6 +606,10 @@ end;
 procedure TFrmAIProcessing.DetachManager(Manager: TAIProcessingManager);
 begin
   if FManager <> Manager then Exit;
+  if Assigned(FLoginTask) then FLoginTask.Cancel;
+  FLoginTask := nil;
+  FFindChanges := nil;
+  FStatus := apsIdle;
   TimerUpdate.Enabled := False;
   if Assigned(FManager) then
   begin
@@ -542,11 +626,13 @@ var
   selectedVerseCount, acceptedVerseCount, acceptedChangeCount, failedCount: Integer;
   msg: string;
 begin
-  if not Assigned(FManager) or not FManager.IsStopped then
+  if not Assigned(FManager) or Assigned(FLoginTask) or
+    ((FStatus <> apsPaused) and not FManager.IsStopped) then
   begin
     ModalResult := mrNone;
     Exit;
   end;
+  if CheckChanges > 0 then Exit;
   msg := BuildApplySummary(selectedVerseCount, acceptedVerseCount,
     acceptedChangeCount, failedCount);
   if acceptedVerseCount = 0 then
@@ -562,6 +648,8 @@ begin
     msg := msg + LineEnding + Format(SAIReviewFailedWarningFmt, [failedCount]);
   if FPreviewOptions.AssociationMode = abmRedo then
     msg := msg + LineEnding + LineEnding + SRedoAllWarning;
+  if FStatus = apsPaused then
+    msg := msg + LineEnding + LineEnding + Format(SPlanFinish,[FManager.PendingJobs]);
   msg := msg + LineEnding + LineEnding + SAIReviewApplyQuestion;
 
   if MessageDlg(SConfirmation, msg, mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
@@ -570,6 +658,8 @@ begin
     Exit;
   end;
 
+  if CheckChanges > 0 then Exit;
+  if FStatus = apsPaused then EndPausedReview;
   ModalResult := mrOK;
 end;
 
@@ -580,6 +670,7 @@ end;
 
 procedure TFrmAIProcessing.FormDestroy(Sender: TObject);
 begin
+  FPanelTexts.OnResize := nil;
   if Assigned(FManager) then
     FManager.CancelAll;
   DetachManager(FManager);
@@ -596,19 +687,7 @@ end;
 
 procedure TFrmAIProcessing.FormShow(Sender: TObject);
 begin
-  // Setup MemoComments replacement (now that form is fully created)
-  if Assigned(MemoComments) then
-  begin
-    FActualCommentsMemo.Parent := MemoComments.Parent;
-    FActualCommentsMemo.Align := MemoComments.Align;
-    FActualCommentsMemo.TabOrder := MemoComments.TabOrder;
-    FActualCommentsMemo.Left := MemoComments.Left;
-    FActualCommentsMemo.Top := MemoComments.Top;
-    FActualCommentsMemo.Width := MemoComments.Width;
-    FActualCommentsMemo.Height := MemoComments.Height;
-    MemoComments.Visible := False;
-  end;
-
+  SizePreviewTexts(nil);
   EnsureVersesCreated;
   
   FActualCommentsMemo.FontName := 'default';
@@ -633,6 +712,11 @@ end;
 
 procedure TFrmAIProcessing.TimerUpdateTimer(Sender: TObject);
 begin
+  if Assigned(FLoginTask) then
+  begin
+    PollLogin;
+    Exit;
+  end;
   PumpProcessing;
 end;
 
@@ -674,13 +758,26 @@ end;
 
 procedure TFrmAIProcessing.BtnRetryErrorsClick(Sender: TObject);
 var
-  Retried: Integer;
+  Retried, I: Integer;
+  Eligible: TStringList;
 begin
   if not Assigned(FManager) then
     Exit;
 
-  if not FManager.IsStopped then Exit;
-  Retried := FManager.RetryFailedJobs;
+  if not FManager.IsStopped or (FStatus = apsPaused) then Exit;
+  if CheckChanges > 0 then Exit;
+  Eligible := TStringList.Create;
+  try
+    for I := 0 to FBatch.Count-1 do
+      if CanRetryVerse(I) then Eligible.Add(IntToStr(I));
+    if FUsingAPI and (Eligible.Count > 0) and
+       (MessageDlg(SConfirmation,Format(SPlanAPIRetry,[Eligible.Count]),
+         mtWarning,[mbYes,mbNo],0) <> mrYes) then Exit;
+    if Eligible.Count = 0 then Retried := 0
+    else Retried := FManager.RetryFailedJobs(Eligible);
+  finally
+    Eligible.Free;
+  end;
   if Retried = 0 then
   begin
     MessageDlg(SConfirmation, SAIReviewNoFailedVerses, mtInformation, [mbOK], 0);
@@ -688,6 +785,8 @@ begin
   end;
 
   FStatus := apsRunning;
+  FPauseRequested := False;
+  UpdatePauseControls;
   TimerUpdate.Enabled := True;
   BtnCancel.Enabled := True;
   BtnApply.Enabled := False;
@@ -729,7 +828,8 @@ begin
     Exit;
 
   for I := 0 to FBatch.Count - 1 do
-    if FBibleTreeView.IsVerseChecked(I) then
+    if FBatch.IsOutdated(I) then Continue
+    else if FBibleTreeView.IsVerseChecked(I) then
       FBatch.AcceptVerseProposal(FOriginalData, I)
     else
       FBatch.RejectVerseProposal(I);
@@ -756,8 +856,8 @@ begin
     FPanelReview.Height := UIScale(Self, 176)
   else if FCommentsExpanded then
   begin
-    FPanelCommentsReview.Height := UIScale(Self, 240);
-    FPanelReview.Height := UIScale(Self, 416);
+    FPanelReview.Height := UIScale(Self, 376);
+    FPanelCommentsReview.Height := UIScale(Self, 200);
   end
   else
   begin
@@ -869,6 +969,13 @@ begin
     if Assigned(TreeIndexes) then
       TreeIndexes.Free;
   end;
+end;
+
+function TFrmAIProcessing.CanRetryVerse(Index: Integer): Boolean;
+begin
+  Result := (FBatch.ProcessingState[Index] = 'error') and not FBatch.IsOutdated(Index);
+  if Result and FUsingAPI then
+    Result := not UsesChatGPTPlan(FManager.JobUsage(Index).Provider);
 end;
 
 function TFrmAIProcessing.CountFailedVerses: Integer;
@@ -1002,6 +1109,8 @@ begin
   ProgressBar1.Position := processed;
   
   case FStatus of
+    apsPaused:
+      LabelProgress.Caption := Format(SPlanPaused,[completed,FManager.PendingJobs]);
     apsRunning:
       LabelProgress.Caption := Format(SAIProcessingInProgress, [processed, total, percent]);
     apsCompleted:
@@ -1012,8 +1121,23 @@ begin
       LabelProgress.Caption := SAIProcessingCancelled;
   end;
   
-  if FStatus = apsRunning then
+  if FStatus = apsPaused then
   begin
+    if Assigned(FLoginTask) then LabelETA.Caption := SPlanBrowser
+    else if FReauthorized then LabelETA.Caption := SPlanAuthorized
+    else if FManager.PauseKind = cfManual then LabelETA.Caption := SPlanPausedHint
+    else LabelETA.Caption := FManager.PauseMessage;
+    SetControlHint(LabelETA,LabelETA.Caption);
+    LabelETA.Visible := True;
+  end
+  else if (FStatus = apsRunning) and FPauseRequested then
+  begin
+    LabelETA.Caption := SPlanPausing;
+    LabelETA.Visible := True;
+  end
+  else if FStatus = apsRunning then
+  begin
+    LabelETA.ShowHint := False;
     if (total > 0) and not FManager.IsIdle then
     begin
       LabelETA.Caption := Format(SEstimatedTimeRemaining, [FManager.GetETAFormatted]);
@@ -1034,6 +1158,13 @@ var
   promptTokens, completionTokens, totalTokens: Int64;
   processed: Integer;
   lastIncrement: Int64;
+  USD: Double;
+  Cost: string;
+
+  function Reported(Tokens: Int64): string;
+  begin
+    if Tokens > 0 then Result := IntToStr(Tokens) else Result := SPlanUnknown;
+  end;
 begin
   if not Assigned(LabelTokens) then Exit;
 
@@ -1043,6 +1174,19 @@ begin
     Exit;
   end;
 
+  if FUsingAPI then
+  begin
+    if FManager.APIEstimatedCost(USD) then Cost := 'US$ ' + FormatFloat('0.000000',USD)
+    else Cost := SPlanUnknown;
+    LabelTokens.Caption := Format(SPlanSplit,[Reported(FManager.PlanTokens),
+      Reported(FManager.APITokens),Cost]);
+    Exit;
+  end;
+  if FManager.PlanModel <> '' then
+  begin
+    LabelTokens.Caption := Format(SPlanReported,[Reported(FManager.PlanTokens)]);
+    Exit;
+  end;
   promptTokens := FManager.PromptTokens;
   completionTokens := FManager.CompletionTokens;
   totalTokens := FManager.TotalTokens;
@@ -1077,6 +1221,7 @@ procedure TFrmAIProcessing.UpdateReviewButtons;
 var
   CanReview: Boolean;
   HasProposal: Boolean;
+  I: Integer;
 begin
   CanReview := (not (FStatus in [apsRunning, apsCancelling])) and (FIndex >= 0) and (FIndex < FBatch.Count);
   HasProposal := CanReview and FBatch.HasProposalChanges(FOriginalData, FIndex) and
@@ -1084,8 +1229,18 @@ begin
 
   FBtnAcceptVerse.Enabled := HasProposal;
   FBtnRejectVerse.Enabled := HasProposal;
-  FBtnRetryErrors.Enabled := (not (FStatus in [apsRunning, apsCancelling])) and (CountFailedVerses > 0);
-  BtnApply.Enabled := Assigned(FManager) and FManager.IsStopped and
+  FBtnRetryErrors.Enabled := False;
+  if FStatus in [apsCompleted,apsCancelled] then
+    for I := 0 to FBatch.Count-1 do
+      if CanRetryVerse(I) then
+      begin
+        FBtnRetryErrors.Enabled := True;
+        Break;
+      end;
+  BtnSelectAll.Enabled := not (FStatus in [apsRunning,apsCancelling]);
+  BtnDeselectAll.Enabled := BtnSelectAll.Enabled;
+  BtnApply.Enabled := Assigned(FManager) and not Assigned(FLoginTask) and
+    ((FStatus = apsPaused) or FManager.IsStopped) and
     (FBatch.CountAcceptedVerses(FOriginalData, nil) > 0);
 end;
 
@@ -1129,7 +1284,8 @@ begin
   FRadioCommentsDecision.OnClick := nil;
   try
     FRadioCommentsDecision.ItemIndex := CommentsDecisionToItemIndex(Decision);
-    FRadioCommentsDecision.Enabled := not (FStatus in [apsRunning, apsCancelling]);
+    FRadioCommentsDecision.Enabled := not (FStatus in [apsRunning, apsCancelling]) and
+      not FBatch.IsOutdated(FIndex);
   finally
     FRadioCommentsDecision.OnClick := @RadioCommentsDecisionClick;
   end;
@@ -1146,6 +1302,7 @@ var
   ProposedAssociations: Integer;
   CurrentAssociations: Integer;
   FlowName: string;
+  Usage: TAIJobUsage;
 begin
   if not Assigned(FMemoVerseReview) then
     Exit;
@@ -1224,6 +1381,15 @@ begin
         Lines.Add(SAIReviewNoComments);
     end;
 
+    if Assigned(FManager) and (FManager.PlanModel <> '') then
+    begin
+      Usage := FManager.JobUsage(FIndex);
+      if Usage.Provider <> '' then
+      begin
+        if UsesChatGPTPlan(Usage.Provider) then Lines.Add(Format(SPlanOrigin,[Usage.Model]))
+        else Lines.Add(Format(SPlanAPIOrigin,[Usage.Provider,Usage.Model]));
+      end;
+    end;
     FMemoVerseReview.Lines.Assign(Lines);
   finally
     Lines.Free;
@@ -1266,7 +1432,17 @@ begin
 
   UpdateProgress;
 
-  if FManager.IsStopped then
+  if (FStatus = apsRunning) and FManager.IsPaused then
+  begin
+    FStatus := apsPaused;
+    TimerUpdate.Enabled := False;
+    BtnClose.Enabled := True;
+    FBibleTreeView.ClearAllAIStates;
+    UpdatePauseControls;
+    UpdateProgress;
+    UpdateReviewPanel;
+  end
+  else if FManager.IsStopped then
   begin
     if FStatus = apsCancelling then
       FStatus := apsCancelled
@@ -1281,7 +1457,7 @@ begin
     // Convert AI state icons back to checkboxes for user review
     // Success (green) becomes checked, Error (red) becomes unchecked
     FBibleTreeView.ClearAllAIStates;
-    
+    UpdatePauseControls;
     UpdateProgress;
     UpdateReviewPanel;
   end;
@@ -1356,7 +1532,9 @@ procedure TFrmAIProcessing.OnJobCompletedEvent(Sender: TObject; JobIndex: Intege
   Result: TAIFlowResult);
 begin
   if (JobIndex < 0) or (JobIndex >= FBatch.Count) then Exit;
-  if not Assigned(Result) then Exit;
+  if not Assigned(Result) or (Sender <> FManager) or FReceived[JobIndex] or
+     FBatch.IsOutdated(JobIndex) then Exit;
+  FReceived[JobIndex] := True;
 
   FBatch.ApplyAcceptedResult(JobIndex, Result);
   FBatch.AcceptVerseProposal(FOriginalData, JobIndex);
@@ -1374,7 +1552,7 @@ end;
 function TFrmAIProcessing.StartProcessing(Manager: TAIProcessingManager;
   Flow: IAIVerseFlow; WorkItems: TAIBatchWorkItemList;
   const PreviewOptions: TAIProcessingPreviewOptions;
-  ApplyAcceptedBatch: TAIProcessingApplyBatchFunc): boolean;
+  ApplyAcceptedBatch: TAIProcessingApplyBatchFunc; FindChanges: TFindChangedBatchVerses): boolean;
 var
   i: Integer;
   workItem: TAIBatchWorkItem;
@@ -1390,7 +1568,14 @@ begin
   FFlow := Flow;
   FPreviewOptions := PreviewOptions;
   FApplyAcceptedBatch := ApplyAcceptedBatch;
+  FFindChanges := FindChanges;
+  FReceived := nil;
+  SetLength(FReceived,WorkItems.Count);
+  FPauseRequested := False;
+  FUsingAPI := False;
+  FReauthorized := False;
   FStatus := apsRunning;
+  UpdatePauseControls;
   FLastTotalTokens := 0;
   EnsureVersesCreated;
   FSrcVerse.TokenizerVersion := PreviewOptions.TokenizerVersion;
@@ -1468,6 +1653,9 @@ var
   appliedCount: Integer;
 begin
   if not Assigned(FApplyAcceptedBatch) then Exit;
+  // Any last-minute conflict is excluded by BuildPatchEntry. The remaining
+  // checked proposals were already confirmed before the modal window closed.
+  CheckChanges;
   
   // Disable verse change callbacks during Apply to prevent UI refresh while DB is locked
   FBibleTreeView.OnVerseChange := nil;
