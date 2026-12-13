@@ -14,6 +14,7 @@ uses
   ai_processing_batch_test,
   ai_flow_config_test,
   ai_response_validation_test,
+  ai_chatgpt_crypto_test, ai_chatgpt_login_test, ai_chatgpt_transport_test,
   ai_association_benchmark_test,
   association_benchmark_form_test,
   ai_model_pricing_test,

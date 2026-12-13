@@ -48,6 +48,9 @@ type
     procedure InvalidExecutionParametersAreRejected;
     procedure NonpositiveAutoSaveIntervalRemainsSupported;
     procedure BatchPreparationFreezesResolvedExecutionSettings;
+    procedure ChatGPTPlanBlocksUnlistedModelsAndStaleSessions;
+    procedure ChatGPTPlanRestrictsBatchAndRetries;
+    procedure ChatGPTPlanIgnoresDormantKeysFromAnotherComputer;
     procedure ExplicitProviderControlsManualModelAndProtocol;
     procedure RankingRecalculatesModelOptionsWithoutChangingTheProvider;
     procedure CustomEndpointChangesInvalidateKeys;
@@ -57,7 +60,7 @@ type
 implementation
 
 uses sqlite3conn, sqldb, ai_providers, ai_association_flow, ai_translation_flow,
-  llmclient, verse_render_buffer;
+  llmclient, verse_render_buffer, ai_chatgpt_session, DateUtils;
 
 procedure TAIEffectiveSettingsTests.ExplicitProviderControlsManualModelAndProtocol;
 var D: TAIProviderDefinition; Draft: TAIProjectAISettings; C: TAIResolvedConnection;
@@ -705,6 +708,113 @@ begin
   Draft.Values[aisAutoSaveInterval] := '-1';
   Common := ResolveCommonAISettings(Draft, FGlobal);
   AssertEquals(-1, Common.AutoSaveInterval);
+end;
+
+procedure TAIEffectiveSettingsTests.ChatGPTPlanBlocksUnlistedModelsAndStaleSessions;
+var C: TAIResolvedConnection; Draft: TAIProjectAISettings; List: TStringList;
+begin
+  SeedGlobalConnection;
+  FGlobal.SetValue(aisProvider,ChatGPTProviderId);
+  FGlobal.SetValue(aisModel,'gpt-4o-mini');
+  Draft := ReadProjectAISettings(FConfig);
+  List := TStringList.Create;
+  try
+    List.Add('another-model');
+    ActivateChatGPTSession('session-A','test A',IncHour(LocalTimeToUniversal(Now)),List,List);
+    CheckConnectionBlocked(Draft);
+    List.Add('gpt-4o-mini');
+    UpdateChatGPTModels('session-A',List,List);
+    C := ResolveDraftAIConnection(Draft,FGlobal,'','another-model','unused-key','OpenAI');
+    AssertEquals(ChatGPTProviderId,C.Provider);
+    AssertEquals('',C.ApiKey);
+    AssertEquals('another-model',C.Model);
+    C := ResolveDraftAIConnection(Draft,FGlobal,'OpenAI','gpt-4o-mini','explicit-api','OpenAI');
+    AssertTrue(C.OverridesChatGPTPlan);
+    AssertEquals('explicit-api',C.ApiKey);
+    List.Delete(1);
+    ActivateChatGPTSession('session-B','test B',IncHour(LocalTimeToUniversal(Now)),List,List);
+    List.Add('gpt-4o-mini');
+    try
+      UpdateChatGPTModels('session-A',List,List);
+      Fail('An old request may not overwrite another account');
+    except on E: EAICredentialError do AssertTrue(E.Message <> '') end;
+    CheckConnectionBlocked(Draft);
+    AssertFalse(ChatGPTModelAvailable('gpt-4o-mini'));
+    AssertEquals('session-B',ChatGPTAccessTokenFor('another-model'));
+    try
+      ActivateChatGPTSession('expired','expired',IncHour(LocalTimeToUniversal(Now),-1),List,List);
+      Fail('An expired token must be rejected');
+    except on E: EAICredentialError do AssertTrue(E.Message <> '') end;
+    AssertEquals('test B',ChatGPTAccount);
+  finally
+    ClearChatGPTSession;
+    List.Free;
+  end;
+end;
+
+procedure TAIEffectiveSettingsTests.ChatGPTPlanIgnoresDormantKeysFromAnotherComputer;
+var List: TStringList; C: TAIResolvedConnection; Ref: string;
+begin
+  Ref := NewAICredentialReference;
+  SeedRawInfo(AICredentialReferenceKey(acsAssociation),Ref);
+  FConfig.WriteString(AICredentialProviderKey(acsAssociation),'OpenAI');
+  FConfig.WriteString(AISettingConfigKey(aisProvider),ChatGPTProviderId);
+  FConfig.WriteString(AISettingConfigKey(aisModel),'plan-model');
+  FConfig.WriteBoolean(GetFlowOverrideEnabledConfigKey('association'),True);
+  FConfig.WriteString(AI_ASSOCIATION_CONFIG_KEY_PROVIDER,AI_INHERIT_PROJECT_PROVIDER);
+  List := TStringList.Create;
+  try
+    List.Add('plan-model');
+    ActivateChatGPTSession('synthetic','example',IncHour(LocalTimeToUniversal(Now)),List,List);
+    C := ResolveAIConnection(FConfig,FGlobal,AssociationFlow,acsAssociation);
+    AssertEquals(ChatGPTProviderId,C.Provider);
+    AssertEquals('',C.ApiKey);
+    AssertEquals(Ref,FConfig.ReadString(AICredentialReferenceKey(acsAssociation)));
+  finally
+    ClearChatGPTSession;
+    List.Free;
+  end;
+end;
+
+procedure TAIEffectiveSettingsTests.ChatGPTPlanRestrictsBatchAndRetries;
+var List: TStringList; WorkItems: TAIBatchWorkItemList; Data: TVerseData;
+  Orchestrator: TAIBatchOrchestrator; Preparation: TAIBatchPreparation;
+begin
+  FGlobal.SetValue(aisProvider,ChatGPTProviderId);
+  FGlobal.SetValue(aisModel,'plan-model');
+  FGlobal.SetValue(aisMaxRetries,'7');
+  List := TStringList.Create;
+  WorkItems := TAIBatchWorkItemList.Create;
+  Orchestrator := TAIBatchOrchestrator.Create(FConfig,nil,FGlobal);
+  try
+    List.Add('plan-model');
+    ActivateChatGPTSession('synthetic','example',IncHour(LocalTimeToUniversal(Now)),List,List);
+    Data := Default(TVerseData);
+    Data.ReferenceID := '1,1,1';
+    Data.OriginalText := 'source';
+    Data.TranslatedText := 'translation';
+    WorkItems.AddItem(TAIBatchWorkItem.Create(1,Data));
+    Preparation := Orchestrator.PrepareBatch('association',WorkItems,8);
+    try
+      AssertTrue(Assigned(Preparation.Manager));
+      AssertEquals(1,Preparation.Manager.MaxRetries);
+      AssertTrue(Preparation.Manager.IsStopped);
+    finally
+      Preparation.Manager.Free;
+    end;
+    Data.ReferenceID := '1,1,2';
+    WorkItems.AddItem(TAIBatchWorkItem.Create(1,Data));
+    try
+      Preparation := Orchestrator.PrepareBatch('association',WorkItems,8);
+      Preparation.Manager.Free;
+      Fail('Multi-verse subscription processing must be blocked');
+    except on E: EAICredentialError do AssertTrue(E.Message <> '') end;
+  finally
+    Orchestrator.Free;
+    WorkItems.Free;
+    List.Free;
+    ClearChatGPTSession;
+  end;
 end;
 
 procedure TAIEffectiveSettingsTests.BatchPreparationFreezesResolvedExecutionSettings;

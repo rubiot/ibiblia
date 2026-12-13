@@ -10,6 +10,7 @@ uses
 
 type
   TCancelAIBatchProc = procedure of object;
+  TConfirmAIUsage = function(const Provider, Model: string; OverridesPlan: Boolean): Boolean;
   TFindTreeNodeByReferenceFunc = function(const Ref: string): TTreeNode of object;
   TMarkNodePendingProc = procedure(Node: TTreeNode; const Ref: string) of object;
 
@@ -54,21 +55,25 @@ type
     FConfig: TProjectConfig;
     FContext: IAIBatchContext;
     FGlobalSettings: TAIGlobalSettings;
+    FConfirmUsage: TConfirmAIUsage;
     function FilterIneligibleTranslationItems(WorkItems: TAIBatchWorkItemList;
       ForceOverwrite: Boolean): Integer;
     procedure MarkPendingNodes(WorkItems: TAIBatchWorkItemList);
   public
     constructor Create(AConfig: TProjectConfig; AContext: IAIBatchContext;
       AGlobalSettings: TAIGlobalSettings = nil);
+    property ConfirmUsage: TConfirmAIUsage read FConfirmUsage write FConfirmUsage;
     function PrepareBatch(const FlowId: string; WorkItems: TAIBatchWorkItemList;
       MaxParallel: Integer; AssociationMode: TAssociationBatchMode = abmUnassociated): TAIBatchPreparation;
   end;
 
 implementation
 
-uses ai_association_flow, ai_translation_flow, ai_credential_store, ai_effective_settings;
+uses ai_association_flow, ai_translation_flow, ai_credential_store, ai_effective_settings,
+  ai_providers;
 
 resourcestring
+  SPlanSingleVerse = 'This ChatGPT preview processes one verse at a time. Select a single verse in the Bible tree.';
   SAIConfigurationMissing = 'Configure the AI model and API key in LLM Options before processing.';
 
 { TAIBatchContextAdapter }
@@ -183,6 +188,7 @@ var
   Connection: TAIResolvedConnection;
   Global: TAIGlobalSettings;
   Scope: TAICredentialScope;
+  RequestedCount: Integer;
 begin
   Result.Flow := nil;
   Result.Manager := nil;
@@ -190,6 +196,7 @@ begin
 
   if not Assigned(WorkItems) or (WorkItems.Count = 0) then
     Exit;
+  RequestedCount := WorkItems.Count;
 
   if SameText(FlowId, 'association') then
     Result.SkippedCount := FilterAssociationItems(WorkItems, AssociationMode)
@@ -226,6 +233,14 @@ begin
   finally
     if not Assigned(FGlobalSettings) then Global.Free;
   end;
+  if UsesChatGPTPlan(Connection.Provider) then
+  begin
+    if RequestedCount <> 1 then raise EAICredentialError.Create(SPlanSingleVerse);
+    MaxParallel := 1;
+    Settings.MaxRetries := 1;
+  end;
+  if Assigned(FConfirmUsage) and not FConfirmUsage(Connection.Provider,
+    Connection.Model, Connection.OverridesChatGPTPlan) then Exit;
   if MaxParallel <= 0 then MaxParallel := Settings.MaxParallel;
   if Assigned(FContext) then FContext.CancelCurrentBatch;
   MarkPendingNodes(WorkItems);

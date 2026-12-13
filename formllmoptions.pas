@@ -31,6 +31,8 @@ type
     CbProvider: TComboBox;
     CbModel: TComboBox;
     EditApiKey: TLabeledEdit;
+    PlanInfo: TLabel;
+    PriorAPIModel: string;
     LblExamples: TLabel;
     LblExamplesSummary: TLabel;
     BtnManageExamples: TButton;
@@ -47,6 +49,8 @@ type
     btnOK: TButton;
     btnTest: TButton;
     btnEvaluate: TButton;
+    btnPlanLogin, btnPlanOther, btnPlanTest, btnPlanUsage: TButton;
+    lblPlanGlobal, lblPlanProject: TLabel;
     cbModel: TComboBox;
     gbCommonSettings: TGroupBox;
     LabelModel: TLabel;
@@ -93,6 +97,7 @@ type
     procedure btnOKClick(Sender: TObject);
     procedure btnTestClick(Sender: TObject);
     procedure btnEvaluateClick(Sender: TObject);
+    procedure PlanAction(Sender: TObject);
   private
     FProject: TProject;
     FGlobalSettings: TAIGlobalSettings;
@@ -105,6 +110,9 @@ type
     FCatalogNames: TStringList;
     FTimer: TTimer;
     FCatalogTask, FTestTask: IAIOptionsTask;
+    FPlanTask: IAIOptionsTask;
+    FPlanOperation: TAIOptionsOperation;
+    FGlobalAPIModel, FProjectAPIModel: string;
     FCatalogContext, FTestContext: TAIResolvedConnection;
     FContextPage: TTabSheet;
     FHaveCatalogContext, FAutoPending, FDialogOpen: Boolean;
@@ -113,6 +121,10 @@ type
     FFlowTabs: array of TFlowTabControls;
     FLoadedApiKeys: array[TAICredentialScope] of string;
     function ActiveFlowIndex: Integer;
+    procedure ShowPlanControls;
+    procedure SwitchModelSource(Combo: TComboBox; const Provider: string; var Prior: string);
+    procedure PollPlanTask;
+    procedure StopPlanTask;
     function ActiveModelControl: TComboBox;
     function ProviderId(Combo: TComboBox): string;
     procedure FillProviders(Combo: TComboBox; const Selected: string; InheritedChoice: Boolean);
@@ -266,7 +278,7 @@ implementation
 
 uses
   ai_association_flow, ai_translation_flow, FormFlowExamples, form_ai_provider,
-  ai_model_discovery, LCLIntf, FormAssociationRanking;
+  ai_model_discovery, LCLIntf, FormAssociationRanking, ai_chatgpt_session;
 
 { TFrmLLMOptions }
 
@@ -302,7 +314,7 @@ var Control: TWinControl;
 begin
   Control := SettingControl(Setting, Global);
   if Setting = aisProvider then Exit(ProviderId(TComboBox(Control)));
-  if Control is TComboBox then Result := TComboBox(Control).Text
+  if Control is TComboBox then Result := ModelID(TComboBox(Control))
   else Result := TLabeledEdit(Control).Text;
 end;
 
@@ -319,7 +331,7 @@ begin
   end;
   if Control is TComboBox then
   begin
-    if TComboBox(Control).Text <> Value then TComboBox(Control).Text := Value;
+    if ModelID(TComboBox(Control)) <> Value then TComboBox(Control).Text := Value;
   end
   else if TLabeledEdit(Control).Text <> Value then TLabeledEdit(Control).Text := Value;
 end;
@@ -350,7 +362,8 @@ begin
   if not Assigned(FGlobalSettings) then Exit;
   for Setting in TAICommonSetting do
     FGlobalSettings.SetValue(Setting, ReadSettingText(Setting, True));
-  if (FShownGlobalProvider <> '') and (Trim(leGlobalKey.Text) <> FShownGlobalKey) then
+  if (FShownGlobalProvider <> '') and not UsesChatGPTPlan(FShownGlobalProvider) and
+     (Trim(leGlobalKey.Text) <> FShownGlobalKey) then
   begin
     FGlobalSettings.StageCredential(FShownGlobalProvider, leGlobalKey.Text);
     FShownGlobalKey := Trim(leGlobalKey.Text);
@@ -364,7 +377,7 @@ begin
   for Setting in TAICommonSetting do
     if not FProjectSettings.Inherit[Setting] then
       FProjectSettings.Values[Setting] := ReadSettingText(Setting, False);
-  if not FProjectSettings.InheritApiKey and
+  if not FProjectSettings.InheritApiKey and not UsesChatGPTPlan(ProviderId(cbProjectProvider)) and
     (Trim(leApiKey.Text) <> FProjectSettings.ApiKey) then
   begin
     FProjectSettings.ApiKey := Trim(leApiKey.Text);
@@ -668,9 +681,12 @@ end;
 procedure TFrmLLMOptions.btnOKClick(Sender: TObject);
 var Values: TAISettingValues; Setting: TAICommonSetting;
 begin
+  if Assigned(FPlanTask) then Exit;
   try
     CaptureGlobalSettings;
     CaptureProjectSettings;
+    if UsesChatGPTPlan(CurrentProvider) and (ChatGPTAccount <> '') then
+      DraftConnection(True);
     for Setting in TAICommonSetting do Values[Setting] := FGlobalSettings.ReadValue(Setting);
     ValidateAISettingValues(Values);
     if Assigned(FProject) then
@@ -712,6 +728,7 @@ end;
 
 procedure TFrmLLMOptions.btnTestClick(Sender: TObject);
 begin
+  if UsesChatGPTPlan(CurrentProvider) then Exit;
   try
     FTestContext := DraftConnection;
     FTestTask := StartAIOptionsTask(aoTestConnection, FTestContext);
@@ -728,6 +745,7 @@ procedure TFrmLLMOptions.UpdateTestEnabled;
 begin
   if FLoadingSettings or not Assigned(FGlobalSettings) then Exit;
   RefreshCatalog(False);
+  ShowPlanControls;
   ShowConnection;
 end;
 
@@ -871,6 +889,7 @@ begin
   SetWidthIfAssigned(tabControls.CbProvider, innerWidth);
   SetWidthIfAssigned(tabControls.CbModel, innerWidth);
   SetWidthIfAssigned(tabControls.EditApiKey, innerWidth);
+  SetWidthIfAssigned(tabControls.PlanInfo, innerWidth);
 end;
 
 procedure TFrmLLMOptions.AddFlowDescription(AParent: TWinControl;
@@ -1030,6 +1049,15 @@ begin
     ShowHint := True;
   end;
 
+  TabControls.PlanInfo := TLabel.Create(TabControls.gbOverride);
+  with TabControls.PlanInfo do
+  begin
+    Parent := TabControls.gbOverride;
+    AutoSize := False;
+    SetBounds(16, 142, 550, 55);
+    WordWrap := True;
+    Visible := False;
+  end;
   Inc(YPos, TabControls.gbOverride.Height + 18);
 end;
 
@@ -1285,7 +1313,8 @@ end;
 procedure TFrmLLMOptions.SetFlowProviderValues(TabIdx: Integer;
   const AProvider, AModel, AApiKey: string);
 begin
-  if (AProvider = '') and (AModel <> '') and not SameText(AModel, cbModel.Text) then
+  if (AProvider = '') and (AModel <> '') and not UsesChatGPTPlan(ProviderId(cbProjectProvider))
+      and not SameText(AModel, ModelID(cbModel)) then
     FillProviders(FFlowTabs[TabIdx].CbProvider, AIProviderForModel(AModel), True)
   else FillProviders(FFlowTabs[TabIdx].CbProvider, AProvider, True);
   FFlowTabs[TabIdx].CbModel.Text := AModel;
@@ -1293,8 +1322,11 @@ begin
 end;
 
 procedure TFrmLLMOptions.OnFlowProviderChange(Sender: TObject);
+var I: Integer;
 begin
   if FLoadingSettings then Exit;
+  I := TComboBox(Sender).Tag;
+  SwitchModelSource(FFlowTabs[I].CbModel, FlowProviderId(I), FFlowTabs[I].PriorAPIModel);
   FAutoPending := True;
   UpdateTestEnabled;
 end;
@@ -1426,7 +1458,7 @@ begin
     if Assigned(tabControls.CbProvider) then
       FProject.SetInfo(AI_ASSOCIATION_CONFIG_KEY_PROVIDER, SelectedProvider);
     if Assigned(tabControls.CbModel) then
-      FProject.SetInfo(AI_ASSOCIATION_CONFIG_KEY_MODEL, tabControls.CbModel.Text);
+      FProject.SetInfo(AI_ASSOCIATION_CONFIG_KEY_MODEL, ModelID(tabControls.CbModel));
     if Assigned(tabControls.EditApiKey) then
       SaveCredential(acsAssociation, tabControls.EditApiKey);
   end
@@ -1451,7 +1483,7 @@ begin
     if Assigned(tabControls.CbProvider) then
       FProject.SetInfo(AI_TRANSLATION_CONFIG_KEY_PROVIDER, SelectedProvider);
     if Assigned(tabControls.CbModel) then
-      FProject.SetInfo(AI_TRANSLATION_CONFIG_KEY_MODEL, tabControls.CbModel.Text);
+      FProject.SetInfo(AI_TRANSLATION_CONFIG_KEY_MODEL, ModelID(tabControls.CbModel));
     if Assigned(tabControls.EditApiKey) then
       SaveCredential(acsTranslation, tabControls.EditApiKey);
   end
@@ -1726,6 +1758,15 @@ begin
   FProject := AProject;
   FLoadingSettings := True;
   try
+    FGlobalAPIModel := '';
+    FProjectAPIModel := '';
+    cbGlobalModel.Tag := 0;
+    cbModel.Tag := 0;
+    for I := 0 to High(FFlowTabs) do
+    begin
+      FFlowTabs[I].PriorAPIModel := '';
+      FFlowTabs[I].CbModel.Tag := 0;
+    end;
     FreeAndNil(FGlobalSettings);
     FGlobalSettings := TAIGlobalSettings.Create(AGlobalFileName, AStore);
     RefreshLocalizedCaptions;

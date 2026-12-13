@@ -32,6 +32,8 @@ resourcestring
   rsInactiveFlowKey = 'This flow has a disabled API key. Enable the flow settings before evaluating that key, or choose the model on the project tab.';
   rsKeyBindingError = '%s: the entered API key does not belong to %s. Enter a key for this provider or use an inherited key.';
 
+{$I formllmoptions_chatgpt.inc}
+
 function ScopeCaption(Source: TAISettingSource): string;
 begin
   case Source of
@@ -106,7 +108,8 @@ begin
   FShownGlobalKey := '';
   leGlobalKey.EditLabel.Caption := ProviderName(FShownGlobalProvider) + ' - ' + rsLabelApiKey;
   leGlobalKey.Hint := rsGlobalKeyHint;
-  leGlobalKey.Enabled := FGlobalSettings.TryGetProvider(FShownGlobalProvider, D);
+  leGlobalKey.Enabled := FGlobalSettings.TryGetProvider(FShownGlobalProvider, D) and
+    not UsesChatGPTPlan(FShownGlobalProvider);
   if leGlobalKey.Enabled and not FGlobalSettings.TryResolveCredential(
     FShownGlobalProvider, FShownGlobalKey, ErrorMessage) then
   begin
@@ -146,11 +149,16 @@ begin
   if FLoadingSettings then Exit;
   if Sender = cbGlobalProvider then
   begin
+    SwitchModelSource(cbGlobalModel, ProviderId(cbGlobalProvider), FGlobalAPIModel);
     CaptureGlobalSettings;
     FLoadingSettings := True;
     try LoadGlobalKey finally FLoadingSettings := False end;
   end
-  else CaptureProjectSettings;
+  else
+  begin
+    SwitchModelSource(cbModel, ProviderId(cbProjectProvider), FProjectAPIModel);
+    CaptureProjectSettings;
+  end;
   RefreshProjectSettings;
   FAutoPending := True;
   UpdateTestEnabled;
@@ -233,7 +241,8 @@ var I: Integer; Scope: TAICredentialScope; Provider: string;
 begin
   if not Assigned(FProject) then Exit;
   Provider := ProviderId(cbProjectProvider);
-  if not FProjectSettings.InheritApiKey and (FProjectSettings.ApiKey <> '') and
+  if not UsesChatGPTPlan(Provider) and not FProjectSettings.InheritApiKey and
+    (FProjectSettings.ApiKey <> '') and
     not SameText(FProjectSettings.ApiKeyProvider, Provider) then
     raise EAICredentialError.CreateFmt(rsKeyBindingError, [tsProject.Caption, ProviderName(Provider)]);
   for I := 0 to High(FFlowTabs) do
@@ -241,6 +250,7 @@ begin
     if not FFlowTabs[I].chkUseOverride.Checked or (Trim(FFlowTabs[I].EditApiKey.Text) = '') then Continue;
     if FFlowTabs[I].FlowId = 'association' then Scope := acsAssociation else Scope := acsTranslation;
     Provider := FlowProviderId(I);
+    if UsesChatGPTPlan(Provider) then Continue;
     if (Provider = '') or not SameText(FFlowKeyBindings[Scope], Provider) then
       raise EAICredentialError.CreateFmt(rsKeyBindingError,
         [FFlowTabs[I].TabSheet.Caption, ProviderName(Provider)]);
@@ -260,10 +270,10 @@ begin
   if (I >= 0) and FFlowTabs[I].chkUseOverride.Checked then
   begin
     AProvider := ProviderId(FFlowTabs[I].CbProvider);
-    AModel := Trim(FFlowTabs[I].CbModel.Text);
+    AModel := Trim(ModelID(FFlowTabs[I].CbModel));
     Key := Trim(FFlowTabs[I].EditApiKey.Text);
     if FFlowTabs[I].FlowId = 'association' then Scope := acsAssociation else Scope := acsTranslation;
-    if (Key = '') and (FKeyErrors[Scope] <> '') then
+    if not UsesChatGPTPlan(FlowProviderId(I)) and (Key = '') and (FKeyErrors[Scope] <> '') then
       raise EAICredentialError.Create(FKeyErrors[Scope]);
     Binding := FFlowKeyBindings[Scope];
   end;
@@ -274,18 +284,18 @@ function TFrmLLMOptions.RankingConnection(Models: TStrings): TAIResolvedConnecti
 var Model: string; I: Integer;
 begin
   // Reuse the credential already validated for the visible provider and tab.
-  if not FHaveCatalogContext or (FContextPage <> pcFlows.ActivePage) or
+  if UsesChatGPTPlan(CurrentProvider) or not FHaveCatalogContext or (FContextPage <> pcFlows.ActivePage) or
      not btnEvaluate.Enabled or not SameText(CurrentProvider, FCatalogContext.Provider) then
     raise EAICredentialError.Create(rsSettingsError);
   Result := FCatalogContext;
   // Setting a combo's text programmatically does not always trigger OnChange.
-  Model := Trim(cbGlobalModel.Text);
+  Model := Trim(ModelID(cbGlobalModel));
   if Assigned(FProject) and (pcFlows.ActivePage <> tsGlobal) then
   begin
-    if not FProjectSettings.Inherit[aisModel] then Model := Trim(cbModel.Text);
+    if not FProjectSettings.Inherit[aisModel] then Model := Trim(ModelID(cbModel));
     I := ActiveFlowIndex;
     if (I >= 0) and FFlowTabs[I].chkUseOverride.Checked and
-      (Trim(FFlowTabs[I].CbModel.Text) <> '') then Model := Trim(FFlowTabs[I].CbModel.Text);
+      (Trim(ModelID(FFlowTabs[I].CbModel)) <> '') then Model := Trim(ModelID(FFlowTabs[I].CbModel));
   end;
   if Model = '' then Result.Model := ''
   else if Model <> Result.Model then Result := ConnectionForModel(Result, Model);
@@ -359,10 +369,26 @@ begin
   FPortal := '';
   if FGlobalSettings.TryGetProvider(CurrentProvider, D) then FPortal := D.KeyURL;
   btnPortal.Enabled := FPortal <> '';
-  btnEvaluate.Visible := pcFlows.ActivePage <> tsTranslation;
+  btnEvaluate.Visible := (pcFlows.ActivePage <> tsTranslation) and not UsesChatGPTPlan(CurrentProvider);
   btnEvaluate.Enabled := False;
   try
     C := DraftConnection(False);
+    if UsesChatGPTPlan(C.Provider) then
+    begin
+      btnTest.Enabled := False;
+      FCatalogContext := C;
+      if Assigned(FPlanTask) then
+      begin
+        if FPlanOperation = aoChatGPTRefresh then lblConnection.Caption := rsCatalogLoading
+        else lblConnection.Caption := rsPlanOpening;
+      end
+      else if ChatGPTAccount = '' then lblConnection.Caption := rsPlanSignedOut
+      else if not ChatGPTModelAvailable(C.Model) then
+        lblConnection.Caption := Format(rsPlanSignedIn,[ChatGPTAccount]) + LineEnding + rsPlanChoose
+      else lblConnection.Caption := Format(rsPlanSelected,[ChatGPTAccount,C.Model]);
+      lblConnection.Hint := lblConnection.Caption;
+      Exit;
+    end;
     if Assigned(FTestTask) and (not SameCatalog(C, FTestContext) or
       (C.Model <> FTestContext.Model)) then FTestTask := nil;
     btnTest.Enabled := (C.Model <> '') and not Assigned(FTestTask);
@@ -393,17 +419,29 @@ begin
 end;
 
 procedure TFrmLLMOptions.ShowModelNames(Names: TStrings);
-var Combo: TComboBox; Typed: string; OldLoading: Boolean;
+var Combo: TComboBox; Typed: string; OldLoading: Boolean; I: Integer;
 begin
   FCatalogNames.Assign(Names);
   Combo := ActiveModelControl;
-  Typed := Combo.Text;
+  Typed := ModelID(Combo);
   OldLoading := FLoadingSettings;
   FLoadingSettings := True;
   try
     Combo.Items.Assign(Names);
+    Combo.Tag := Ord(UsesChatGPTPlan(CurrentProvider));
     Combo.Text := Typed;
-    Combo.Hint := rsModelHint;
+    if Combo.Tag = 1 then
+    begin
+      Combo.Hint := rsPlanChoose;
+      if Typed <> '' then
+        for I := 0 to Names.Count-1 do
+          if (Names[I] = Typed) or (Pos(Typed + '  -  ',Names[I]) = 1) then
+          begin
+            Combo.ItemIndex := I;
+            Break;
+          end;
+    end
+    else Combo.Hint := rsModelHint;
     Combo.ShowHint := True;
   finally
     FLoadingSettings := OldLoading;
@@ -438,6 +476,15 @@ begin
   if not (ContextChanged or Force or FAutoPending) then Exit;
   Lists := TStringList.Create;
   try
+    if UsesChatGPTPlan(C.Provider) then
+    begin
+      ChatGPTModelChoices(Lists);
+      ShowModelNames(Lists);
+      if ChatGPTAccount = '' then lblCatalog.Caption := rsPlanFirst
+      else lblCatalog.Caption := rsPlanReady;
+      FAutoPending := False;
+      Exit;
+    end;
     Cached := Available and LoadCachedModels(C.Definition, C.ApiKey, Lists, Fetched);
     Stale := not Cached or (Now - Fetched >= AIModelCacheHours / 24);
     if Cached then FCatalogSource := Format(rsCachedModels, [C.Definition.DisplayName, DateTimeToStr(Fetched)])
@@ -465,6 +512,7 @@ end;
 procedure TFrmLLMOptions.PollTasks(Sender: TObject);
 var Names: TStringList; Failure: string;
 begin
+  PollPlanTask;
   Names := TStringList.Create;
   try
     if Assigned(FCatalogTask) and FCatalogTask.Finished then
@@ -491,7 +539,7 @@ begin
           FTestContext.Model]), mtInformation, [mbOK], 0)
       else MessageDlg(rsTestFailedTitle, Failure, mtError, [mbOK], 0);
     end;
-    FTimer.Enabled := Assigned(FTestTask) or Assigned(FCatalogTask);
+    FTimer.Enabled := Assigned(FTestTask) or Assigned(FCatalogTask) or Assigned(FPlanTask);
   finally
     Names.Free;
   end;
@@ -518,6 +566,7 @@ end;
 
 procedure TFrmLLMOptions.OptionsHidden(Sender: TObject);
 begin
+  StopPlanTask;
   FDialogOpen := False;
   if Assigned(FTimer) then FTimer.Enabled := False;
   FTestTask := nil;

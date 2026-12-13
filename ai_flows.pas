@@ -146,7 +146,8 @@ function CreateAIFlowContext(AConfig: TProjectConfig): IAIFlowContext;
 
 implementation
 
-uses ai_flow_config, ai_association_flow, ai_translation_flow;
+uses ai_flow_config, ai_association_flow, ai_translation_flow,
+  ai_settings_types, ai_providers, ai_effective_settings;
 
 { Currently only abstractions, concrete flows in ai_association_flow.pas }
 
@@ -185,9 +186,20 @@ begin
 end;
 
 function TAIFlowContext.ResolveCredential(Scope: TAICredentialScope): string;
+var Provider: string;
 begin
   Result := '';
-  if Assigned(FConfig) then Result := FConfig.AICredentials.Resolve(Scope);
+  if not Assigned(FConfig) then Exit;
+  if (Scope <> acsCommon) and HasCredential(Scope) then
+  begin
+    if Scope = acsAssociation then Provider := FConfig.ReadString(AI_ASSOCIATION_CONFIG_KEY_PROVIDER)
+    else Provider := FConfig.ReadString(AI_TRANSLATION_CONFIG_KEY_PROVIDER);
+    // A project from a different computer may still reference an unavailable API key.
+    if (Provider = '') or (Provider = AI_INHERIT_PROJECT_PROVIDER) then
+      Provider := ResolveCommonAISettings(FConfig).Provider;
+    if UsesChatGPTPlan(Provider) then Exit;
+  end;
+  Result := FConfig.AICredentials.Resolve(Scope);
 end;
 
 function TAIFlowContext.HasCredential(Scope: TAICredentialScope): Boolean;

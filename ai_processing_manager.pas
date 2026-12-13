@@ -6,7 +6,7 @@ interface
 
 uses
   Classes, SysUtils, ai_flows, llmclient, Verse, contnrs,
-  ai_batch_work_item, ai_effective_settings;
+  ai_batch_work_item, ai_effective_settings, ai_providers;
 
 type
 
@@ -374,6 +374,7 @@ end;
 constructor TAIProcessingManager.Create(const Connection: TAIResolvedConnection; AMaxParallel: Integer);
 begin
   Create(Connection.Model,Connection.ApiKey,AMaxParallel,
+    not UsesChatGPTPlan(Connection.Provider) and
     not SameText(Copy(Connection.Definition.BaseURL,1,7),'http://'));
   ConfigureResolvedConnection(Connection.Provider,Connection.Model,Connection.ApiKey);
   FConnection := Connection;

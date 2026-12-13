@@ -15,7 +15,10 @@ type
   end;
 
 const
-  BuiltinProviderIds: array[0..2] of string = ('OpenAI', 'Google', 'DeepSeek');
+  ChatGPTProviderId = 'ChatGPT';
+  BuiltinProviderIds: array[0..3] of string = ('OpenAI', 'Google', 'DeepSeek', ChatGPTProviderId);
+
+function UsesChatGPTPlan(const Id: string): Boolean;
 
 function TryBuiltinAIProvider(const Id: string; out Definition: TAIProviderDefinition): Boolean;
 procedure ValidateProviderBaseURL(const URL: string);
@@ -28,10 +31,16 @@ implementation
 uses sha1;
 
 resourcestring
+  rsChatGPTProvider = 'ChatGPT - my plan';
   rsInvalidEndpoint = 'Enter an HTTPS base URL, or an HTTP URL on this computer (localhost, 127.0.0.1 or [::1]).';
   rsInvalidPortal = 'Enter an HTTPS address for the API key page.';
   rsInvalidProviderName = 'Enter a name for the provider.';
   rsInvalidProtocol = 'Choose Chat Completions or Responses for this provider.';
+
+function UsesChatGPTPlan(const Id: string): Boolean;
+begin
+  Result := SameText(Id, ChatGPTProviderId);
+end;
 
 function TryBuiltinAIProvider(const Id: string; out Definition: TAIProviderDefinition): Boolean;
 begin
@@ -43,6 +52,13 @@ begin
     Definition.BaseURL := 'https://api.openai.com/v1';
     Definition.KeyURL := 'https://platform.openai.com/api-keys';
     Definition.Protocol := appOpenAIResponses;
+  end
+  else if UsesChatGPTPlan(Id) then
+  begin
+    Definition.Id := ChatGPTProviderId;
+    Definition.BaseURL := 'https://api.openai.com/v1';
+    Definition.Protocol := appOpenAIResponses;
+    Definition.DisplayName := rsChatGPTProvider;
   end
   else if SameText(Id, 'Google') then
   begin
@@ -58,7 +74,7 @@ begin
     Definition.KeyURL := 'https://platform.deepseek.com/api_keys';
   end
   else Exit(False);
-  Definition.DisplayName := Definition.Id;
+  if Definition.DisplayName = '' then Definition.DisplayName := Definition.Id;
   Definition.IsBuiltin := True;
   Result := True;
 end;

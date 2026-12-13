@@ -76,6 +76,7 @@ type
     procedure BindProvider(const Definition: TAIProviderDefinition; UseResponses, UseNativeJSON: Boolean);
   protected
     constructor CreateBuiltin(const ProviderID, AModel, AApiKey: string; ATimeout: Integer);
+    function SendChatGPTRequest(const Body: string): TJSONObject; virtual;
   public
     constructor CreateForProvider(const Definition: TAIProviderDefinition;
       const AModel, AApiKey: string; UseResponses, UseNativeJSON: Boolean; ATimeout: Integer);
@@ -123,10 +124,12 @@ procedure EnsureSSLInitialized;
 implementation
 
 uses
-  jsonparser, httpprotocol, tls_runtime, ai_debug, ai_provider_http, DateUtils, Math;
+  jsonparser, httpprotocol, tls_runtime, ai_debug, ai_provider_http, DateUtils, Math,
+  ai_chatgpt_session, ai_chatgpt_responses;
 
 resourcestring
   SAIProviderUnknown = 'Unknown AI provider.';
+  SChatGPTInvalidConnection = 'The ChatGPT plan requires a model and a signed-in account, without an API key.';
   SAIOutputTruncated = 'The AI response was cut short.';
   SAIOutputIncomplete = 'The AI response did not complete.';
   SAIInvalidResponse = 'The AI provider returned an invalid response.';
@@ -349,6 +352,12 @@ var
   filterFound: Boolean;
 begin
   if not Assigned(List) then Exit;
+  // A subscription has its own account-specific catalog, never the API registry.
+  if UsesChatGPTPlan(FilterProvider) then
+  begin
+    List.Clear;
+    Exit;
+  end;
   EnsureModelRegistryLoaded;
   filterFound := False;
   if FilterProvider <> '' then
@@ -406,7 +415,14 @@ begin
 end;
 
 function CreateBackend(const Provider, Model, ApiKey: string; Timeout: Integer = 60000): TBaseLLMClient;
+var Definition: TAIProviderDefinition;
 begin
+  if UsesChatGPTPlan(Provider) then
+  begin
+    if not TryBuiltinAIProvider(Provider,Definition) then
+      raise EArgumentException.Create(SAIProviderUnknown);
+    Exit(CreateBackend(Definition,Model,ApiKey,True,False,Timeout));
+  end;
   if SameText(Provider, 'OpenAI') then Result := TOpenAIBackend.Create(Model, ApiKey, Timeout)
   else if SameText(Provider, 'DeepSeek') then Result := TDeepSeekBackend.Create(Model, ApiKey, Timeout)
   else if SameText(Provider, 'Google') then Result := TGoogleBackend.Create(Model, ApiKey, Timeout)
@@ -470,6 +486,9 @@ end;
 procedure TProviderLLMClient.BindProvider(const Definition: TAIProviderDefinition;
   UseResponses, UseNativeJSON: Boolean);
 begin
+  if UsesChatGPTPlan(Definition.Id) and
+    (not Definition.IsBuiltin or (FApiKey <> '') or (Trim(FModel) = '')) then
+    raise EArgumentException.Create(SChatGPTInvalidConnection);
   FDefinition := Definition;
   FDefinition.BaseURL := NormalizeProviderBaseURL(Definition.BaseURL);
   FProvider := Definition.Id;
@@ -513,6 +532,7 @@ end;
 function TProviderLLMClient.HttpPostJson(const Url, JsonBody: string;
   const ExtraHeaders: array of string): string;
 begin
+  if UsesChatGPTPlan(FProvider) then raise EArgumentException.Create(SAIProviderUnknown);
   Result := ProviderRequest(Url,'POST',FApiKey,JsonBody,FProtocol = appGemini,FTimeout);
 end;
 
@@ -708,6 +728,11 @@ begin
   end;
 end;
 
+function TProviderLLMClient.SendChatGPTRequest(const Body: string): TJSONObject;
+begin
+  Result := CompleteChatGPTResponse(ChatGPTAccessTokenFor(FModel),Body,FTimeout);
+end;
+
 function TProviderLLMClient.Generate(const Messages: array of TLLMMessage;
   Format: TLLMOutputFormat): TLLMResponse;
 var Request, Obj: TJSONObject; Raw, ErrorField: TJSONData;
@@ -715,6 +740,20 @@ var Request, Obj: TJSONObject; Raw, ErrorField: TJSONData;
 begin
   Result := Default(TLLMResponse);
   FLastUsage := Default(TLLMUsage);
+  if UsesChatGPTPlan(FProvider) then
+  begin
+    FLastUsage.RequestUTC := LocalTimeToUniversal(Now);
+    Obj := SendChatGPTRequest(ChatGPTRequestBody(FModel,MessagesToJSONArray(Messages)));
+    try
+      ReadUsage(Obj,appOpenAIResponses,'',FLastUsage);
+      Result.Usage := FLastUsage;
+      ParseResponses(Obj,Result);
+      if Trim(Result.Content) = '' then raise EConvertError.Create(SAINoUsableText);
+    finally
+      Obj.Free;
+    end;
+    Exit;
+  end;
   NativeJSON := (Format = lofJSON) and FNativeJSON;
   Request := TJSONObject.Create;
   try

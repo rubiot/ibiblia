@@ -4,11 +4,17 @@ unit ai_generation_transport_test;
 
 interface
 
-uses Classes, SysUtils, fpcunit, testregistry, fpjson, llmclient, ai_providers;
+uses Classes, SysUtils, fpcunit, testregistry, fpjson, llmclient, ai_providers,
+  ai_flows, Verse;
 
 type
   TAIGenerationTransportTests = class(TTestCase)
+  private
+    procedure ApplyPlanFixture(const Flow: IAIVerseFlow; Source: TVerse;
+      const PromptFragment, Reply, ExpectedPairs: string; const ExpectedText: string = '');
   published
+    procedure ChatGPTAssociatesRepeatedWordsAndCompletesMissingPairs;
+    procedure ChatGPTTranslatesWithAndWithoutAssociations;
     procedure ResponsesReadsOnlyCompletedAssistantTextAndUsage;
     procedure ChatFormatFollowsFlowAndModelCapabilities;
     procedure FastResponseUsesOpenAIProtocolForLunaAndTerra;
@@ -26,11 +32,13 @@ type
 
 implementation
 
-uses jsonparser, ai_provider_http, ai_flows, ai_translation_flow,
-  ai_association_flow;
+uses jsonparser, ai_provider_http, ai_translation_flow, ai_association_flow,
+  ai_chatgpt_responses, ai_flow_config;
 
 type
   TFixtureClient = class(TProviderLLMClient)
+  protected
+    function SendChatGPTRequest(const Body: string): TJSONObject; override;
   public
     URL, Reply: string;
     Request: TJSONObject;
@@ -52,6 +60,25 @@ begin
   Result := Reply;
 end;
 
+function TFixtureClient.SendChatGPTRequest(const Body: string): TJSONObject;
+var Stream: TChatGPTResponseStream; Part: TJSONObject;
+begin
+  FreeAndNil(Request);
+  Request := TJSONObject(GetJSON(Body));
+  Stream := TChatGPTResponseStream.Create;
+  Part := TJSONObject.Create(['type','output_text','text',Reply]);
+  try
+    Stream.Feed('data: {"type":"response.output_text.delta","delta":"partial"}'#10#10);
+    Stream.Feed('event: response.completed'#10'data: {"type":"response.completed",'+
+      '"response":{"status":"completed","usage":{"input_tokens":21,"output_tokens":5},'+
+      '"output":[{"type":"message","role":"assistant","content":['+Part.AsJSON+']}]}}'#10#10);
+    Result := Stream.TakeCompleted;
+  finally
+    Part.Free;
+    Stream.Free;
+  end;
+end;
+
 function MakeClient(const ProviderID: string; Responses, NativeJSON: Boolean;
   const Model: string = 'fixture'): TFixtureClient;
 var Def: TAIProviderDefinition;
@@ -59,6 +86,87 @@ begin
   if not TryBuiltinAIProvider(ProviderID,Def) then
     raise EArgumentException.Create('Test requires a built-in provider');
   Result := TFixtureClient.CreateForProvider(Def,Model,'',Responses,NativeJSON,30);
+end;
+
+procedure TAIGenerationTransportTests.ApplyPlanFixture(const Flow: IAIVerseFlow;
+  Source: TVerse; const PromptFragment, Reply, ExpectedPairs, ExpectedText: string);
+var Client: TFixtureClient; Response: TLLMResponse; Parsed: TAIFlowResult;
+    Messages: TLLMMessageArray; Inputs: TJSONArray;
+begin
+  Client := MakeClient(ChatGPTProviderId,True,True);
+  try
+    Client.Reply := Reply;
+    Messages := Flow.BuildMessages(Source);
+    Response := Client.Generate(Messages,Flow.OutputFormat);
+    AssertEquals('',Client.URL);
+    AssertTrue(Client.Request.Get('stream',False));
+    AssertFalse(Client.Request.Get('store',True));
+    Inputs := Client.Request.Arrays['input'];
+    AssertEquals('developer',Inputs.Objects[0].Get('role',''));
+    AssertTrue(Pos(PromptFragment,Inputs.Objects[1].Get('content','')) > 0);
+    AssertEquals(Reply,Response.Content);
+    AssertEquals(26,Response.Usage.TotalTokens);
+    AssertEquals(26,Client.LastUsage.TotalTokens);
+    Parsed := Flow.ParseResponse(Response.Content,Source);
+    try
+      AssertEquals('',Parsed.ParseError);
+      Flow.ApplyResult(Parsed,Source);
+      AssertEquals(ExpectedPairs,Parsed.AcceptedPairs);
+      AssertEquals(ExpectedPairs,Source.Pairs);
+      if ExpectedText <> '' then AssertEquals(ExpectedText,Parsed.AcceptedDestinationText);
+    finally
+      Parsed.Free;
+    end;
+  finally
+    Client.Free;
+  end;
+end;
+
+procedure TAIGenerationTransportTests.ChatGPTAssociatesRepeatedWordsAndCompletesMissingPairs;
+var Source, Destination: TVerse;
+begin
+  Source := TVerse.Create;
+  Destination := TVerse.Create;
+  try
+    Source.Text := 'word was word';
+    Destination.Text := 'palavra era palavra';
+    Source.PairedVerse := Destination;
+    Destination.PairedVerse := Source;
+    ApplyPlanFixture(TAIAssociationFlow.Create,Source,'[1]word [2]was [3]word',
+      '{"data":[[[3],[1]],[[1],[3]]]}','<par a="0" b="4"><par a="4" b="0">');
+    ApplyPlanFixture(CreateCompletionAssociationFlow(CreateAIFlowContext(nil)),Source,
+      'Available original IDs: [2]','{"data":[[[1],[1]],[[2],[2]]]}',
+      '<par a="0" b="4"><par a="2" b="2"><par a="4" b="0">');
+  finally
+    Source.PairedVerse := nil;
+    Destination.PairedVerse := nil;
+    Destination.Free;
+    Source.Free;
+  end;
+end;
+
+procedure TAIGenerationTransportTests.ChatGPTTranslatesWithAndWithoutAssociations;
+var Source, Destination: TVerse; Prompt: string;
+begin
+  Source := TVerse.Create;
+  Destination := TVerse.Create;
+  try
+    Source.Text := 'living water';
+    Source.PairedVerse := Destination;
+    Destination.PairedVerse := Source;
+    ApplyPlanFixture(TAITranslationFlow.Create,Source,'living water','agua viva','','agua viva');
+    AssertEquals('Plain translation remains a proposal','',Destination.Text);
+    Prompt := GetFlowConfigById('translation').BuildPromptFromConfig([
+      AI_TRANSLATION_CONFIG_KEY_INCLUDE_ASSOCIATIONS,True]);
+    ApplyPlanFixture(TAITranslationFlow.Create(Prompt,False,True),Source,'living water',
+      '{"translation":"agua viva","data":[["living","viva"],["water","agua"]]}',
+      '<par a="0" b="2"><par a="2" b="0">','agua viva');
+  finally
+    Source.PairedVerse := nil;
+    Destination.PairedVerse := nil;
+    Destination.Free;
+    Source.Free;
+  end;
 end;
 
 function Input: TLLMMessageArray;

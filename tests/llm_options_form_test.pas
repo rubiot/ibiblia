@@ -36,6 +36,8 @@ type
     procedure TearDown; override;
   published
     procedure ExplicitProviderKeepsManualModelAndSeparateDraftKeys;
+    procedure ChatGPTUsesSessionModelsAndKeepsTheAPIKey;
+    procedure ChatGPTProjectAndFlowNeverStoreTheSession;
     procedure FlowTestResolvesUnsavedOverridesAndInheritedFields;
     procedure InheritedFlowProviderUsesProjectEndpointWithAnotherModel;
     procedure MissingCustomProviderCanBeReselected;
@@ -67,7 +69,7 @@ uses
   LResources, LCLTranslator, BibleScope, project_database_bootstrap, sqlite3conn, sqldb,
   ai_global_settings, ai_settings_types, ai_effective_settings, ai_association_flow,
   ai_translation_flow, ai_flows, ai_flow_config, llmclient, verse_render_buffer,
-  ai_providers, form_ai_provider;
+  ai_providers, form_ai_provider, DateUtils, ai_chatgpt_session;
 
 type
   TRankingOptionsAccess = class(TFrmLLMOptions);
@@ -281,6 +283,126 @@ begin
     end;
   end;
   Result := nil;
+end;
+
+procedure SetUpPlanCatalog;
+var Slugs, Names: TStringList;
+begin
+  Slugs := TStringList.Create;
+  Names := TStringList.Create;
+  try
+    Slugs.Add('subscription-first');
+    Names.Add('First model');
+    Slugs.Add('gpt-4o-mini');
+    Names.Add('Shared model');
+    ActivateChatGPTSession('synthetic-plan-token','synthetic@example.invalid',
+      IncHour(LocalTimeToUniversal(Now)),Slugs,Names);
+  finally
+    Names.Free;
+    Slugs.Free;
+  end;
+end;
+
+procedure TLLMOptionsFormTests.ChatGPTUsesSessionModelsAndKeepsTheAPIKey;
+var D: TAIProviderDefinition; C: TAIResolvedConnection; Saved: TAIGlobalSettings;
+begin
+  ClearChatGPTSession;
+  try
+    SeedGlobalSettings;
+    FForm.SetProject(nil,FSettingsFile,FStore);
+    AssertTrue(TryBuiltinAIProvider(ChatGPTProviderId,D));
+    SelectProvider(FForm.cbGlobalProvider,D.DisplayName);
+    AssertFalse(FForm.leGlobalKey.Visible);
+    AssertFalse(FForm.btnEvaluate.Visible);
+    AssertFalse(FForm.btnPlanTest.Enabled);
+    AssertTrue(FForm.btnPlanLogin.Visible);
+    AssertEquals(0,FForm.cbGlobalModel.Items.Count);
+    AssertEquals('',FForm.cbGlobalModel.Text);
+    AssertFalse(FForm.cbGlobalModel.Enabled);
+    CaptureIfRequested('plan-login');
+    try
+      FForm.DraftConnection;
+      Fail('A matching API model and key cannot substitute for a signed-out plan');
+    except on E: EAICredentialError do AssertTrue(E.Message <> '') end;
+    SetUpPlanCatalog;
+    SelectProvider(FForm.cbGlobalProvider,D.DisplayName);
+    AssertTrue(FForm.btnPlanTest.Enabled);
+    AssertEquals(2,FForm.cbGlobalModel.Items.Count);
+    AssertTrue(Pos('First model',FForm.cbGlobalModel.Items[0]) > 0);
+    FForm.cbGlobalModel.ItemIndex := 0;
+    FForm.cbGlobalModel.OnChange(FForm.cbGlobalModel);
+    C := FForm.DraftConnection;
+    AssertEquals('subscription-first',C.Model);
+    AssertEquals(ChatGPTProviderId,C.Provider);
+    AssertEquals('',C.ApiKey);
+    AssertTrue(C.UseResponses);
+    CaptureIfRequested('plan-connected');
+    FForm.btnOKClick(nil);
+    Saved := TAIGlobalSettings.Create(FSettingsFile,FStore);
+    try
+      AssertEquals(ChatGPTProviderId,Saved.ReadValue(aisProvider));
+      AssertEquals('subscription-first',Saved.ReadValue(aisModel));
+      AssertEquals(SyntheticGlobalKey,Saved.ResolveCredential('OpenAI'));
+      AssertFalse(Saved.HasCredential(ChatGPTProviderId));
+      AssertEquals(0,Pos('synthetic-plan-token',ReadFileText(FSettingsFile)));
+      AssertEquals(0,Pos('synthetic@example.invalid',ReadFileText(FSettingsFile)));
+    finally
+      Saved.Free;
+    end;
+    FForm.btnPlanLogin.Click;
+    AssertEquals('',ChatGPTAccount);
+    AssertEquals(0,FForm.cbGlobalModel.Items.Count);
+    SelectProvider(FForm.cbGlobalProvider,'OpenAI');
+    AssertTrue(FForm.leGlobalKey.Visible);
+    AssertEquals('gpt-4o-mini',FForm.cbGlobalModel.Text);
+    AssertEquals(SyntheticGlobalKey,FForm.leGlobalKey.Text);
+  finally
+    ClearChatGPTSession;
+  end;
+end;
+
+procedure TLLMOptionsFormTests.ChatGPTProjectAndFlowNeverStoreTheSession;
+var D: TAIProviderDefinition; C: TAIResolvedConnection; Flow: IAIVerseFlow;
+  OverrideBox: TCheckBox; Provider, Model: TComboBox; Key: TLabeledEdit;
+begin
+  SetUpPlanCatalog;
+  try
+    SeedGlobalSettings;
+    CreateTemporaryProject;
+    FForm.SetProject(FProject,FSettingsFile,FStore);
+    AssertTrue(TryBuiltinAIProvider(ChatGPTProviderId,D));
+    FForm.chkInheritModel.Checked := False;
+    SelectProvider(FForm.cbProjectProvider,D.DisplayName);
+    AssertFalse(FForm.leApiKey.Visible);
+    FForm.cbModel.ItemIndex := 0;
+    FForm.cbModel.OnChange(FForm.cbModel);
+    AssertEquals('subscription-first', FForm.DraftConnection.Model);
+    FForm.pcFlows.ActivePage := FForm.tsTranslation;
+    OverrideBox := FindFlowControl(FForm.tsTranslation,'UseFlowConnection') as TCheckBox;
+    Provider := FindFlowControl(FForm.tsTranslation,'FlowProvider') as TComboBox;
+    Model := FindFlowControl(FForm.tsTranslation,'FlowModel') as TComboBox;
+    Key := FindFlowControl(FForm.tsTranslation,'FlowKey') as TLabeledEdit;
+    OverrideBox.Checked := True;
+    SelectProvider(Provider,D.DisplayName);
+    AssertFalse(Key.Visible);
+    AssertFalse(FForm.btnEvaluate.Visible);
+    Model.ItemIndex := 1;
+    Model.OnChange(Model);
+    C := FForm.DraftConnection;
+    AssertEquals('',C.ApiKey);
+    AssertEquals('gpt-4o-mini',C.Model);
+    FForm.btnOKClick(nil);
+    AssertEquals('subscription-first',FProject.GetInfo(AISettingConfigKey(aisModel)));
+    AssertEquals(ChatGPTProviderId,FProject.GetInfo(AI_TRANSLATION_CONFIG_KEY_PROVIDER));
+    AssertEquals('gpt-4o-mini',FProject.GetInfo(AI_TRANSLATION_CONFIG_KEY_MODEL));
+    AssertFalse(FProject.HasAIKey(acsTranslation));
+    Flow := GetFlowConfigById('translation').CreateFlowInstance(CreateAIFlowContext(FProject.AIConfig));
+    C := ResolveAIConnection(FProject.AIConfig,nil,Flow,acsTranslation);
+    AssertEquals(ChatGPTProviderId,C.Provider);
+    AssertEquals('',C.ApiKey);
+  finally
+    ClearChatGPTSession;
+  end;
 end;
 
 procedure TLLMOptionsFormTests.ExplicitProviderKeepsManualModelAndSeparateDraftKeys;
@@ -1029,6 +1151,11 @@ begin
     AssertTrue('Autosave label must be translated',
       Pos('conclu', FForm.leGlobalAutoSave.EditLabel.Caption) > 0);
     CaptureIfRequested('global-pt');
+    SelectProvider(FForm.cbGlobalProvider,'ChatGPT - meu plano');
+    AssertEquals('Continuar com ChatGPT',FForm.btnPlanLogin.Caption);
+    AssertEquals('Gerenciar uso',FForm.btnPlanUsage.Caption);
+    AssertEquals('Testar conexão',FForm.btnPlanTest.Caption);
+    CaptureIfRequested('plan-pt');
     SetDefaultLang('en', LanguagesDir, 'iBiblia', True);
     FForm.SetProject(nil, FSettingsFile, FStore);
     AssertEquals('Machine defaults', FForm.tsGlobal.Caption);

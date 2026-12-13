@@ -10732,3 +10732,245 @@ msgstr "A falha em um caso básico elimina o modelo só nesta modalidade. Abra o
 #: formassociationranking.srreview
 msgid "Compare the synthetic cases before starting. A good score does not guarantee the same quality on your project."
 msgstr "Confira os exemplos sintéticos antes de começar. Uma boa nota não garante a mesma qualidade no seu projeto."
+
+#: ai_chatgpt_crypto.scryptounavailable
+msgctxt "ai_chatgpt_crypto.scryptounavailable"
+msgid "Could not use Windows cryptography for ChatGPT sign-in."
+msgstr "Não foi possível usar a criptografia do Windows para entrar no ChatGPT."
+
+#: ai_chatgpt_crypto.sinvalididentity
+msgctxt "ai_chatgpt_crypto.sinvalididentity"
+msgid "The ChatGPT identity could not be verified. Please sign in again."
+msgstr "Não foi possível confirmar sua identidade no ChatGPT. Entre novamente."
+
+#: ai_chatgpt_http.sinvalidrequest
+msgctxt "ai_chatgpt_http.sinvalidrequest"
+msgid "Invalid ChatGPT request."
+msgstr "A solicitação ao ChatGPT é inválida."
+
+#: ai_chatgpt_http.sinvalidlist
+msgctxt "ai_chatgpt_http.sinvalidlist"
+msgid "ChatGPT did not return a usable list of models for this account."
+msgstr "O ChatGPT não retornou uma lista válida de modelos para esta conta."
+
+#: ai_chatgpt_http.slimit
+msgctxt "ai_chatgpt_http.slimit"
+msgid "ChatGPT usage limit reached. Select Manage usage in AI options."
+msgstr "Você atingiu um limite de uso do ChatGPT. Em Opções de IA, clique em Gerenciar uso."
+
+#: ai_chatgpt_http.sunavailable
+msgctxt "ai_chatgpt_http.sunavailable"
+msgid "ChatGPT is temporarily unavailable. Try again later."
+msgstr "O ChatGPT está temporariamente indisponível. Tente novamente mais tarde."
+
+#: ai_chatgpt_http.sunsupported
+msgctxt "ai_chatgpt_http.sunsupported"
+msgid "The ChatGPT plan does not support this request or model."
+msgstr "Seu plano do ChatGPT não aceita esta solicitação ou este modelo."
+
+#: ai_chatgpt_http.ssignin
+msgctxt "ai_chatgpt_http.ssignin"
+msgid "ChatGPT could not verify this session. Sign in again."
+msgstr "O ChatGPT não conseguiu validar esta sessão. Entre novamente."
+
+#: ai_chatgpt_http.snoteligible
+msgctxt "ai_chatgpt_http.snoteligible"
+msgid "The selected account or workspace cannot use its ChatGPT plan for this request."
+msgstr "A conta ou o espaço de trabalho selecionado não permite usar o plano do ChatGPT nesta solicitação."
+
+#: ai_chatgpt_http.sratelimit
+msgctxt "ai_chatgpt_http.sratelimit"
+msgid "ChatGPT is limiting requests. Check usage and try again later."
+msgstr "O ChatGPT está limitando as solicitações. Confira o uso e tente novamente mais tarde."
+
+#: ai_chatgpt_http.srequestfailed
+msgctxt "ai_chatgpt_http.srequestfailed"
+msgid "The ChatGPT request failed."
+msgstr "A solicitação ao ChatGPT falhou."
+
+#: ai_chatgpt_http.stoolarge
+msgctxt "ai_chatgpt_http.stoolarge"
+msgid "The ChatGPT response exceeds the size limit."
+msgstr "A resposta do ChatGPT excedeu o tamanho máximo permitido."
+
+#: ai_chatgpt_http.snotwindows
+msgctxt "ai_chatgpt_http.snotwindows"
+msgid "The ChatGPT plan is only supported on Windows."
+msgstr "O uso do plano do ChatGPT só está disponível no Windows."
+
+#: ai_chatgpt_login.sloginlocal
+msgctxt "ai_chatgpt_login.sloginlocal"
+msgid "Could not start the local ChatGPT sign-in listener."
+msgstr "Não foi possível iniciar a conexão local para receber a autorização do ChatGPT."
+
+#: ai_chatgpt_login.sloginbrowser
+msgctxt "ai_chatgpt_login.sloginbrowser"
+msgid "Could not open the browser for ChatGPT sign-in."
+msgstr "Não foi possível abrir o navegador para entrar no ChatGPT."
+
+#: ai_chatgpt_login.sloginreturn
+msgctxt "ai_chatgpt_login.sloginreturn"
+msgid "Return to iBiblia to finish signing in. You may close this tab."
+msgstr "Volte ao iBíblia para concluir o login. Você já pode fechar esta aba."
+
+#: ai_chatgpt_login.slogininvalid
+msgctxt "ai_chatgpt_login.slogininvalid"
+msgid "The ChatGPT sign-in response was invalid. Please try again."
+msgstr "A resposta de login do ChatGPT é inválida. Tente novamente."
+
+#: ai_chatgpt_login.slogindenied
+msgctxt "ai_chatgpt_login.slogindenied"
+msgid "ChatGPT sign-in was declined or canceled."
+msgstr "O acesso ao ChatGPT foi recusado ou cancelado."
+
+#: ai_chatgpt_login.slogintimeout
+msgctxt "ai_chatgpt_login.slogintimeout"
+msgid "ChatGPT sign-in timed out. Please try again."
+msgstr "O tempo para entrar no ChatGPT expirou. Tente novamente."
+
+#: ai_chatgpt_login.sloginpermission
+msgctxt "ai_chatgpt_login.sloginpermission"
+msgid "This account did not authorize use of its ChatGPT plan. Check permissions or choose another account."
+msgstr "Esta conta não autorizou o uso do plano do ChatGPT. Confira as permissões ou escolha outra conta."
+
+#: ai_chatgpt_login.sloginmismatch
+msgctxt "ai_chatgpt_login.sloginmismatch"
+msgid "The ChatGPT account does not match the saved registration. Use the original account or connect a different one."
+msgstr "A conta do ChatGPT não corresponde ao registro salvo. Use a conta original ou conecte outra conta."
+
+#: ai_chatgpt_login.sloginstorage
+msgctxt "ai_chatgpt_login.sloginstorage"
+msgid "Could not save the ChatGPT registration for this Windows user."
+msgstr "Não foi possível salvar o registro do ChatGPT para este usuário do Windows."
+
+#: ai_chatgpt_responses.sinvalidevent
+msgctxt "ai_chatgpt_responses.sinvalidevent"
+msgid "ChatGPT returned an invalid response event."
+msgstr "O ChatGPT enviou um evento inválido durante a resposta."
+
+#: ai_chatgpt_responses.sincomplete
+msgctxt "ai_chatgpt_responses.sincomplete"
+msgid "The ChatGPT response did not complete. No suggestion was applied."
+msgstr "A resposta do ChatGPT ficou incompleta. Nenhuma sugestão foi aplicada."
+
+#: ai_chatgpt_session.schatgptloginrequired
+msgctxt "ai_chatgpt_session.schatgptloginrequired"
+msgid "Sign in to ChatGPT in AI options to use your plan."
+msgstr "Para usar seu plano, entre no ChatGPT em Opções de IA."
+
+#: ai_chatgpt_session.schatgptchoosemodel
+msgctxt "ai_chatgpt_session.schatgptchoosemodel"
+msgid "Choose a model available to your ChatGPT account in AI options."
+msgstr "Em Opções de IA, escolha um modelo disponível na sua conta do ChatGPT."
+
+#: ai_providers.rschatgptprovider
+msgctxt "ai_providers.rschatgptprovider"
+msgid "ChatGPT - my plan"
+msgstr "ChatGPT - meu plano"
+
+#: llmclient.schatgptinvalidconnection
+msgctxt "llmclient.schatgptinvalidconnection"
+msgid "The ChatGPT plan requires a model and a signed-in account, without an API key."
+msgstr "Para usar o plano do ChatGPT, entre na conta e escolha um modelo sem informar uma chave de API."
+
+#: formllmoptions.rsplanlogin
+msgctxt "formllmoptions.rsplanlogin"
+msgid "Continue with ChatGPT"
+msgstr "Continuar com ChatGPT"
+
+#: formllmoptions.rsplanother
+msgctxt "formllmoptions.rsplanother"
+msgid "Other account..."
+msgstr "Outra conta..."
+
+#: formllmoptions.rsplanend
+msgctxt "formllmoptions.rsplanend"
+msgid "Disconnect locally"
+msgstr "Desconectar neste PC"
+
+#: formllmoptions.rsplancancel
+msgctxt "formllmoptions.rsplancancel"
+msgid "Cancel request"
+msgstr "Cancelar solicitação"
+
+#: formllmoptions.rsplanusage
+msgctxt "formllmoptions.rsplanusage"
+msgid "Manage usage"
+msgstr "Gerenciar uso"
+
+#: formllmoptions.rsplaninfo
+msgctxt "formllmoptions.rsplaninfo"
+msgid "Preview for one verse at a time. Verses, examples and instructions are sent to OpenAI and may use your ChatGPT plan or credits. The session lasts until you close iBiblia or it expires."
+msgstr "Um versículo por vez. Enviar versículos, exemplos e instruções à OpenAI pode consumir sua franquia ou seus créditos. A sessão termina ao fechar o iBíblia ou quando expirar."
+
+#: formllmoptions.rsplanchoose
+msgctxt "formllmoptions.rsplanchoose"
+msgid "Choose a model from the account list. Chapters and model ranking are unavailable in this preview."
+msgstr "Escolha um modelo da conta. Esta prévia não permite processar capítulos nem comparar modelos."
+
+#: formllmoptions.rsplansignedout
+msgctxt "formllmoptions.rsplansignedout"
+msgid "Sign in below to load the models available to your account."
+msgstr "Entre abaixo para carregar os modelos disponíveis na sua conta."
+
+#: formllmoptions.rsplansignedin
+#, object-pascal-format
+msgctxt "formllmoptions.rsplansignedin"
+msgid "Using ChatGPT plan · %s"
+msgstr "Usando o plano do ChatGPT · %s"
+
+#: formllmoptions.rsplanopening
+msgctxt "formllmoptions.rsplanopening"
+msgid "Finish signing in with your browser. Waiting for authorization and models..."
+msgstr "Conclua o login no navegador. Aguardando a autorização e a lista de modelos..."
+
+#: formllmoptions.rsplanselected
+#, object-pascal-format
+msgctxt "formllmoptions.rsplanselected"
+msgid "ChatGPT plan · %s · %s"
+msgstr "Plano do ChatGPT · %s · %s"
+
+#: formllmoptions.rsplanwelcome
+msgctxt "formllmoptions.rsplanwelcome"
+msgid "You are using your ChatGPT plan. Eligible requests may use your plan or credits. Select Manage usage to review your limits."
+msgstr "Você está usando seu plano do ChatGPT. As solicitações elegíveis podem consumir sua franquia ou seus créditos. Clique em Gerenciar uso para conferir seus limites."
+
+#: formllmoptions.rsplanchecked
+msgctxt "formllmoptions.rsplanchecked"
+msgid "Connected to ChatGPT. Model list updated. No verse was sent."
+msgstr "Conexão com o ChatGPT confirmada. Lista de modelos atualizada. Nenhum versículo foi enviado."
+
+#: formllmoptions.rsplanhint
+msgctxt "formllmoptions.rsplanhint"
+msgid "Choose a model above. Requests for one verse at a time use your ChatGPT plan or credits."
+msgstr "Escolha um modelo acima. Cada solicitação processa um versículo e usa seu plano ou seus créditos do ChatGPT."
+
+#: formllmoptions.rsplanready
+msgctxt "formllmoptions.rsplanready"
+msgid "Test connection refreshes the model list without sending a verse."
+msgstr "Testar conexão atualiza a lista de modelos sem enviar versículos."
+
+#: formllmoptions.rsplansession
+msgctxt "formllmoptions.rsplansession"
+msgid "Sign in again after closing iBiblia. Your API keys are kept separately."
+msgstr "Ao reabrir o iBíblia, entre novamente. Suas chaves de API são mantidas à parte."
+
+#: formllmoptions.rsplanfirst
+msgctxt "formllmoptions.rsplanfirst"
+msgid "To use your plan, authorize iBiblia in your browser. No API key is required."
+msgstr "Para usar seu plano, autorize o iBíblia no navegador. Não é preciso informar uma chave de API."
+
+#: ai_batch_orchestrator.splansingleverse
+msgctxt "ai_batch_orchestrator.splansingleverse"
+msgid "This ChatGPT preview processes one verse at a time. Select a single verse in the Bible tree."
+msgstr "Esta prévia do ChatGPT processa um versículo por vez. Selecione um único versículo na árvore da Bíblia."
+
+#: project.sconfirmchatgpt
+msgctxt "project.sconfirmchatgpt"
+msgid "Send this verse, examples and instructions to OpenAI using your ChatGPT plan or credits?"
+msgstr "Enviar este versículo, os exemplos e as instruções à OpenAI usando seu plano ou seus créditos do ChatGPT?"
+
+#: project.sconfirmchatgptoverride
+msgctxt "project.sconfirmchatgptoverride"
+msgid "This flow uses an API key instead of the ChatGPT plan. API charges may apply. Continue?"
+msgstr "Este fluxo usa uma chave de API e pode gerar cobranças fora do seu plano do ChatGPT. Deseja continuar?"

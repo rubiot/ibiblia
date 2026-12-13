@@ -28,7 +28,7 @@ uses
   navigation_history, text_direction, text_edit_provenance,
   rf_note_scanner, association_highlight_projection,
   theword_module_import_layout, ai_credential_store, ai_effective_settings,
-  ai_settings_types;
+  ai_settings_types, ai_providers, ai_chatgpt_session;
 type
   TProject = class;
 
@@ -654,6 +654,8 @@ resourcestring
   STranslationExampleRequiresPair = 'Translation examples require an active source verse paired with a destination verse.';
   STranslationExampleRequiresText = 'Translation examples require translated text in the destination verse.';
   SCancelAIProcessing = 'Cancel AI processing';
+  SConfirmChatGPT = 'Send this verse, examples and instructions to OpenAI using your ChatGPT plan or credits?';
+  SConfirmChatGPTOverride = 'This flow uses an API key instead of the ChatGPT plan. API charges may apply. Continue?';
   SConfirmApplyAIToBook = 'Are you sure you want to apply the AI flow to the entire book %s?';
   SConfirmApplyAIToChapter = 'Are you sure you want to apply the AI flow to chapter %s?';
   SButtonYes = 'Yes';
@@ -2275,6 +2277,18 @@ begin
   end;
 end;
 
+function ConfirmAIUsage(const Provider, Model: string; OverridesPlan: Boolean): Boolean;
+var Prompt: string;
+begin
+  if UsesChatGPTPlan(Provider) then
+    Prompt := SConfirmChatGPT + LineEnding + ChatGPTAccount
+  else if OverridesPlan then
+    Prompt := SConfirmChatGPTOverride
+  else Exit(True);
+  Result := MessageDlg(SConfirmation, Prompt + LineEnding + Provider + ' / ' + Model,
+    mtConfirmation, [mbYes, mbNo], 0) = mrYes;
+end;
+
 procedure TProject.OnAIBatchClick(Sender: TObject);
 var
   list: TAIBatchWorkItemList;
@@ -2375,7 +2389,16 @@ begin
       )
     );
     try
-      batchPrep := orchestrator.PrepareBatch(flowId, list, maxPar, associationMode);
+      orchestrator.ConfirmUsage := @ConfirmAIUsage;
+      try
+        batchPrep := orchestrator.PrepareBatch(flowId, list, maxPar, associationMode);
+      except
+        on E: EAICredentialError do
+        begin
+          ShowMessage(E.Message);
+          Exit;
+        end;
+      end;
     finally
       orchestrator.Free;
     end;
@@ -5558,6 +5581,7 @@ begin
     ShowMessage(SNoVerseToAssociate);
     Exit;
   end;
+  if not ConfirmAIUsage(Connection.Provider, Connection.Model, Connection.OverridesChatGPTPlan) then Exit;
   RequestedReference := ID;
   RequestedGeneration := FVerseLoadGeneration;
   RequestedSource := v.Text;
@@ -5678,6 +5702,7 @@ begin
     )
   );
   try
+    orchestrator.ConfirmUsage := @ConfirmAIUsage;
     batchPrep := orchestrator.PrepareBatch('association', NodesVerses, MaxParallel,
       associationMode);
   finally
@@ -5714,6 +5739,7 @@ begin
     )
   );
   try
+    orchestrator.ConfirmUsage := @ConfirmAIUsage;
     batchPrep := orchestrator.PrepareBatch('translation', NodesVerses, MaxParallel);
   finally
     orchestrator.Free;

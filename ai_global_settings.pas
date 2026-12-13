@@ -189,7 +189,8 @@ begin
         Sections.Free;
       end;
       for I := 0 to High(FProviders) do
-        FProviders[I].Reference := Ini.ReadString(CredentialsSection, FProviders[I].Definition.Id, '');
+        if not UsesChatGPTPlan(FProviders[I].Definition.Id) then
+          FProviders[I].Reference := Ini.ReadString(CredentialsSection, FProviders[I].Definition.Id, '');
     finally
       Ini.Free;
     end;
@@ -259,6 +260,7 @@ end;
 procedure TAIGlobalSettings.StageCredential(const Provider, Secret: string);
 var I: Integer; Previous, ErrorMessage, NewSecret: string;
 begin
+  if UsesChatGPTPlan(Provider) then raise EAICredentialError.Create(SGlobalProviderInvalid);
   I := ProviderIndex(Provider);
   NewSecret := Trim(Secret);
   if TryResolveCredential(Provider, Previous, ErrorMessage) and

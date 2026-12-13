@@ -27,6 +27,7 @@ type
     Provider, Model, ApiKey: string;
     Definition: TAIProviderDefinition;
     UseResponses, UseNativeJSON: Boolean;
+    OverridesChatGPTPlan: Boolean;
     ProviderSource, ModelSource, CredentialSource: TAISettingSource;
   end;
 
@@ -54,7 +55,7 @@ procedure MigrateLegacyAISettings(Config: TProjectConfig);
 
 implementation
 
-uses Classes, ai_flow_config, ai_association_flow, llmclient;
+uses Classes, ai_flow_config, ai_association_flow, llmclient, ai_chatgpt_session;
 
 resourcestring
   SAIConfigurationMissing = 'Configure the AI model and API key in LLM Options before processing.';
@@ -231,6 +232,12 @@ end;
 
 procedure ResolveModelOptions(var Connection: TAIResolvedConnection);
 begin
+  if UsesChatGPTPlan(Connection.Provider) then
+  begin
+    Connection.UseResponses := True;
+    Connection.UseNativeJSON := False;
+    Exit;
+  end;
   Connection.UseResponses := RouteToResponses(Connection.Definition, Connection.Model);
   Connection.UseNativeJSON := Connection.Definition.IsBuiltin and
     SameText(AIProviderForModel(Connection.Model), Connection.Provider) and
@@ -271,7 +278,8 @@ begin
   begin
     Result.Model := Trim(FlowModel);
     Result.ModelSource := asoFlow;
-    if (FlowProvider = '') and not SameText(Result.Model, Common.Model) then
+    if (FlowProvider = '') and not UsesChatGPTPlan(Common.Provider) and
+       not SameText(Result.Model, Common.Model) then
     begin
       Result.Provider := AIProviderForModel(Result.Model);
       Result.ProviderSource := asoFlow;
@@ -282,12 +290,23 @@ begin
     Result.Provider := Trim(FlowProvider);
     Result.ProviderSource := asoFlow;
   end;
-  if (RequireModel and (Result.Model = '')) or (Result.Provider = '') then
+  if (RequireModel and (Result.Model = '') and not UsesChatGPTPlan(Result.Provider)) or
+     (Result.Provider = '') then
     raise EAICredentialError.Create(SAIConfigurationMissing);
   if not Global.TryGetProvider(Result.Provider, Result.Definition) then
     raise EAICredentialError.Create(SAIUnsupportedProvider);
   Result.Provider := Result.Definition.Id;
+  Result.OverridesChatGPTPlan := (UsesChatGPTPlan(Common.Provider) or
+    UsesChatGPTPlan(Global.ReadValue(aisProvider))) and
+    not UsesChatGPTPlan(Result.Provider);
   ResolveModelOptions(Result);
+  if UsesChatGPTPlan(Result.Provider) then
+  begin
+    // Keep existing BYOK settings dormant. Only the transport reads the session.
+    Result.CredentialSource := asoGlobal;
+    if RequireModel then RequireChatGPTModel(Result.Model);
+    Exit;
+  end;
   if FlowKey <> '' then
   begin
     if FlowKeyProvider = '' then raise EAICredentialError.Create(SAIUnboundCredential);
