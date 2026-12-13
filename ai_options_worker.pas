@@ -8,22 +8,23 @@ uses Classes, SysUtils, ai_effective_settings;
 
 type
   TAIOptionsOperation = (aoListModels, aoTestConnection, aoChatGPTLogin,
-    aoChatGPTSwitch, aoChatGPTRefresh);
+    aoChatGPTSwitch, aoChatGPTRefresh, aoChatGPTSelect, aoChatGPTSignOut);
   IAIOptionsTask = interface
     ['{BBA934C8-7FF2-4444-9D17-420711DE2776}']
     function Finished: Boolean;
-    procedure Cancel;
+    function Cancel: Boolean;
+    function RevocationConfirmed: Boolean;
     function FirstRegistration: Boolean;
     procedure ReadResult(Models: TStrings; out Failure: string);
   end;
 
 function StartAIOptionsTask(Operation: TAIOptionsOperation;
-  const Connection: TAIResolvedConnection): IAIOptionsTask;
+  const Connection: TAIResolvedConnection; const ClientID: string = ''): IAIOptionsTask;
 
 implementation
 
 uses llmclient, ai_model_discovery, ai_chatgpt_session, ai_chatgpt_login,
-  ai_chatgpt_http, ai_providers;
+  ai_chatgpt_http, ai_chatgpt_accounts, ai_providers;
 
 resourcestring
   rsEmptyReply = 'The provider returned an empty response.';
@@ -32,8 +33,10 @@ type
   TTaskResult = class(TInterfacedObject, IAIOptionsTask)
   private
     FDone, FCancelled: LongInt;
-    FLogin: TChatGPTLogin;
-    FFirstRegistration: Boolean;
+    FTemporary: TChatGPTLogin;
+    FFirstRegistration, FRevoked: Boolean;
+    FClientID: string;
+    FVersion: Int64;
     FSlugs: TStringList;
     FOperation: TAIOptionsOperation;
   public
@@ -42,7 +45,9 @@ type
     constructor Create;
     destructor Destroy; override;
     function Finished: Boolean;
-    procedure Cancel;
+    function Cancel: Boolean;
+    function RevocationConfirmed: Boolean;
+    function BeginCommit: Boolean;
     function FirstRegistration: Boolean;
     procedure ReadResult(Models: TStrings; out Failure: string);
   end;
@@ -53,6 +58,7 @@ type
     FConnection: TAIResolvedConnection;
     FResult: TTaskResult;
     FLifetime: IAIOptionsTask;
+    procedure ExecutePlan;
   protected
     procedure Execute; override;
   end;
@@ -76,9 +82,21 @@ begin
   Result := InterlockedCompareExchange(FDone, 0, 0) <> 0;
 end;
 
-procedure TTaskResult.Cancel;
+function TTaskResult.Cancel: Boolean;
 begin
-  InterlockedExchange(FCancelled, 1);
+  // Do not detach a task after it has begun committing a change of account.
+  Result := InterlockedCompareExchange(FCancelled, 1, 0) <> 2;
+end;
+
+function TTaskResult.BeginCommit: Boolean;
+begin
+  Result := InterlockedCompareExchange(FCancelled, 2, 0) = 0;
+  if Result then CheckChatGPTSession(FVersion);
+end;
+
+function TTaskResult.RevocationConfirmed: Boolean;
+begin
+  Result := FRevoked;
 end;
 
 function TTaskResult.FirstRegistration: Boolean;
@@ -90,20 +108,79 @@ procedure TTaskResult.ReadResult(Models: TStrings; out Failure: string);
 begin
   if not Finished then raise EInvalidOperation.Create('The request is still running.');
   Failure := ErrorMessage;
-  if (Failure <> '') or (InterlockedCompareExchange(FCancelled, 0, 0) <> 0) then Exit;
-  // Only an options dialog still holding this task can publish a new session.
+  if (Failure <> '') or (InterlockedCompareExchange(FCancelled, 0, 0) = 1) then Exit;
   try
+    if FOperation >= aoChatGPTLogin then CheckChatGPTSession(FVersion);
     case FOperation of
-      aoChatGPTLogin, aoChatGPTSwitch:
-        begin
-          FFirstRegistration := RememberChatGPTLogin(FLogin);
-          ActivateChatGPTSession(FLogin.AccessToken,FLogin.AccountLabel,FLogin.ExpiresUTC,FSlugs,Names);
-        end;
-      aoChatGPTRefresh: UpdateChatGPTModels(FLogin.AccessToken,FSlugs,Names);
+      aoChatGPTSignOut: ClearChatGPTSession;
+      aoChatGPTLogin, aoChatGPTSwitch, aoChatGPTSelect, aoChatGPTRefresh:
+        if FClientID <> '' then LoadChatGPTAccount(FClientID)
+        else if FOperation = aoChatGPTRefresh then
+          UpdateChatGPTModels(FTemporary.AccessToken,FSlugs,Names)
+        else
+          ActivateChatGPTSession(FTemporary.AccessToken,FTemporary.AccountLabel,
+            FTemporary.ExpiresUTC,FSlugs,Names);
       else Models.Assign(Names);
     end;
   except
     on E: Exception do Failure := E.Message;
+  end;
+end;
+
+procedure TOptionsWorker.ExecutePlan;
+var Accounts: TChatGPTAccounts; Login: TChatGPTLogin; ID: string;
+begin
+  ID := FResult.FClientID;
+  CheckChatGPTSession(FResult.FVersion);
+  if (FOperation = aoChatGPTRefresh) and (ID = '') then
+  begin
+    FResult.FTemporary.AccessToken := ChatGPTAccessTokenFor('',FResult.FVersion);
+    FetchChatGPTModels(FResult.FTemporary.AccessToken,FResult.FSlugs,FResult.Names);
+    Exit;
+  end;
+  Accounts := OpenChatGPTAccounts;
+  try
+    case FOperation of
+      aoChatGPTSignOut:
+        if FResult.BeginCommit then
+          FResult.FRevoked := Accounts.SignOut(ID);
+      aoChatGPTSelect:
+        begin
+          // A saved account already has its own model list. Check its grant
+          // before selecting it without sending a verse or fetching models.
+          Accounts.EnsureFresh(ID);
+          if FResult.BeginCommit then Accounts.Select(ID);
+        end;
+      aoChatGPTRefresh:
+        begin
+          Login.AccessToken := ChatGPTAccessTokenFor('',FResult.FVersion);
+          if InterlockedCompareExchange(FResult.FCancelled,0,0) <> 0 then Exit;
+          FetchChatGPTModels(Login.AccessToken,FResult.FSlugs,FResult.Names);
+          if FResult.BeginCommit then
+            Accounts.SaveModels(ID,Login.AccessToken,FResult.FSlugs,FResult.Names);
+        end;
+      aoChatGPTLogin, aoChatGPTSwitch:
+        begin
+          Login := LoginChatGPT(@FResult.FCancelled,FOperation = aoChatGPTSwitch,ID);
+          if InterlockedCompareExchange(FResult.FCancelled,0,0) <> 0 then Exit;
+          FetchChatGPTModels(Login.AccessToken,FResult.FSlugs,FResult.Names);
+          if not FResult.BeginCommit then Exit;
+          FResult.FFirstRegistration := RememberChatGPTLogin(Login);
+          if Login.RefreshToken <> '' then
+          begin
+            Accounts.SaveLogin(Login,FResult.FSlugs,FResult.Names);
+            FResult.FClientID := Login.ClientID;
+          end
+          else
+          begin
+            Accounts.UseTemporaryLogin(Login);
+            FResult.FTemporary := Login;
+            FResult.FClientID := '';
+          end;
+        end;
+    end;
+  finally
+    Accounts.Free;
   end;
 end;
 
@@ -112,15 +189,8 @@ var Client: TBaseLLMClient; Messages: array[0..0] of TLLMMessage; Reply: TLLMRes
 begin
   try
     try
-      if FOperation in [aoChatGPTLogin, aoChatGPTSwitch, aoChatGPTRefresh] then
-      begin
-        if FOperation = aoChatGPTRefresh then
-          FResult.FLogin.AccessToken := ChatGPTAccessTokenFor('')
-        else
-          FResult.FLogin := LoginChatGPT(@FResult.FCancelled, FOperation = aoChatGPTSwitch);
-        if InterlockedCompareExchange(FResult.FCancelled, 0, 0) = 0 then
-          FetchChatGPTModels(FResult.FLogin.AccessToken, FResult.FSlugs, FResult.Names);
-      end
+      if FOperation >= aoChatGPTLogin then
+        ExecutePlan
       else if UsesChatGPTPlan(FConnection.Provider) then
         raise EInvalidOperation.Create(rsEmptyReply)
       else if FOperation = aoListModels then
@@ -153,12 +223,14 @@ begin
 end;
 
 function StartAIOptionsTask(Operation: TAIOptionsOperation;
-  const Connection: TAIResolvedConnection): IAIOptionsTask;
+  const Connection: TAIResolvedConnection; const ClientID: string): IAIOptionsTask;
 var Worker: TOptionsWorker; State: TTaskResult;
 begin
   State := TTaskResult.Create;
   State.FOperation := Operation;
   Result := State;
+  State.FClientID := ClientID;
+  if Operation >= aoChatGPTLogin then State.FVersion := ChatGPTSessionVersion;
   Worker := TOptionsWorker.Create(True);
   try
     Worker.FOperation := Operation;

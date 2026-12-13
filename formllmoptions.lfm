@@ -409,6 +409,27 @@ object FrmLLMOptions: TFrmLLMOptions
       Caption = 'Translation'
     end
   end
+  object lblPlanAccount: TLabel
+    Left = 16
+    Top = 692
+    Width = 158
+    Height = 28
+    Anchors = [akLeft, akBottom]
+    AutoSize = False
+    Visible = False
+    FocusControl = cbPlanAccount
+  end
+  object cbPlanAccount: TComboBox
+    Left = 178
+    Top = 687
+    Width = 648
+    Height = 28
+    Anchors = [akLeft, akRight, akBottom]
+    Style = csDropDownList
+    TabOrder = 5
+    Visible = False
+    OnSelect = PlanAction
+  end
   object lblConnection: TLabel
     Left = 16
     Top = 687
@@ -472,7 +493,7 @@ object FrmLLMOptions: TFrmLLMOptions
     Height = 34
     Anchors = [akLeft, akBottom]
     Visible = False
-    TabOrder = 5
+    TabOrder = 6
     OnClick = PlanAction
   end
   object btnPlanOther: TButton
@@ -482,7 +503,7 @@ object FrmLLMOptions: TFrmLLMOptions
     Height = 34
     Anchors = [akLeft, akBottom]
     Visible = False
-    TabOrder = 6
+    TabOrder = 7
     OnClick = PlanAction
   end
   object btnPlanTest: TButton
@@ -492,7 +513,7 @@ object FrmLLMOptions: TFrmLLMOptions
     Height = 34
     Anchors = [akLeft, akBottom]
     Visible = False
-    TabOrder = 7
+    TabOrder = 8
     OnClick = PlanAction
   end
   object btnPlanUsage: TButton
@@ -502,7 +523,7 @@ object FrmLLMOptions: TFrmLLMOptions
     Height = 34
     Anchors = [akLeft, akBottom]
     Visible = False
-    TabOrder = 8
+    TabOrder = 9
     OnClick = PlanAction
   end
   object btnOK: TButton
@@ -513,7 +534,7 @@ object FrmLLMOptions: TFrmLLMOptions
     Caption = 'OK'
     Default = True
     Anchors = [akRight, akBottom]
-    TabOrder = 9
+    TabOrder = 10
     OnClick = btnOKClick
   end
   object btnCancel: TButton
@@ -525,6 +546,6 @@ object FrmLLMOptions: TFrmLLMOptions
     Cancel = True
     ModalResult = 2
     Anchors = [akRight, akBottom]
-    TabOrder = 10
+    TabOrder = 11
   end
 end

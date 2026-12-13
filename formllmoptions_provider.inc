@@ -379,14 +379,29 @@ begin
       FCatalogContext := C;
       if Assigned(FPlanTask) then
       begin
-        if FPlanOperation = aoChatGPTRefresh then lblConnection.Caption := rsCatalogLoading
-        else lblConnection.Caption := rsPlanOpening;
+        case FPlanOperation of
+          aoChatGPTRefresh: lblConnection.Caption := rsCatalogLoading;
+          aoChatGPTSelect: lblConnection.Caption := rsPlanSelecting;
+          aoChatGPTSignOut: lblConnection.Caption := rsPlanSigningOut;
+          else lblConnection.Caption := rsPlanOpening;
+        end;
       end
       else if ChatGPTAccount = '' then lblConnection.Caption := rsPlanSignedOut
       else if not ChatGPTModelAvailable(C.Model) then
         lblConnection.Caption := Format(rsPlanSignedIn,[ChatGPTAccount]) + LineEnding + rsPlanChoose
       else lblConnection.Caption := Format(rsPlanSelected,[ChatGPTAccount,C.Model]);
       lblConnection.Hint := lblConnection.Caption;
+      if FPlanReadError <> '' then lblCatalog.Caption := FPlanReadError
+      else if cbPlanAccount.Visible then
+      begin
+        if Assigned(FPlanTask) then lblCatalog.Caption := lblConnection.Caption
+        else if ChatGPTAccount = '' then lblCatalog.Caption := rsPlanPick
+        else if ChatGPTAccountID = '' then lblCatalog.Caption := rsPlanTemporary
+        else if not ChatGPTModelAvailable(C.Model) then lblCatalog.Caption := rsPlanChoose
+        else lblCatalog.Caption := rsPlanReady;
+      end
+      else if (ChatGPTAccount <> '') and (ChatGPTAccountID = '') then
+        lblCatalog.Caption := rsPlanTemporary;
       Exit;
     end;
     if Assigned(FTestTask) and (not SameCatalog(C, FTestContext) or
@@ -567,6 +582,7 @@ end;
 procedure TFrmLLMOptions.OptionsHidden(Sender: TObject);
 begin
   StopPlanTask;
+  FPlanAccountsLoaded := False;
   FDialogOpen := False;
   if Assigned(FTimer) then FTimer.Enabled := False;
   FTestTask := nil;

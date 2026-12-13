@@ -1,14 +1,23 @@
 resourcestring
   rsPlanHint = 'Choose a model above. Requests for one verse at a time use your ChatGPT plan or credits.';
   rsPlanReady = 'Test connection refreshes the model list without sending a verse.';
-  rsPlanSession = 'Sign in again after closing iBiblia. Your API keys are kept separately.';
+  rsPlanSession = 'Windows protects saved sessions for this user. Switching accounts takes effect immediately across projects. API keys are kept separately.';
   rsPlanFirst = 'To use your plan, authorize iBiblia in your browser. No API key is required.';
   rsPlanLogin = 'Continue with ChatGPT';
-  rsPlanOther = 'Other account...';
-  rsPlanEnd = 'Disconnect locally';
+  rsPlanOther = 'Add account...';
+  rsPlanEnd = 'Sign out';
+  rsPlanAccount = 'ChatGPT account';
+  rsPlanPick = 'Select a saved account or add another account.';
+  rsPlanSelect = 'Select account...';
+  rsPlanSignInAgain = '%s · Sign in again';
+  rsPlanSelecting = 'Checking the selected account...';
+  rsPlanSigningOut = 'Signing out of ChatGPT...';
+  rsPlanTemporary = 'This session cannot be renewed. Sign in again when it expires or after closing iBiblia.';
+  rsPlanRevokeWarning = 'Local credentials were removed. OpenAI did not confirm sign-out. Review connected apps in your ChatGPT account.';
+  rsPlanConfirm = 'Sign out of %s on this computer? Its saved session and model list will be removed. Other accounts will stay signed in.';
   rsPlanCancel = 'Cancel request';
   rsPlanUsage = 'Manage usage';
-  rsPlanInfo = 'Preview for one verse at a time. Verses, examples and instructions are sent to OpenAI and may use your ChatGPT plan or credits. The session lasts until you close iBiblia or it expires.';
+  rsPlanInfo = 'One verse at a time. Verses, examples and instructions are sent to OpenAI and may use your ChatGPT plan or credits. Saved sessions renew automatically.';
   rsPlanChoose = 'Choose a model from the account list. Chapters and model ranking are unavailable in this preview.';
   rsPlanSignedOut = 'Sign in below to load the models available to your account.';
   rsPlanSignedIn = 'Using ChatGPT plan · %s';
@@ -46,6 +55,50 @@ begin
   end;
 end;
 
+procedure TFrmLLMOptions.FillPlanAccounts;
+var Names: TStringList; I: Integer; ID: string;
+begin
+  FPlanAccountsLoaded := True;
+  FPlanReadError := ChatGPTSessionError;
+  Names := TStringList.Create;
+  cbPlanAccount.Items.BeginUpdate;
+  try
+    cbPlanAccount.Items.Clear;
+    try
+      ListChatGPTAccounts(FPlanIDs,Names,FSignedOutIDs);
+    except
+      on E: Exception do
+      begin
+        FPlanReadError := E.Message;
+        FPlanIDs.Clear;
+        Exit;
+      end;
+    end;
+    ID := ChatGPTAccountID;
+    // A second instance can sign out while this dialog is closed.
+    if (ID <> '') and ((FPlanIDs.IndexOf(ID) < 0) or (FSignedOutIDs.IndexOf(ID) >= 0)) then
+    begin
+      ClearChatGPTSession;
+      ID := '';
+    end;
+    if Names.Count = 0 then Exit;
+    for I := 0 to Names.Count - 1 do
+      if FSignedOutIDs.IndexOf(FPlanIDs[I]) >= 0 then
+        Names[I] := Format(rsPlanSignInAgain,[Names[I]]);
+    if ID = '' then
+    begin
+      FPlanIDs.Insert(0,'');
+      if ChatGPTAccount = '' then Names.Insert(0,rsPlanSelect)
+      else Names.Insert(0,ChatGPTAccount);
+    end;
+    cbPlanAccount.Items.Assign(Names);
+    cbPlanAccount.ItemIndex := FPlanIDs.IndexOf(ID);
+  finally
+    cbPlanAccount.Items.EndUpdate;
+    Names.Free;
+  end;
+end;
+
 procedure TFrmLLMOptions.ShowPlanControls;
 var IsPlan, Busy, Connected: Boolean; I: Integer;
 
@@ -58,7 +111,8 @@ var IsPlan, Busy, Connected: Boolean; I: Integer;
   end;
 
 begin
-  Connected := ChatGPTAccount <> '';
+  IsPlan := UsesChatGPTPlan(CurrentProvider);
+  Connected := IsPlan and (ChatGPTAccount <> '');
   KeyOrPlan(leGlobalKey, lblPlanGlobal, UsesChatGPTPlan(ProviderId(cbGlobalProvider)));
   if lblPlanGlobal.Visible then lblGlobalDescription.Caption := rsPlanSession
   else lblGlobalDescription.Caption := rsGlobalDescription;
@@ -91,9 +145,16 @@ begin
   Busy := Assigned(FPlanTask);
   pcFlows.Enabled := not Busy;
   btnOK.Enabled := not Busy;
+  cbPlanAccount.Visible := IsPlan and (cbPlanAccount.Items.Count > 0);
+  cbPlanAccount.Enabled := not Busy;
+  lblPlanAccount.Visible := cbPlanAccount.Visible;
+  lblPlanAccount.Caption := rsPlanAccount;
+  lblConnection.Visible := not cbPlanAccount.Visible;
   if not IsPlan then Exit;
-  if Busy then btnPlanLogin.Caption := rsPlanCancel
+  btnPlanLogin.Enabled := not Busy or (FPlanOperation <> aoChatGPTSignOut);
+  if Busy and (FPlanOperation <> aoChatGPTSignOut) then btnPlanLogin.Caption := rsPlanCancel
   else if Connected then btnPlanLogin.Caption := rsPlanEnd
+  else if cbPlanAccount.Visible then btnPlanLogin.Caption := rsPlanSelect
   else btnPlanLogin.Caption := rsPlanLogin;
   btnPlanOther.Caption := rsPlanOther;
   btnPlanOther.Enabled := not Busy;
@@ -105,11 +166,19 @@ end;
 procedure TFrmLLMOptions.StopPlanTask;
 begin
   if not Assigned(FPlanTask) then Exit;
-  FPlanTask.Cancel;
+  if (FPlanOperation = aoChatGPTSignOut) or not FPlanTask.Cancel then Exit;
   FPlanTask := nil;
+  FPlanAccountsLoaded := False;
+end;
+
+procedure TFrmLLMOptions.PlanCloseQuery(Sender: TObject; var CanClose: Boolean);
+begin
+  StopPlanTask;
+  CanClose := not Assigned(FPlanTask);
 end;
 
 procedure TFrmLLMOptions.PlanAction(Sender: TObject);
+var ID: string; I: Integer;
 begin
   if not UsesChatGPTPlan(CurrentProvider) then Exit;
   if Sender = btnPlanUsage then
@@ -119,14 +188,43 @@ begin
   end;
   if Assigned(FPlanTask) then
     StopPlanTask
-  else if (Sender = btnPlanLogin) and (ChatGPTAccount <> '') then
-    ClearChatGPTSession
+  else if (Sender = btnPlanLogin) and (ChatGPTAccount <> '') and (ChatGPTAccountID = '') then
+  begin
+    FPlanAccountsLoaded := False;
+    ClearChatGPTSession;
+  end
   else
   begin
-    if Sender = btnPlanTest then FPlanOperation := aoChatGPTRefresh
+    ID := '';
+    if Sender = cbPlanAccount then
+    begin
+      I := cbPlanAccount.ItemIndex;
+      if (I < 0) or (I >= FPlanIDs.Count) then Exit;
+      ID := FPlanIDs[I];
+      if (ID = '') or (ID = ChatGPTAccountID) then Exit;
+      if FSignedOutIDs.IndexOf(ID) >= 0 then FPlanOperation := aoChatGPTLogin
+      else FPlanOperation := aoChatGPTSelect;
+    end
+    else if Sender = btnPlanTest then
+    begin
+      FPlanOperation := aoChatGPTRefresh;
+      ID := ChatGPTAccountID;
+    end
     else if Sender = btnPlanOther then FPlanOperation := aoChatGPTSwitch
+    else if ChatGPTAccountID <> '' then
+    begin
+      if MessageDlg(rsPlanEnd,Format(rsPlanConfirm,[ChatGPTAccount]),
+        mtConfirmation,[mbYes,mbNo],0) <> mrYes then Exit;
+      ID := ChatGPTAccountID;
+      FPlanOperation := aoChatGPTSignOut;
+    end
+    else if cbPlanAccount.Visible then
+    begin
+      cbPlanAccount.DroppedDown := True;
+      Exit;
+    end
     else FPlanOperation := aoChatGPTLogin;
-    FPlanTask := StartAIOptionsTask(FPlanOperation, Default(TAIResolvedConnection));
+    FPlanTask := StartAIOptionsTask(FPlanOperation, Default(TAIResolvedConnection),ID);
     FTimer.Enabled := True;
   end;
   FAutoPending := True;
@@ -134,19 +232,37 @@ begin
 end;
 
 procedure TFrmLLMOptions.PollPlanTask;
-var Failure: string; Welcome: Boolean;
+var Failure: string; Welcome, Revoked: Boolean; Combo: TComboBox;
 begin
   if not Assigned(FPlanTask) or not FPlanTask.Finished then Exit;
   try
     FPlanTask.ReadResult(nil, Failure);
     Welcome := FPlanTask.FirstRegistration;
+    Revoked := FPlanTask.RevocationConfirmed;
   finally
     FPlanTask := nil;
+    FPlanAccountsLoaded := False;
+  end;
+  if (Failure = '') and (FPlanOperation in [aoChatGPTSelect,aoChatGPTSwitch,aoChatGPTLogin]) then
+  begin
+    Combo := ActiveModelControl;
+    if (Combo.Tag = 1) and Combo.Enabled and not ChatGPTModelAvailable(ModelID(Combo)) then
+    begin
+      FLoadingSettings := True;
+      try
+        Combo.ItemIndex := -1;
+        Combo.Text := '';
+      finally
+        FLoadingSettings := False;
+      end;
+    end;
   end;
   FAutoPending := True;
   UpdateTestEnabled;
   if Failure <> '' then
     MessageDlg(rsTestFailedTitle, Failure, mtError, [mbOK], 0)
+  else if (FPlanOperation = aoChatGPTSignOut) and not Revoked then
+    MessageDlg(rsPlanEnd, rsPlanRevokeWarning, mtWarning, [mbOK], 0)
   else if FPlanOperation = aoChatGPTRefresh then
     MessageDlg(rsTestResultTitle, rsPlanChecked, mtInformation, [mbOK], 0)
   else if Welcome then

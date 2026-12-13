@@ -839,6 +839,7 @@ begin
       Client := llmclient.CreateBackend(FConnection.Definition, FConnection.Model,
         FConnection.ApiKey, FConnection.UseResponses, FConnection.UseNativeJSON);
       Client.PreferFastResponse := True;
+      CheckAIConnectionSession(FConnection);
       FResponse := Client.Generate(FMessages, FFormat);
     except
       on E: Exception do
@@ -867,6 +868,7 @@ begin
 
     if RequestThread.ErrorMessage <> '' then
       raise Exception.Create(RequestThread.ErrorMessage);
+    CheckAIConnectionSession(Connection);
     Result := RequestThread.Response;
   finally
     RequestThread.Free;

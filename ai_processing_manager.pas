@@ -319,6 +319,7 @@ begin
           if FManager.CancellationRequested then
             Continue;
           FClient.PreferFastResponse := job.Flow.Name = 'association';
+          CheckAIConnectionSession(FManager.FConnection);
           resp := FClient.Generate(msgs, job.Flow.OutputFormat);
           job.RawContent := resp.Content;
           job.Usage := resp.Usage;
@@ -748,6 +749,7 @@ begin
               raise Exception.Create('Missing Parsed result in job when applying result');
             if job.Parsed.ParseError <> '' then
               raise Exception.Create('Parse error: ' + job.Parsed.ParseError);
+            CheckAIConnectionSession(FConnection);
             job.Flow.ApplyResult(job.Parsed, job.Verse);
           except
             on E: Exception do

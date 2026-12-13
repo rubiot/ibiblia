@@ -73,6 +73,7 @@ type
     FDefinition: TAIProviderDefinition;
     FProtocol: TAIProviderProtocol;
     FNativeJSON: Boolean;
+    FChatGPTVersion: Int64;
     procedure BindProvider(const Definition: TAIProviderDefinition; UseResponses, UseNativeJSON: Boolean);
   protected
     constructor CreateBuiltin(const ProviderID, AModel, AApiKey: string; ATimeout: Integer);
@@ -492,6 +493,7 @@ begin
   FDefinition := Definition;
   FDefinition.BaseURL := NormalizeProviderBaseURL(Definition.BaseURL);
   FProvider := Definition.Id;
+  if UsesChatGPTPlan(FProvider) then FChatGPTVersion := ChatGPTSessionVersion;
   FProtocol := Definition.Protocol;
   if Definition.IsBuiltin and SameText(Definition.Id,'OpenAI') then
     if UseResponses then FProtocol := appOpenAIResponses else FProtocol := appOpenAIChat;
@@ -730,7 +732,7 @@ end;
 
 function TProviderLLMClient.SendChatGPTRequest(const Body: string): TJSONObject;
 begin
-  Result := CompleteChatGPTResponse(ChatGPTAccessTokenFor(FModel),Body,FTimeout);
+  Result := CompleteChatGPTResponse(ChatGPTAccessTokenFor(FModel,FChatGPTVersion),Body,FTimeout);
 end;
 
 function TProviderLLMClient.Generate(const Messages: array of TLLMMessage;
@@ -745,6 +747,7 @@ begin
     FLastUsage.RequestUTC := LocalTimeToUniversal(Now);
     Obj := SendChatGPTRequest(ChatGPTRequestBody(FModel,MessagesToJSONArray(Messages)));
     try
+      CheckChatGPTSession(FChatGPTVersion);
       ReadUsage(Obj,appOpenAIResponses,'',FLastUsage);
       Result.Usage := FLastUsage;
       ParseResponses(Obj,Result);

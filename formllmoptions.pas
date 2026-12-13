@@ -51,6 +51,8 @@ type
     btnEvaluate: TButton;
     btnPlanLogin, btnPlanOther, btnPlanTest, btnPlanUsage: TButton;
     lblPlanGlobal, lblPlanProject: TLabel;
+    lblPlanAccount: TLabel;
+    cbPlanAccount: TComboBox;
     cbModel: TComboBox;
     gbCommonSettings: TGroupBox;
     LabelModel: TLabel;
@@ -112,6 +114,9 @@ type
     FCatalogTask, FTestTask: IAIOptionsTask;
     FPlanTask: IAIOptionsTask;
     FPlanOperation: TAIOptionsOperation;
+    FPlanIDs, FSignedOutIDs: TStringList;
+    FPlanAccountsLoaded: Boolean;
+    FPlanReadError: string;
     FGlobalAPIModel, FProjectAPIModel: string;
     FCatalogContext, FTestContext: TAIResolvedConnection;
     FContextPage: TTabSheet;
@@ -122,6 +127,8 @@ type
     FLoadedApiKeys: array[TAICredentialScope] of string;
     function ActiveFlowIndex: Integer;
     procedure ShowPlanControls;
+    procedure FillPlanAccounts;
+    procedure PlanCloseQuery(Sender: TObject; var CanClose: Boolean);
     procedure SwitchModelSource(Combo: TComboBox; const Provider: string; var Prior: string);
     procedure PollPlanTask;
     procedure StopPlanTask;
@@ -619,6 +626,10 @@ begin
   ApplyFormStyle(Self);
   FLoadingSettings := True;
   FProviderIds := TStringList.Create;
+  FPlanIDs := TStringList.Create;
+  FPlanIDs.CaseSensitive := True;
+  FSignedOutIDs := TStringList.Create;
+  FSignedOutIDs.CaseSensitive := True;
   FCatalogNames := TStringList.Create;
   FTimer := TTimer.Create(Self);
   FTimer.Enabled := False;
@@ -626,6 +637,7 @@ begin
   FTimer.OnTimer := @PollTasks;
   OnShow := @OptionsShown;
   OnHide := @OptionsHidden;
+  OnCloseQuery := @PlanCloseQuery;
   FInheritControls[aisProvider] := chkInheritModel;
   FSourceLabels[aisProvider] := lblModelSource;
   FInheritControls[aisModel] := chkInheritModel;
@@ -744,6 +756,7 @@ end;
 procedure TFrmLLMOptions.UpdateTestEnabled;
 begin
   if FLoadingSettings or not Assigned(FGlobalSettings) then Exit;
+  if UsesChatGPTPlan(CurrentProvider) and not FPlanAccountsLoaded then FillPlanAccounts;
   RefreshCatalog(False);
   ShowPlanControls;
   ShowConnection;
@@ -1810,6 +1823,8 @@ destructor TFrmLLMOptions.Destroy;
 begin
   OptionsHidden(nil);
   FProviderIds.Free;
+  FSignedOutIDs.Free;
+  FPlanIDs.Free;
   FCatalogNames.Free;
   FreeAndNil(FGlobalSettings);
   inherited Destroy;

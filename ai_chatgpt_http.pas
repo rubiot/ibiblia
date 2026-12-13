@@ -7,7 +7,14 @@ interface
 uses Classes, SysUtils;
 
 type
-  EChatGPTRequestError = class(Exception);
+  EChatGPTRequestError = class(Exception)
+  private
+    FStatus: Integer;
+    FRefreshRejected: Boolean;
+  public
+    property Status: Integer read FStatus;
+    property RefreshRejected: Boolean read FRefreshRejected;
+  end;
   TChatGPTStreamReader = function(const Chunk: string): Boolean of object;
 
 function ChatGPTAuthRequest(const URL, FormBody: string): string;
@@ -16,6 +23,7 @@ procedure FetchChatGPTModels(const AccessToken: string; Slugs, DisplayNames: TSt
 procedure StreamChatGPTResponse(const AccessToken, JSON: string; Timeout: Integer;
   Reader: TChatGPTStreamReader);
 procedure RaiseChatGPTFailure(const Code: string; Status: Integer = 0);
+procedure RaiseChatGPTHTTPFailure(const Body: string; Status: Integer);
 
 implementation
 
@@ -36,7 +44,7 @@ resourcestring
   SNotWindows = 'The ChatGPT plan is only supported on Windows.';
 
 procedure RaiseChatGPTFailure(const Code: string; Status: Integer);
-var Detail: string;
+var Detail: string; Failure: EChatGPTRequestError;
 begin
   // Never expose arbitrary server diagnostics, OAuth parameters or response bodies.
   case Code of
@@ -59,7 +67,16 @@ begin
     end;
   end;
   if Status <> 0 then Detail := Detail + ' (HTTP ' + IntToStr(Status) + ')';
-  raise EChatGPTRequestError.Create(Detail);
+  Failure := EChatGPTRequestError.Create(Detail);
+  Failure.FStatus := Status;
+  // Only a confirmed token-endpoint rejection is grounds to forget a session.
+  if (Status = 400) or (Status = 401) or (Status = 403) then
+    case Code of
+      'invalid_grant', 'invalid_refresh_token', 'token_expired',
+      'refresh_token_expired', 'refresh_token_invalidated', 'refresh_token_reused':
+        Failure.FRefreshRejected := True;
+    end;
+  raise Failure;
 end;
 
 function ReadErrorCode(const Body: string): string;
@@ -71,7 +88,8 @@ begin
     try
       if not (Doc is TJSONObject) then Exit;
       Error := TJSONObject(Doc).Find('error');
-      if Error is TJSONObject then Result := TJSONObject(Error).Get('code','');
+      if Error is TJSONObject then Result := TJSONObject(Error).Get('code','')
+      else if Assigned(Error) and (Error.JSONType = jtString) then Result := Error.AsString;
     finally
       Doc.Free;
     end;
@@ -80,14 +98,20 @@ begin
   end;
 end;
 
+procedure RaiseChatGPTHTTPFailure(const Body: string; Status: Integer);
+begin
+  RaiseChatGPTFailure(ReadErrorCode(Body), Status);
+end;
+
 type
-  TChatGPTEndpoint = (ceToken, ceSigningKeys, ceModels, ceResponses);
+  TChatGPTEndpoint = (ceToken, ceRevoke, ceSigningKeys, ceModels, ceResponses);
 
 const
   AuthHost = 'auth.openai.com';
   APIHost = 'api.openai.com';
   EndpointPaths: array[TChatGPTEndpoint] of string = (
-    '/api/accounts/oauth/token', '/.well-known/jwks.json', '/v1/models', '/v1/responses');
+    '/api/accounts/oauth/token', '/api/accounts/oauth/revoke',
+    '/.well-known/jwks.json', '/v1/models', '/v1/responses');
 
 {$IFDEF MSWINDOWS}
 // Not declared by the WinHTTP unit shipped with FPC 3.2.2.
@@ -107,21 +131,23 @@ var
   Bytes: string;
   Started, Total: QWord;
   C: Char;
-  Streaming: Boolean;
+  Streaming, RotationSent: Boolean;
 
   procedure CheckRunning;
   begin
-    if (GetCurrentThreadId <> MainThreadID) and TThread.CheckTerminated then Abort;
+    if not RotationSent and (GetCurrentThreadId <> MainThreadID) and
+       TThread.CheckTerminated then Abort;
     if GetTickCount64 - Started > QWord(Timeout) then
       raise EChatGPTRequestError.Create(SUnavailable);
   end;
 
 begin
   Result := '';
-  if (Timeout <= 0) or ((Endpoint in [ceToken,ceResponses]) <> (Body <> '')) or
+  if (Timeout <= 0) or ((Endpoint in [ceToken,ceRevoke,ceResponses]) <> (Body <> '')) or
      ((Endpoint = ceResponses) <> Assigned(Reader)) then
     raise EArgumentException.Create(SInvalidRequest);
   Started := GetTickCount64;
+  RotationSent := False;
   CheckRunning;
   Host := AuthHost;
   Path := UTF8Decode(EndpointPaths[Endpoint]);
@@ -136,7 +162,7 @@ begin
       if (Ord(C) < 33) or (Ord(C) > 126) then raise EArgumentException.Create(SInvalidRequest);
     Headers := Headers + #13#10'Authorization: Bearer ' + UTF8Decode(AccessToken);
   end;
-  if Endpoint = ceToken then
+  if Endpoint in [ceToken,ceRevoke] then
     Headers := Headers + #13#10'Content-Type: application/x-www-form-urlencoded'
   else if Endpoint = ceResponses then
     Headers := Headers + #13#10'Content-Type: application/json';
@@ -156,6 +182,9 @@ begin
     CheckRunning;
     if not WinHttpSendRequest(Handle,PWideChar(Headers),Length(Headers),Pointer(Body),
       Length(Body),Length(Body),0) then RaiseLastOSError;
+    // A canceled caller may discard its own result, but the account owner must
+    // finish receiving and saving a refresh token already rotated by OpenAI.
+    RotationSent := (Endpoint = ceToken) and Body.StartsWith('grant_type=refresh_token&');
     if not WinHttpReceiveResponse(Handle,nil) then RaiseLastOSError;
     Size := SizeOf(Status);
     if not WinHttpQueryHeaders(Handle,WINHTTP_QUERY_STATUS_CODE or WINHTTP_QUERY_FLAG_NUMBER,
@@ -179,7 +208,7 @@ begin
         else Buffer.WriteBuffer(Chunk,Count);
       until False;
       if Buffer.Size > 0 then SetString(Result,PAnsiChar(Buffer.Memory),Buffer.Size);
-      if Status <> 200 then RaiseChatGPTFailure(ReadErrorCode(Result),Status);
+      if Status <> 200 then RaiseChatGPTHTTPFailure(Result,Status);
     finally
       Buffer.Free;
     end;
@@ -199,6 +228,8 @@ function ChatGPTAuthRequest(const URL, FormBody: string): string;
 begin
   if (URL = 'https://' + AuthHost + EndpointPaths[ceToken]) and (FormBody <> '') then
     Exit(Request(ceToken,'',FormBody,15000));
+  if (URL = 'https://' + AuthHost + EndpointPaths[ceRevoke]) and (FormBody <> '') then
+    Exit(Request(ceRevoke,'',FormBody,5000));
   if (URL = 'https://' + AuthHost + EndpointPaths[ceSigningKeys]) and (FormBody = '') then
     Exit(Request(ceSigningKeys,'','',15000));
   raise EArgumentException.Create(SInvalidRequest);

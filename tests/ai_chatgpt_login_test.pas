@@ -28,11 +28,19 @@ type
     procedure MissingDirectGrantDoesNotAuthorizePlan;
     procedure BrokenTokenReplyDoesNotLeakCredentials;
     procedure CancelBeforeExchangeOrOpeningBrowser;
+    procedure LoginRetainsGrantedScopesAndOptionalRenewal;
+    procedure RefreshRotatesBothTokensAndPreservesRegistration;
+    procedure RefreshHonorsEarliestTimeAndRemovedPermission;
+    procedure InvalidatedRefreshRequiresNewSignIn;
+    procedure FailedRenewalPreservesCredentialsAndHidesErrors;
+    procedure RevocationConfirmsEmptySuccessAndRetriesServerFailure;
+    procedure RevocationReportsUnconfirmedFailures;
+    procedure InvalidRegistrationAndRevokeDestinationRejected;
   end;
 
 implementation
 
-uses SysUtils, DateUtils, httpprotocol, ai_chatgpt_login, ai_chatgpt_crypto
+uses SysUtils, DateUtils, httpprotocol, ai_chatgpt_login, ai_chatgpt_crypto, ai_chatgpt_http
   {$IFDEF MSWINDOWS}, WinSock2, URIParser{$ENDIF};
 
 const
@@ -41,6 +49,13 @@ const
   DirectScope = 'chatgpt.tokens.use.direct';
 
 type
+  TSessionClient = class(TChatGPTAuthClient)
+  public
+    URLSent, FormSent, Response, ErrorBody: string;
+    Requests, Status, FailuresLeft: Integer;
+    function AuthRequest(const URL, Body: string): string; override;
+  end;
+
   TTestAuthorization = class(TChatGPTAuthorization)
   public
     TokenReply, TokenForm: string;
@@ -51,6 +66,31 @@ type
     procedure ValidateIdentity(const IDToken, JWKS: string;
       out Subject, Email: string); override;
   end;
+
+function TSessionClient.AuthRequest(const URL, Body: string): string;
+begin
+  Inc(Requests);
+  URLSent := URL;
+  FormSent := Body;
+  if FailuresLeft > 0 then
+  begin
+    Dec(FailuresLeft);
+    if Status = 0 then raise EOSError.Create('synthetic-secret');
+    RaiseChatGPTHTTPFailure(ErrorBody, Status);
+  end;
+  Result := Response;
+end;
+
+function SavedLogin: TChatGPTLogin;
+begin
+  Result := Default(TChatGPTLogin);
+  Result.AccessToken := 'old-access';
+  Result.RefreshToken := 'old+refresh=&';
+  Result.AccountLabel := 'test@example.invalid';
+  Result.SubjectHash := ChatGPTChallenge(TestSubject);
+  Result.ClientID := 'oaiapp_test';
+  Result.GrantedScopes := 'openid offline_access ' + DirectScope;
+end;
 
 function Param(const URL, Name: string): string;
 var Item, S: string;
@@ -349,6 +389,231 @@ begin
   finally
     A.Free;
   end;
+end;
+
+procedure TChatGPTLoginTests.LoginRetainsGrantedScopesAndOptionalRenewal;
+var A: TTestAuthorization; Login: TChatGPTLogin;
+begin
+  A := TTestAuthorization.Start;
+  try
+    A.TokenReply := StringReplace(A.TokenReply, '"expires_in":3600,',
+      '"expires_in":3600,"refresh_token":"renewable","earliest_refresh_at":1790036132,', []);
+    AssertTrue(A.AcceptCallback(A.Callback('&code=test&client_id=oaiapp_test')));
+    Login := A.Exchange(nil);
+    AssertEquals('renewable', Login.RefreshToken);
+    AssertEquals('offline_access chatgpt.tokens.use.direct resource.invoke', Login.GrantedScopes);
+    AssertEquals(Int64(1790036132), DateTimeToUnix(Login.EarliestRefreshUTC, True));
+  finally
+    A.Free;
+  end;
+  A := TTestAuthorization.Start;
+  try
+    A.TokenReply := StringReplace(A.TokenReply, 'offline_access ', '', []);
+    A.TokenReply := StringReplace(A.TokenReply, '"expires_in":3600,',
+      '"expires_in":3600,"refresh_token":"unexpected",', []);
+    AssertTrue(A.AcceptCallback(A.Callback('&code=test&client_id=oaiapp_test')));
+    Login := A.Exchange(nil);
+    AssertEquals('synthetic-access', Login.AccessToken);
+    AssertEquals('', Login.RefreshToken);
+    AssertFalse(A.Revoke(Login));
+    try
+      A.Renew(Login);
+      Fail('Session without a refresh token was renewed');
+    except on E: EChatGPTReauthRequired do ; end;
+    AssertEquals(2, A.Requests);
+  finally
+    A.Free;
+  end;
+end;
+
+procedure TChatGPTLoginTests.RefreshRotatesBothTokensAndPreservesRegistration;
+var A: TSessionClient; Login, NewLogin: TChatGPTLogin;
+begin
+  Login := SavedLogin;
+  A := TSessionClient.Create;
+  try
+    A.Response := '{"access_token":"new-access","refresh_token":"new-refresh",' +
+      '"expires_in":3600,"token_type":"Bearer","earliest_refresh_at":"2026-11-01T15:15:17Z"}';
+    NewLogin := A.Renew(Login);
+    AssertEquals(1, A.Requests);
+    AssertEquals('https://auth.openai.com/api/accounts/oauth/token', A.URLSent);
+    AssertEquals('refresh_token', Param(A.FormSent, 'grant_type'));
+    AssertEquals(Login.ClientID, Param(A.FormSent, 'client_id'));
+    AssertEquals(Login.RefreshToken, Param(A.FormSent, 'refresh_token'));
+    AssertEquals('https://api.openai.com/v1', Param(A.FormSent, 'resource'));
+    AssertTrue(Pos('scope=', A.FormSent) = 0);
+    AssertTrue(Pos(Login.AccessToken, A.FormSent) = 0);
+    AssertTrue(Pos(Login.AccountLabel, A.FormSent) = 0);
+    AssertEquals('new-access', NewLogin.AccessToken);
+    AssertEquals('new-refresh', NewLogin.RefreshToken);
+    AssertEquals(Login.GrantedScopes, NewLogin.GrantedScopes);
+    AssertEquals(Login.ClientID, NewLogin.ClientID);
+    AssertEquals(Login.AccountLabel, NewLogin.AccountLabel);
+    AssertEquals(Login.SubjectHash, NewLogin.SubjectHash);
+    AssertTrue(NewLogin.ExpiresUTC > IncMinute(LocalTimeToUniversal(Now), 58));
+    AssertTrue(NewLogin.EarliestRefreshUTC = EncodeDateTime(2026, 11, 1, 15, 15, 17, 0));
+    AssertEquals('old+refresh=&', Login.RefreshToken);
+    A.Response := '{"access_token":"next","refresh_token":"rotated","token_type":"bearer",' +
+      '"scope":"chatgpt.tokens.use.direct","expires_in":3600,"earliest_refresh_at":1790036132000}';
+    NewLogin.EarliestRefreshUTC := 0;
+    NewLogin := A.Renew(NewLogin);
+    AssertEquals('new-refresh', Param(A.FormSent, 'refresh_token'));
+    AssertEquals('rotated', NewLogin.RefreshToken);
+    AssertEquals(DirectScope, NewLogin.GrantedScopes);
+    AssertEquals(Int64(1790036132), DateTimeToUnix(NewLogin.EarliestRefreshUTC, True));
+  finally
+    A.Free;
+  end;
+end;
+
+procedure TChatGPTLoginTests.RefreshHonorsEarliestTimeAndRemovedPermission;
+var A: TSessionClient; Login: TChatGPTLogin;
+begin
+  Login := SavedLogin;
+  A := TSessionClient.Create;
+  try
+    Login.EarliestRefreshUTC := IncMinute(LocalTimeToUniversal(Now), 10);
+    try
+      A.Renew(Login);
+      Fail('Early renewal accepted');
+    except
+      on E: EChatGPTReauthRequired do Fail('Early renewal discarded a saved login');
+      on E: EChatGPTLogin do ;
+    end;
+    AssertEquals(0, A.Requests);
+    Login.EarliestRefreshUTC := 0;
+    A.Response := '{"access_token":"new-access","refresh_token":"new-refresh",' +
+      '"expires_in":3600,"token_type":"Bearer","scope":"openid offline_access"}';
+    try
+      A.Renew(Login);
+      Fail('Renewal accepted a revoked scope');
+    except on E: EChatGPTReauthRequired do ; end;
+    AssertEquals(1, A.Requests);
+  finally
+    A.Free;
+  end;
+end;
+
+procedure TChatGPTLoginTests.InvalidatedRefreshRequiresNewSignIn;
+const Codes: array[0..5] of string = ('invalid_grant', 'invalid_refresh_token',
+  'token_expired', 'refresh_token_expired', 'refresh_token_invalidated', 'refresh_token_reused');
+var A: TSessionClient; I: Integer;
+begin
+  A := TSessionClient.Create;
+  try
+    for I := Low(Codes) to High(Codes) do
+    begin
+      A.Status := 400;
+      A.FailuresLeft := 1;
+      if Odd(I) then
+        A.ErrorBody := '{"error":{"code":"' + Codes[I] + '","message":"synthetic-secret"}}'
+      else
+        A.ErrorBody := '{"error":"' + Codes[I] + '","error_description":"synthetic-secret"}';
+      try
+        A.Renew(SavedLogin);
+        Fail('Invalidated token accepted');
+      except
+        on E: EChatGPTReauthRequired do AssertTrue(Pos('synthetic-secret', E.Message) = 0);
+      end;
+    end;
+    AssertEquals(Length(Codes), A.Requests);
+  finally
+    A.Free;
+  end;
+end;
+
+procedure TChatGPTLoginTests.FailedRenewalPreservesCredentialsAndHidesErrors;
+const Statuses: array[0..4] of Integer = (503, 400, 0, 200, 200);
+var A: TSessionClient; I: Integer; Login: TChatGPTLogin;
+begin
+  Login := SavedLogin;
+  A := TSessionClient.Create;
+  try
+    for I := Low(Statuses) to High(Statuses) do
+    begin
+      A.Status := Statuses[I];
+      A.FailuresLeft := Ord(A.Status <> 200);
+      if A.Status = 400 then A.ErrorBody := '{"error":"invalid_client"}'
+      else A.ErrorBody := '{"error":"invalid_grant"}';
+      if I = High(Statuses) then
+        A.Response := '{"access_token":"synthetic-secret","token_type":"Bearer","expires_in":3600}'
+      else
+        A.Response := 'synthetic-secret';
+      try
+        A.Renew(Login);
+        Fail('Unexpected success');
+      except
+        on E: EChatGPTReauthRequired do Fail('Lost a stored session on an ambiguous error');
+        on E: EChatGPTLogin do AssertTrue(Pos('synthetic-secret', E.Message) = 0);
+      end;
+      AssertEquals(I+1, A.Requests);
+      AssertEquals('old+refresh=&', Login.RefreshToken);
+    end;
+  finally
+    A.Free;
+  end;
+end;
+
+procedure TChatGPTLoginTests.RevocationConfirmsEmptySuccessAndRetriesServerFailure;
+var A: TSessionClient; Login: TChatGPTLogin;
+begin
+  A := TSessionClient.Create;
+  try
+    Login := SavedLogin;
+    A.Status := 503;
+    A.FailuresLeft := 1;
+    AssertTrue(A.Revoke(Login));
+    AssertEquals(2, A.Requests);
+    AssertEquals('https://auth.openai.com/api/accounts/oauth/revoke', A.URLSent);
+    AssertEquals(Login.RefreshToken, Param(A.FormSent, 'token'));
+    AssertEquals('refresh_token', Param(A.FormSent, 'token_type_hint'));
+    AssertEquals(Login.ClientID, Param(A.FormSent, 'client_id'));
+    AssertTrue(Pos(Login.AccessToken, A.FormSent) = 0);
+    AssertTrue(Pos(Login.AccountLabel, A.FormSent) = 0);
+  finally
+    A.Free;
+  end;
+end;
+
+procedure TChatGPTLoginTests.RevocationReportsUnconfirmedFailures;
+var A: TSessionClient;
+begin
+  A := TSessionClient.Create;
+  try
+    A.Status := 0;
+    A.FailuresLeft := 5;
+    AssertFalse(A.Revoke(SavedLogin));
+    AssertEquals(2, A.Requests);
+    A.Status := 403;
+    AssertFalse(A.Revoke(SavedLogin));
+    AssertEquals(3, A.Requests);
+    A.FailuresLeft := 0;
+    A.Response := '{"error":"synthetic-secret"}';
+    AssertFalse(A.Revoke(SavedLogin));
+    AssertEquals(4, A.Requests);
+  finally
+    A.Free;
+  end;
+end;
+
+procedure TChatGPTLoginTests.InvalidRegistrationAndRevokeDestinationRejected;
+begin
+  try
+    LoginChatGPT(nil, True, 'oaiapp_test');
+    Fail('Simultaneous registration and account selection accepted');
+  except on E: EChatGPTLogin do ; end;
+  try
+    LoginChatGPT(nil, False, 'dynamic_agent_client');
+    Fail('Dynamic client accepted as a saved workspace');
+  except on E: EChatGPTLogin do ; end;
+  try
+    ChatGPTAuthRequest('https://auth.openai.com/api/accounts/oauth/revoke', '');
+    Fail('Revocation endpoint accepted GET');
+  except on E: EArgumentException do ; end;
+  try
+    ChatGPTAuthRequest('https://auth.openai.com/api/accounts/oauth/revoke?unexpected=1', 'synthetic-secret');
+    Fail('Unknown URL accepted');
+  except on E: EArgumentException do AssertTrue(Pos('synthetic-secret', E.Message) = 0); end;
 end;
 
 initialization

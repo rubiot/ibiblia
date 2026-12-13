@@ -711,7 +711,7 @@ begin
 end;
 
 procedure TAIEffectiveSettingsTests.ChatGPTPlanBlocksUnlistedModelsAndStaleSessions;
-var C: TAIResolvedConnection; Draft: TAIProjectAISettings; List: TStringList;
+var C, Plan: TAIResolvedConnection; Draft: TAIProjectAISettings; List: TStringList;
 begin
   SeedGlobalConnection;
   FGlobal.SetValue(aisProvider,ChatGPTProviderId);
@@ -728,11 +728,18 @@ begin
     AssertEquals(ChatGPTProviderId,C.Provider);
     AssertEquals('',C.ApiKey);
     AssertEquals('another-model',C.Model);
+    Plan := C;
+    CheckAIConnectionSession(Plan);
     C := ResolveDraftAIConnection(Draft,FGlobal,'OpenAI','gpt-4o-mini','explicit-api','OpenAI');
     AssertTrue(C.OverridesChatGPTPlan);
     AssertEquals('explicit-api',C.ApiKey);
     List.Delete(1);
     ActivateChatGPTSession('session-B','test B',IncHour(LocalTimeToUniversal(Now)),List,List);
+    CheckAIConnectionSession(C);
+    try
+      CheckAIConnectionSession(Plan);
+      Fail('A queued request must not use a different account with the same model.');
+    except on E: EAICredentialError do AssertTrue(E.Message <> '') end;
     List.Add('gpt-4o-mini');
     try
       UpdateChatGPTModels('session-A',List,List);

@@ -38,6 +38,10 @@ type
     procedure ExplicitProviderKeepsManualModelAndSeparateDraftKeys;
     procedure ChatGPTUsesSessionModelsAndKeepsTheAPIKey;
     procedure ChatGPTProjectAndFlowNeverStoreTheSession;
+    {$IFDEF MSWINDOWS}
+    procedure ChatGPTRestoresAndSwitchesProtectedAccounts;
+    procedure ChatGPTProjectOpensWithoutAnAccountInAnotherProfile;
+    {$ENDIF}
     procedure FlowTestResolvesUnsavedOverridesAndInheritedFields;
     procedure InheritedFlowProviderUsesProjectEndpointWithAnotherModel;
     procedure MissingCustomProviderCanBeReselected;
@@ -69,7 +73,8 @@ uses
   LResources, LCLTranslator, BibleScope, project_database_bootstrap, sqlite3conn, sqldb,
   ai_global_settings, ai_settings_types, ai_effective_settings, ai_association_flow,
   ai_translation_flow, ai_flows, ai_flow_config, llmclient, verse_render_buffer,
-  ai_providers, form_ai_provider, DateUtils, ai_chatgpt_session;
+  ai_providers, form_ai_provider, DateUtils, ai_chatgpt_session, ai_chatgpt_login,
+  ai_chatgpt_accounts;
 
 type
   TRankingOptionsAccess = class(TFrmLLMOptions);
@@ -302,6 +307,158 @@ begin
     Slugs.Free;
   end;
 end;
+
+{$IFDEF MSWINDOWS}
+procedure SeedPlanAccounts(const DirectoryName: string);
+var Accounts: TChatGPTAccounts; Login: TChatGPTLogin; Slugs, Names: TStringList;
+    Suffix: string; I: Integer;
+begin
+  Accounts := TChatGPTAccounts.Create(DirectoryName);
+  Slugs := TStringList.Create;
+  Names := TStringList.Create;
+  try
+    Login := Default(TChatGPTLogin);
+    Login.AccountLabel := 'demo@example.invalid';
+    Login.SubjectHash := 'same-subject';
+    Login.GrantedScopes := 'openid offline_access chatgpt.tokens.use.direct';
+    Login.ExpiresUTC := IncHour(LocalTimeToUniversal(Now));
+    for I := 1 to 2 do
+    begin
+      Suffix := IntToStr(I);
+      Login.ClientID := 'test-client-' + Suffix;
+      Login.AccessToken := 'private-access-' + Suffix;
+      Login.RefreshToken := 'private-refresh-' + Suffix;
+      Slugs.Text := 'model-' + Suffix;
+      Names.Text := 'Demo ' + Suffix;
+      Accounts.SaveLogin(Login,Slugs,Names);
+    end;
+  finally
+    Names.Free;
+    Slugs.Free;
+    Accounts.Free;
+  end;
+end;
+
+procedure TLLMOptionsFormTests.ChatGPTRestoresAndSwitchesProtectedAccounts;
+var D: TAIProviderDefinition; Before: Int64; Deadline: QWord; Saved: string;
+begin
+  SeedGlobalSettings;
+  SeedPlanAccounts(FTempDir);
+  SetChatGPTTestDirectory(FTempDir);
+  try
+    FForm.SetProject(nil,FSettingsFile,FStore);
+    AssertTrue(TryBuiltinAIProvider(ChatGPTProviderId,D));
+    SelectProvider(FForm.cbGlobalProvider,D.DisplayName);
+    AssertTrue(FForm.cbPlanAccount.Visible);
+    AssertEquals(2,FForm.cbPlanAccount.Items.Count);
+    AssertEquals(1,FForm.cbPlanAccount.ItemIndex);
+    AssertTrue(FForm.cbPlanAccount.Items[0] <> FForm.cbPlanAccount.Items[1]);
+    AssertEquals('test-client-2',ChatGPTAccountID);
+    AssertEquals('private-access-2',ChatGPTAccessTokenFor('model-2'));
+    AssertEquals(1,FForm.cbGlobalModel.Items.Count);
+    FForm.cbGlobalModel.ItemIndex := 0;
+    FForm.cbGlobalModel.OnChange(FForm.cbGlobalModel);
+    AssertEquals('model-2',FForm.DraftConnection.Model);
+    Before := ChatGPTSessionVersion;
+    FForm.cbPlanAccount.ItemIndex := 0;
+    FForm.cbPlanAccount.OnSelect(FForm.cbPlanAccount);
+    AssertFalse(FForm.btnOK.Enabled);
+    Deadline := GetTickCount64 + 5000;
+    while (not FForm.btnOK.Enabled) and (GetTickCount64 < Deadline) do
+    begin
+      Application.ProcessMessages;
+      Sleep(10);
+    end;
+    AssertTrue('A stored account can be selected without the browser', FForm.btnOK.Enabled);
+    AssertEquals(0,FForm.cbPlanAccount.ItemIndex);
+    AssertEquals('test-client-1',ChatGPTAccountID);
+    AssertFalse(ChatGPTModelAvailable('model-2'));
+    AssertEquals('',FForm.cbGlobalModel.Text);
+    AssertEquals(1,FForm.cbGlobalModel.Items.Count);
+    AssertTrue(Pos('Demo 1',FForm.cbGlobalModel.Items[0]) > 0);
+    try
+      ChatGPTAccessTokenFor('model-1',Before);
+      Fail('The earlier session must not read the new account.');
+    except on E: EAICredentialError do AssertTrue(E.Message <> '') end;
+    FForm.cbGlobalModel.ItemIndex := 0;
+    FForm.cbGlobalModel.OnChange(FForm.cbGlobalModel);
+    AssertEquals('model-1',FForm.DraftConnection.Model);
+    AssertEquals('',FForm.DraftConnection.ApiKey);
+    CaptureIfRequested('plan-accounts');
+    FForm.btnOKClick(nil);
+    Saved := ReadFileText(FSettingsFile);
+    AssertEquals(0,Pos('private-',Saved));
+    AssertEquals(0,Pos('test-client-',Saved));
+    AssertEquals(0,Pos('demo@example.invalid',Saved));
+    SetChatGPTTestDirectory(FTempDir);
+    CreateOptionsForm;
+    AssertEquals('test-client-1',ChatGPTAccountID);
+    AssertEquals('model-1',FForm.DraftConnection.Model);
+    SetChatGPTTestDirectory(TempPath('another-user'));
+    CreateOptionsForm;
+    AssertEquals('',ChatGPTAccount);
+    AssertFalse(FForm.cbPlanAccount.Visible);
+    AssertFalse(FForm.btnPlanTest.Enabled);
+    AssertEquals(0,FForm.cbGlobalModel.Items.Count);
+    SelectProvider(FForm.cbGlobalProvider,'OpenAI');
+    AssertEquals(SyntheticGlobalKey,FForm.leGlobalKey.Text);
+  finally
+    SetChatGPTTestDirectory('');
+  end;
+end;
+
+procedure TLLMOptionsFormTests.ChatGPTProjectOpensWithoutAnAccountInAnotherProfile;
+var D: TAIProviderDefinition; DB: TFileStream; Raw: RawByteString;
+begin
+  SeedGlobalSettings;
+  SeedPlanAccounts(FTempDir);
+  SetChatGPTTestDirectory(FTempDir);
+  try
+    CreateTemporaryProject;
+    FForm.SetProject(FProject,FSettingsFile,FStore);
+    AssertTrue(TryBuiltinAIProvider(ChatGPTProviderId,D));
+    FForm.chkInheritModel.Checked := False;
+    SelectProvider(FForm.cbProjectProvider,D.DisplayName);
+    FForm.cbModel.ItemIndex := 0;
+    FForm.cbModel.OnChange(FForm.cbModel);
+    AssertEquals('model-2',FForm.DraftConnection.Model);
+    FForm.btnOKClick(nil);
+    AssertEquals(mrOK,FForm.ModalResult);
+    FreeAndNil(FForm);
+    AssertTrue(FProject.SaveProject);
+    AssertTrue(FProject.CloseProject(False));
+    DB := TFileStream.Create(FProjectFile,fmOpenRead or fmShareDenyNone);
+    try
+      Raw := '';
+      SetLength(Raw,DB.Size);
+      DB.ReadBuffer(Raw[1],Length(Raw));
+    finally
+      DB.Free;
+    end;
+    AssertTrue(Pos('model-2',Raw) > 0);
+    AssertEquals(0,Pos('private-access-',Raw));
+    AssertEquals(0,Pos('private-refresh-',Raw));
+    AssertEquals(0,Pos('test-client-',Raw));
+    AssertEquals(0,Pos('same-subject',Raw));
+    AssertEquals(0,Pos('demo@example.invalid',Raw));
+    AssertEquals(0,Pos('Demo 2',Raw));
+    SetChatGPTTestDirectory(TempPath('another-user'));
+    FProject.OpenProject(FProjectFile);
+    CreateOptionsForm;
+    FForm.SetProject(FProject,FSettingsFile,FStore);
+    AssertEquals(ChatGPTProviderId,FForm.DraftConnection(False).Provider);
+    AssertEquals('model-2',FForm.DraftConnection(False).Model);
+    AssertFalse(FForm.cbPlanAccount.Visible);
+    AssertEquals(0,FForm.cbModel.Items.Count);
+    try
+      FForm.DraftConnection;
+      Fail('A project must not authorize a new Windows user.');
+    except on E: EAICredentialError do AssertTrue(E.Message <> '') end;
+  finally
+    SetChatGPTTestDirectory('');
+  end;
+end;
+{$ENDIF}
 
 procedure TLLMOptionsFormTests.ChatGPTUsesSessionModelsAndKeepsTheAPIKey;
 var D: TAIProviderDefinition; C: TAIResolvedConnection; Saved: TAIGlobalSettings;
@@ -1156,6 +1313,18 @@ begin
     AssertEquals('Gerenciar uso',FForm.btnPlanUsage.Caption);
     AssertEquals('Testar conexão',FForm.btnPlanTest.Caption);
     CaptureIfRequested('plan-pt');
+    {$IFDEF MSWINDOWS}
+    SeedPlanAccounts(FTempDir);
+    SetChatGPTTestDirectory(FTempDir);
+    try
+      FForm.SetProject(nil,FSettingsFile,FStore);
+      SelectProvider(FForm.cbGlobalProvider,'ChatGPT - meu plano');
+      AssertTrue(FForm.cbPlanAccount.Visible);
+      CaptureIfRequested('plan-accounts-pt');
+    finally
+      SetChatGPTTestDirectory('');
+    end;
+    {$ENDIF}
     SetDefaultLang('en', LanguagesDir, 'iBiblia', True);
     FForm.SetProject(nil, FSettingsFile, FStore);
     AssertEquals('Machine defaults', FForm.tsGlobal.Caption);

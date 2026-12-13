@@ -10880,13 +10880,13 @@ msgstr "Continuar com ChatGPT"
 
 #: formllmoptions.rsplanother
 msgctxt "formllmoptions.rsplanother"
-msgid "Other account..."
-msgstr "Outra conta..."
+msgid "Add account..."
+msgstr "Adicionar conta..."
 
 #: formllmoptions.rsplanend
 msgctxt "formllmoptions.rsplanend"
-msgid "Disconnect locally"
-msgstr "Desconectar neste PC"
+msgid "Sign out"
+msgstr "Sair"
 
 #: formllmoptions.rsplancancel
 msgctxt "formllmoptions.rsplancancel"
@@ -10900,8 +10900,8 @@ msgstr "Gerenciar uso"
 
 #: formllmoptions.rsplaninfo
 msgctxt "formllmoptions.rsplaninfo"
-msgid "Preview for one verse at a time. Verses, examples and instructions are sent to OpenAI and may use your ChatGPT plan or credits. The session lasts until you close iBiblia or it expires."
-msgstr "Um versículo por vez. Enviar versículos, exemplos e instruções à OpenAI pode consumir sua franquia ou seus créditos. A sessão termina ao fechar o iBíblia ou quando expirar."
+msgid "One verse at a time. Verses, examples and instructions are sent to OpenAI and may use your ChatGPT plan or credits. Saved sessions renew automatically."
+msgstr "Um versículo por vez. Enviar versículos, exemplos e instruções à OpenAI pode consumir sua franquia ou seus créditos. As sessões salvas são renovadas automaticamente."
 
 #: formllmoptions.rsplanchoose
 msgctxt "formllmoptions.rsplanchoose"
@@ -10952,8 +10952,8 @@ msgstr "Testar conexão atualiza a lista de modelos sem enviar versículos."
 
 #: formllmoptions.rsplansession
 msgctxt "formllmoptions.rsplansession"
-msgid "Sign in again after closing iBiblia. Your API keys are kept separately."
-msgstr "Ao reabrir o iBíblia, entre novamente. Suas chaves de API são mantidas à parte."
+msgid "Windows protects saved sessions for this user. Switching accounts takes effect immediately across projects. API keys are kept separately."
+msgstr "O Windows protege as sessões deste usuário. A troca de conta vale de imediato para todos os projetos. As chaves de API ficam separadas."
 
 #: formllmoptions.rsplanfirst
 msgctxt "formllmoptions.rsplanfirst"
@@ -10974,3 +10974,115 @@ msgstr "Enviar este versículo, os exemplos e as instruções à OpenAI usando s
 msgctxt "project.sconfirmchatgptoverride"
 msgid "This flow uses an API key instead of the ChatGPT plan. API charges may apply. Continue?"
 msgstr "Este fluxo usa uma chave de API e pode gerar cobranças fora do seu plano do ChatGPT. Deseja continuar?"
+
+#: ai_chatgpt_accounts.sinvalidaccounts
+msgctxt "ai_chatgpt_accounts.sinvalidaccounts"
+msgid "The saved ChatGPT accounts could not be read."
+msgstr "Não foi possível ler as contas do ChatGPT salvas neste computador."
+
+#: ai_chatgpt_accounts.schangedaccount
+msgctxt "ai_chatgpt_accounts.schangedaccount"
+msgid "The ChatGPT account has changed. Select the account again."
+msgstr "A conta do ChatGPT mudou. Selecione a conta novamente."
+
+#: ai_chatgpt_accounts.sinvalidlogin
+msgctxt "ai_chatgpt_accounts.sinvalidlogin"
+msgid "The ChatGPT session is no longer valid. Sign in again."
+msgstr "A sessão do ChatGPT não é mais válida. Entre novamente."
+
+#: ai_chatgpt_accounts.sinvalidmodels
+msgctxt "ai_chatgpt_accounts.sinvalidmodels"
+msgid "The ChatGPT model list is incomplete. Refresh the list."
+msgstr "A lista de modelos do ChatGPT está incompleta. Atualize a lista."
+
+#: ai_chatgpt_vault.svaultunavailable
+msgctxt "ai_chatgpt_vault.svaultunavailable"
+msgid "The protected ChatGPT session storage is unavailable for this Windows user."
+msgstr "O armazenamento protegido das sessões do ChatGPT está indisponível para este usuário do Windows."
+
+#: ai_chatgpt_vault.svaultbusy
+msgctxt "ai_chatgpt_vault.svaultbusy"
+msgid "Another operation is updating the ChatGPT session. Try again shortly."
+msgstr "Outra operação está atualizando a sessão do ChatGPT. Tente novamente em instantes."
+
+#: ai_chatgpt_vault.svaultread
+msgctxt "ai_chatgpt_vault.svaultread"
+msgid "Could not verify the saved ChatGPT session. Sign in again."
+msgstr "Não foi possível verificar a sessão salva do ChatGPT. Entre novamente."
+
+#: ai_chatgpt_vault.svaultwrite
+msgctxt "ai_chatgpt_vault.svaultwrite"
+msgid "Could not save the protected ChatGPT session."
+msgstr "Não foi possível salvar a sessão do ChatGPT com segurança."
+
+#: ai_chatgpt_vault.svaultlock
+msgctxt "ai_chatgpt_vault.svaultlock"
+msgid "ChatGPT session changes require an exclusive lock."
+msgstr "Para alterar a sessão do ChatGPT, o iBíblia precisa de acesso exclusivo ao arquivo da sessão."
+
+#: ai_chatgpt_login.sloginrenew
+msgctxt "ai_chatgpt_login.sloginrenew"
+msgid "Could not renew the ChatGPT session. Try again later."
+msgstr "Não foi possível renovar a sessão do ChatGPT. Tente novamente mais tarde."
+
+#: ai_chatgpt_login.sloginreauth
+msgctxt "ai_chatgpt_login.sloginreauth"
+msgid "Your ChatGPT session is no longer valid. Sign in again."
+msgstr "Sua sessão do ChatGPT não é mais válida. Entre novamente."
+
+#: ai_chatgpt_login.slogintooearly
+msgctxt "ai_chatgpt_login.slogintooearly"
+msgid "ChatGPT is not ready to renew this session yet. Try again later."
+msgstr "O ChatGPT ainda não permite renovar esta sessão. Tente novamente mais tarde."
+
+#: ai_chatgpt_session.schatgptchanged
+msgctxt "ai_chatgpt_session.schatgptchanged"
+msgid "The ChatGPT session changed. Try again with the selected account."
+msgstr "A sessão do ChatGPT mudou. Tente novamente com a conta selecionada."
+
+#: formllmoptions.rsplanaccount
+msgctxt "formllmoptions.rsplanaccount"
+msgid "ChatGPT account"
+msgstr "Conta do ChatGPT"
+
+#: formllmoptions.rsplanpick
+msgctxt "formllmoptions.rsplanpick"
+msgid "Select a saved account or add another account."
+msgstr "Escolha uma conta salva ou adicione outra conta."
+
+#: formllmoptions.rsplanselect
+msgctxt "formllmoptions.rsplanselect"
+msgid "Select account..."
+msgstr "Selecionar conta..."
+
+#: formllmoptions.rsplansigninagain
+#, object-pascal-format
+msgctxt "formllmoptions.rsplansigninagain"
+msgid "%s · Sign in again"
+msgstr "%s · Entrar novamente"
+
+#: formllmoptions.rsplanselecting
+msgctxt "formllmoptions.rsplanselecting"
+msgid "Checking the selected account..."
+msgstr "Verificando a conta selecionada..."
+
+#: formllmoptions.rsplansigningout
+msgctxt "formllmoptions.rsplansigningout"
+msgid "Signing out of ChatGPT..."
+msgstr "Saindo do ChatGPT..."
+
+#: formllmoptions.rsplantemporary
+msgctxt "formllmoptions.rsplantemporary"
+msgid "This session cannot be renewed. Sign in again when it expires or after closing iBiblia."
+msgstr "Esta sessão não pode ser renovada. Entre novamente quando ela expirar ou ao reabrir o iBíblia."
+
+#: formllmoptions.rsplanrevokewarning
+msgctxt "formllmoptions.rsplanrevokewarning"
+msgid "Local credentials were removed. OpenAI did not confirm sign-out. Review connected apps in your ChatGPT account."
+msgstr "As credenciais locais foram removidas. A OpenAI não confirmou o encerramento da sessão. Confira os aplicativos conectados à sua conta do ChatGPT."
+
+#: formllmoptions.rsplanconfirm
+#, object-pascal-format
+msgctxt "formllmoptions.rsplanconfirm"
+msgid "Sign out of %s on this computer? Its saved session and model list will be removed. Other accounts will stay signed in."
+msgstr "Sair da conta %s neste computador? A sessão salva e a lista de modelos dessa conta serão removidas. As demais contas continuarão conectadas."

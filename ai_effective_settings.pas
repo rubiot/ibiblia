@@ -28,9 +28,11 @@ type
     Definition: TAIProviderDefinition;
     UseResponses, UseNativeJSON: Boolean;
     OverridesChatGPTPlan: Boolean;
+    ChatGPTVersion: Int64;
     ProviderSource, ModelSource, CredentialSource: TAISettingSource;
   end;
 
+procedure CheckAIConnectionSession(const Connection: TAIResolvedConnection);
 function ReadProjectAISettings(Config: TProjectConfig): TAIProjectAISettings;
 procedure StageProjectAISettings(Config: TProjectConfig;
   const Draft: TAIProjectAISettings);
@@ -230,6 +232,12 @@ begin
   end;
 end;
 
+procedure CheckAIConnectionSession(const Connection: TAIResolvedConnection);
+begin
+  if UsesChatGPTPlan(Connection.Provider) then
+    CheckChatGPTSession(Connection.ChatGPTVersion);
+end;
+
 procedure ResolveModelOptions(var Connection: TAIResolvedConnection);
 begin
   if UsesChatGPTPlan(Connection.Provider) then
@@ -304,6 +312,7 @@ begin
   begin
     // Keep existing BYOK settings dormant. Only the transport reads the session.
     Result.CredentialSource := asoGlobal;
+    Result.ChatGPTVersion := ChatGPTSessionVersion;
     if RequireModel then RequireChatGPTModel(Result.Model);
     Exit;
   end;

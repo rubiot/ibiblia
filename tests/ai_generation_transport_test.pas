@@ -15,6 +15,7 @@ type
   published
     procedure ChatGPTAssociatesRepeatedWordsAndCompletesMissingPairs;
     procedure ChatGPTTranslatesWithAndWithoutAssociations;
+    procedure ChatGPTDiscardsAResponseFromAnEarlierSession;
     procedure ResponsesReadsOnlyCompletedAssistantTextAndUsage;
     procedure ChatFormatFollowsFlowAndModelCapabilities;
     procedure FastResponseUsesOpenAIProtocolForLunaAndTerra;
@@ -33,7 +34,7 @@ type
 implementation
 
 uses jsonparser, ai_provider_http, ai_translation_flow, ai_association_flow,
-  ai_chatgpt_responses, ai_flow_config;
+  ai_chatgpt_responses, ai_flow_config, ai_chatgpt_session, ai_credential_store;
 
 type
   TFixtureClient = class(TProviderLLMClient)
@@ -41,6 +42,7 @@ type
     function SendChatGPTRequest(const Body: string): TJSONObject; override;
   public
     URL, Reply: string;
+    SignOutDuringRequest: Boolean;
     Request: TJSONObject;
     destructor Destroy; override;
     function HttpPostJson(const Target, Body: string; const ExtraHeaders: array of string): string; override;
@@ -73,6 +75,7 @@ begin
       '"response":{"status":"completed","usage":{"input_tokens":21,"output_tokens":5},'+
       '"output":[{"type":"message","role":"assistant","content":['+Part.AsJSON+']}]}}'#10#10);
     Result := Stream.TakeCompleted;
+    if SignOutDuringRequest then ClearChatGPTSession;
   finally
     Part.Free;
     Stream.Free;
@@ -86,6 +89,26 @@ begin
   if not TryBuiltinAIProvider(ProviderID,Def) then
     raise EArgumentException.Create('Test requires a built-in provider');
   Result := TFixtureClient.CreateForProvider(Def,Model,'',Responses,NativeJSON,30);
+end;
+
+procedure TAIGenerationTransportTests.ChatGPTDiscardsAResponseFromAnEarlierSession;
+var Client: TFixtureClient; Messages: array[0..0] of TLLMMessage;
+begin
+  Client := MakeClient(ChatGPTProviderId,True,False);
+  try
+    Client.SignOutDuringRequest := True;
+    Client.Reply := 'stale answer';
+    Messages[0].Role := 'user';
+    Messages[0].Content := 'synthetic text';
+    try
+      Client.Generate(Messages,lofText);
+      Fail('An earlier account must not contribute a result.');
+    except
+      on E: EAICredentialError do AssertTrue(E.Message <> '');
+    end;
+  finally
+    Client.Free;
+  end;
 end;
 
 procedure TAIGenerationTransportTests.ApplyPlanFixture(const Flow: IAIVerseFlow;

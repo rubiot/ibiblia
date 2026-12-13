@@ -8,21 +8,29 @@ uses SysUtils;
 
 type
   TChatGPTLogin = record
-    AccessToken, AccountLabel: string;
-    ExpiresUTC: TDateTime;
+    AccessToken, RefreshToken, GrantedScopes, AccountLabel: string;
+    ExpiresUTC, EarliestRefreshUTC: TDateTime;
     ClientID, SubjectHash: string;
   end;
 
   EChatGPTLogin = class(Exception);
+  EChatGPTReauthRequired = class(EChatGPTLogin);
   TChatGPTBrowserAction = procedure(const URL: string) of object;
 
+  TChatGPTAuthClient = class
+  protected
+    function AuthRequest(const URL, Body: string): string; virtual;
+  public
+    function Renew(const Login: TChatGPTLogin): TChatGPTLogin;
+    function Revoke(const Login: TChatGPTLogin): Boolean;
+  end;
+
   { One browser authorization, never shared between sign-in attempts. }
-  TChatGPTAuthorization = class
+  TChatGPTAuthorization = class(TChatGPTAuthClient)
   private
     FAuthority, FRedirect, FHostID, FSavedClient, FSubjectHash: string;
     FState, FNonce, FVerifier, FCode, FClientID: string;
   protected
-    function AuthRequest(const URL, Body: string): string; virtual;
     procedure ValidateIdentity(const IDToken, JWKS: string;
       out Subject, Email: string); virtual;
   public
@@ -39,8 +47,12 @@ type
     property SubjectHash: string read FSubjectHash;
   end;
 
-{ Call in a worker. Only non-secret registration metadata survives a restart. }
-function LoginChatGPT(CancelFlag: PLongInt; NewAccount: Boolean = False): TChatGPTLogin;
+{ Call sign-in, renewal and revocation in a worker. The session owner serializes
+  access to each rotating refresh token and protects the replacement on disk. }
+function LoginChatGPT(CancelFlag: PLongInt; NewAccount: Boolean = False;
+  const SelectedClient: string = ''): TChatGPTLogin;
+function RenewChatGPTLogin(const Login: TChatGPTLogin): TChatGPTLogin;
+function RevokeChatGPTLogin(const Login: TChatGPTLogin): Boolean;
 function RememberChatGPTLogin(const Login: TChatGPTLogin): Boolean;
 
 implementation
@@ -52,6 +64,7 @@ uses Classes, DateUtils, fpjson, jsonparser, httpprotocol, ai_chatgpt_crypto,
 const
   AuthorizationURL = 'https://auth.openai.com/api/accounts/authorize';
   TokenURL = 'https://auth.openai.com/api/accounts/oauth/token';
+  RevokeURL = 'https://auth.openai.com/api/accounts/oauth/revoke';
   JWKSURL = 'https://auth.openai.com/.well-known/jwks.json';
   Resource = 'https://api.openai.com/v1';
   InitialClient = 'dynamic_agent_client';
@@ -69,6 +82,9 @@ resourcestring
   SLoginPermission = 'This account did not authorize use of its ChatGPT plan. Check permissions or choose another account.';
   SLoginMismatch = 'The ChatGPT account does not match the saved registration. Use the original account or connect a different one.';
   SLoginStorage = 'Could not save the ChatGPT registration for this Windows user.';
+  SLoginRenew = 'Could not renew the ChatGPT session. Try again later.';
+  SLoginReauth = 'Your ChatGPT session is no longer valid. Sign in again.';
+  SLoginTooEarly = 'ChatGPT is not ready to renew this session yet. Try again later.';
 
 procedure CheckCanceled(Flag: PLongInt);
 begin
@@ -188,7 +204,7 @@ begin
   end;
 end;
 
-function TChatGPTAuthorization.AuthRequest(const URL, Body: string): string;
+function TChatGPTAuthClient.AuthRequest(const URL, Body: string): string;
 begin
   Result := ChatGPTAuthRequest(URL, Body);
 end;
@@ -199,12 +215,89 @@ begin
   ValidateChatGPTIDToken(IDToken, JWKS, FClientID, FNonce, Subject, Email);
 end;
 
-function TChatGPTAuthorization.Exchange(CancelFlag: PLongInt): TChatGPTLogin;
+function EarliestRefresh(Obj: TJSONObject; Expiry: TDateTime): TDateTime;
+var Field: TJSONData; Stamp: Int64;
+begin
+  Field := Obj.Find('earliest_refresh_at');
+  if (Field = nil) or (Field.JSONType = jtNull) then Exit(0);
+  // Keep a successfully rotated grant even if a new timestamp format appears.
+  // In that case defer renewal until expiry.
+  Result := Expiry;
+  if not (Field.JSONType in [jtString, jtNumber]) then Exit;
+  if TryStrToInt64(Field.AsString, Stamp) then
+  begin
+    if Stamp = 0 then Exit(0);
+    if Stamp >= 1000000000000 then Stamp := (Stamp div 1000) + Ord(Stamp mod 1000 <> 0);
+    if (Stamp > 0) and (Stamp <= 253402300799) then
+      Result := UnixToDateTime(Stamp, True);
+  end
+  else if not TryISO8601ToDate(Field.AsString, Result, True) then
+    Result := Expiry;
+end;
+
+function ValidToken(const Value: string): Boolean;
+var C: Char;
+begin
+  Result := Value <> '';
+  for C in Value do
+    if (Ord(C) < 33) or (Ord(C) > 126) then Exit(False);
+end;
+
+procedure ReadGrant(const Reply: string; RequestedAt: TDateTime; Refresh: Boolean;
+  var Login: TChatGPTLogin; out IDToken: string);
 var
-  Body, Reply, Access, IDToken, Scopes, JWKS, Subject, Email, Digest: string;
   Data: TJSONData;
   Obj: TJSONObject;
   Lifetime: Int64;
+  Scopes, Access, Replacement: string;
+begin
+  Data := nil;
+  IDToken := '';
+  try
+    try
+      Data := GetJSON(Reply);
+      if not (Data is TJSONObject) then raise EChatGPTLogin.Create(SLoginInvalid);
+      Obj := TJSONObject(Data);
+      if not Refresh then
+      begin
+        IDToken := Obj.Get('id_token', '');
+        if IDToken = '' then raise EChatGPTLogin.Create(SLoginInvalid);
+      end;
+      Scopes := Trim(Obj.Get('scope', ''));
+      // OAuth can omit scope on renewal when the grant is unchanged.
+      if Refresh and (Obj.Find('scope') = nil) then Scopes := Login.GrantedScopes;
+      if Pos(' ' + DirectScope + ' ', ' ' + Scopes + ' ') = 0 then
+      begin
+        if Refresh then raise EChatGPTReauthRequired.Create(SLoginPermission);
+        raise EChatGPTLogin.Create(SLoginPermission);
+      end;
+      Access := Obj.Get('access_token', '');
+      Replacement := Obj.Get('refresh_token', '');
+      if not Refresh and (Pos(' offline_access ', ' ' + Scopes + ' ') = 0) then
+        Replacement := '';
+      Lifetime := Obj.Get('expires_in', Int64(0));
+      if not ValidToken(Access) or (Lifetime <= 0) or (Lifetime > High(Integer)) or
+        not SameText(Obj.Get('token_type', ''), 'Bearer') or
+        ((Replacement <> '') and not ValidToken(Replacement)) or
+        (Refresh and ((Replacement = '') or (Replacement = Login.RefreshToken))) then
+        raise EChatGPTLogin.Create(SLoginInvalid);
+      Login.ExpiresUTC := IncSecond(RequestedAt, Lifetime);
+      Login.EarliestRefreshUTC := EarliestRefresh(Obj, Login.ExpiresUTC);
+      Login.GrantedScopes := Scopes;
+      Login.AccessToken := Access;
+      Login.RefreshToken := Replacement;
+    except
+      on E: EChatGPTLogin do raise;
+      on Exception do raise EChatGPTLogin.Create(SLoginInvalid);
+    end;
+  finally
+    Data.Free;
+  end;
+end;
+
+function TChatGPTAuthorization.Exchange(CancelFlag: PLongInt): TChatGPTLogin;
+var
+  Body, Reply, IDToken, JWKS, Subject, Email, Digest: string;
   RequestedAt: TDateTime;
 begin
   CheckCanceled(CancelFlag);
@@ -216,31 +309,12 @@ begin
   RequestedAt := LocalTimeToUniversal(Now);
   Reply := AuthRequest(TokenURL, Body);
   CheckCanceled(CancelFlag);
-  Data := nil;
-  try
-    try
-      Data := GetJSON(Reply);
-      if not (Data is TJSONObject) then raise EChatGPTLogin.Create(SLoginInvalid);
-      Obj := TJSONObject(Data);
-      IDToken := Obj.Get('id_token', '');
-      Access := Obj.Get('access_token', '');
-      Lifetime := Obj.Get('expires_in', Int64(0));
-      Scopes := ' ' + Obj.Get('scope', '') + ' ';
-      if Pos(' ' + DirectScope + ' ', Scopes) = 0 then
-        raise EChatGPTLogin.Create(SLoginPermission);
-      if (IDToken = '') or (Access = '') or (Lifetime <= 0) or
-        (Lifetime > High(Integer)) or not SameText(Obj.Get('token_type', ''), 'Bearer') or
-        (Pos(#10, Access) > 0) or (Pos(#13, Access) > 0) or (Pos(#0, Access) > 0) then
-        raise EChatGPTLogin.Create(SLoginInvalid);
-    except
-      on E: EChatGPTLogin do raise;
-      on Exception do raise EChatGPTLogin.Create(SLoginInvalid);
-    end;
-  finally
-    Data.Free;
-  end;
+  Result := Default(TChatGPTLogin);
+  ReadGrant(Reply, RequestedAt, False, Result, IDToken);
   JWKS := AuthRequest(JWKSURL, '');
   CheckCanceled(CancelFlag);
+  // ID tokens are transient. Reauthorization uses the saved client and the
+  // browser's account selector, without credentials or hints in the URL.
   ValidateIdentity(IDToken, JWKS, Subject, Email);
   Digest := ChatGPTChallenge(Subject);
   if (Subject = '') or ((FSubjectHash <> '') and (FSubjectHash <> Digest)) then
@@ -250,8 +324,83 @@ begin
   Result.SubjectHash := Digest;
   Result.AccountLabel := Email;
   if Result.AccountLabel = '' then Result.AccountLabel := 'ChatGPT';
-  Result.ExpiresUTC := IncSecond(RequestedAt, Lifetime);
-  Result.AccessToken := Access;
+end;
+
+function TChatGPTAuthClient.Renew(const Login: TChatGPTLogin): TChatGPTLogin;
+var
+  Reply, UnusedIDToken: string;
+  RequestedAt: TDateTime;
+  Updated: TChatGPTLogin;
+begin
+  if not ValidToken(Login.RefreshToken) or not IsOpaqueID(Login.ClientID) or
+     (Login.ClientID = InitialClient) then
+    raise EChatGPTReauthRequired.Create(SLoginReauth);
+  RequestedAt := LocalTimeToUniversal(Now);
+  if RequestedAt < Login.EarliestRefreshUTC then
+    raise EChatGPTLogin.Create(SLoginTooEarly);
+  // Do not retry a rotating credential after an ambiguous transport failure.
+  try
+    Reply := AuthRequest(TokenURL, 'grant_type=refresh_token&client_id=' +
+      HTTPEncode(Login.ClientID) + '&refresh_token=' + HTTPEncode(Login.RefreshToken) +
+      '&resource=' + HTTPEncode(Resource));
+    Updated := Login;
+    ReadGrant(Reply, RequestedAt, True, Updated, UnusedIDToken);
+    Result := Updated;
+  except
+    on E: EChatGPTReauthRequired do raise;
+    on E: EChatGPTRequestError do
+    begin
+      if E.RefreshRejected then raise EChatGPTReauthRequired.Create(SLoginReauth);
+      raise EChatGPTLogin.Create(SLoginRenew);
+    end;
+    on E: EAbort do raise;
+    on Exception do raise EChatGPTLogin.Create(SLoginRenew);
+  end;
+end;
+
+function TChatGPTAuthClient.Revoke(const Login: TChatGPTLogin): Boolean;
+var Body: string; Attempt: Integer;
+begin
+  Result := False;
+  if not ValidToken(Login.RefreshToken) or not IsOpaqueID(Login.ClientID) or
+     (Login.ClientID = InitialClient) then Exit;
+  Body := 'token=' + HTTPEncode(Login.RefreshToken) +
+    '&token_type_hint=refresh_token&client_id=' + HTTPEncode(Login.ClientID);
+  for Attempt := 1 to 2 do
+  begin
+    if Attempt > 1 then Sleep(250);
+    try
+      // The revocation endpoint confirms success with an empty HTTP 200.
+      Exit(Trim(AuthRequest(RevokeURL, Body)) = '');
+    except
+      on E: EChatGPTRequestError do
+        if (E.Status <> 0) and ((E.Status < 500) or (E.Status >= 600)) then Exit;
+      on E: EOSError do ; // Retry one transport failure.
+      on Exception do Exit;
+    end;
+  end;
+end;
+
+function RenewChatGPTLogin(const Login: TChatGPTLogin): TChatGPTLogin;
+var Client: TChatGPTAuthClient;
+begin
+  Client := TChatGPTAuthClient.Create;
+  try
+    Result := Client.Renew(Login);
+  finally
+    Client.Free;
+  end;
+end;
+
+function RevokeChatGPTLogin(const Login: TChatGPTLogin): Boolean;
+var Client: TChatGPTAuthClient;
+begin
+  Client := TChatGPTAuthClient.Create;
+  try
+    Result := Client.Revoke(Login);
+  finally
+    Client.Free;
+  end;
 end;
 
 {$IFDEF MSWINDOWS}
@@ -405,7 +554,8 @@ begin
   end;
 end;
 
-function LoginChatGPT(CancelFlag: PLongInt; NewAccount: Boolean): TChatGPTLogin;
+function LoginChatGPT(CancelFlag: PLongInt; NewAccount: Boolean;
+  const SelectedClient: string): TChatGPTLogin;
 var
   Reg: TRegistry;
   HostID, SavedClient, SubjectHash: string;
@@ -413,6 +563,8 @@ var
   Attempt: TChatGPTAuthorization;
 begin
   CheckCanceled(CancelFlag);
+  if (SelectedClient <> '') and (NewAccount or not IsOpaqueID(SelectedClient) or
+     (SelectedClient = InitialClient)) then raise EChatGPTLogin.Create(SLoginInvalid);
   Reg := RegistrationKey;
   try
     HostID := '';
@@ -423,14 +575,14 @@ begin
       HostID := 'urn:uuid:' + LowerCase(Copy(GUIDToString(Id), 2, 36));
       Reg.WriteString('HostID', HostID);
     end;
-    SavedClient := '';
+    SavedClient := SelectedClient;
     SubjectHash := '';
-    if not NewAccount and Reg.ValueExists('LastClient') then
-    begin
+    if not NewAccount and (SavedClient = '') and Reg.ValueExists('LastClient') then
       SavedClient := Reg.ReadString('LastClient');
-      if IsOpaqueID(SavedClient) and Reg.ValueExists('Account.' + SavedClient) then
-        SubjectHash := Reg.ReadString('Account.' + SavedClient);
-    end;
+    if IsOpaqueID(SavedClient) and Reg.ValueExists('Account.' + SavedClient) then
+      SubjectHash := Reg.ReadString('Account.' + SavedClient);
+    if (SavedClient <> '') and (SubjectHash = '') then
+      raise EChatGPTLogin.Create(SLoginMismatch);
   finally
     Reg.Free;
   end;
@@ -473,7 +625,8 @@ begin
   raise EChatGPTLogin.Create(SLoginLocal);
 end;
 
-function LoginChatGPT(CancelFlag: PLongInt; NewAccount: Boolean): TChatGPTLogin;
+function LoginChatGPT(CancelFlag: PLongInt; NewAccount: Boolean;
+  const SelectedClient: string): TChatGPTLogin;
 begin
   Result := Default(TChatGPTLogin);
   raise EChatGPTLogin.Create(SLoginLocal);
