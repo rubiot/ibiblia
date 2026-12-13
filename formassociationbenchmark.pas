@@ -6,7 +6,7 @@ interface
 
 uses
   Classes, SysUtils, Forms, Controls, Graphics, StdCtrls, ExtCtrls, ComCtrls, Grids,
-  ai_effective_settings, ai_association_benchmark, llmclient;
+  ai_effective_settings, ai_association_benchmark, llmclient, ai_chatgpt_http;
 
 type
   TBenchmarkMark = (bmPending, bmExact, bmReview, bmError);
@@ -18,13 +18,18 @@ type
   private
     FClient: TBaseLLMClient;
     FMessages: TLLMMessageArray;
+    FIsPlan: Boolean;
+    procedure RecordPlanFailure(E: Exception);
   protected
     procedure Execute; override;
   public
     Response: TLLMResponse;
     Error: string;
+    FailureKind: TChatGPTFailureKind;
+    ModelUnavailable: Boolean;
     Milliseconds: QWord;
-    constructor Create(Client: TBaseLLMClient; const Messages: TLLMMessageArray);
+    constructor Create(Client: TBaseLLMClient; const Messages: TLLMMessageArray;
+      IsPlan: Boolean = False);
   end;
 
   TFrmAssociationBenchmark = class(TForm)
@@ -59,7 +64,7 @@ type
     FEntries: TBenchmarkEntries;
     FClient: TBaseLLMClient;
     FRequest: TBenchmarkRequest;
-    FConfigured, FRunning, FStopping: Boolean;
+    FConfigured, FRunning, FStopping, FReadOnly: Boolean;
     FCurrent, FCorrect: Integer;
     FMetricMarks: array[TBenchmarkMetric] of TBenchmarkMark;
     FMetricValues: array[TBenchmarkMetric] of TLabel;
@@ -81,6 +86,8 @@ type
     property Running: Boolean read FRunning;
   end;
 
+// UI thread only. Transfer the active request together with its client on close.
+procedure ReleaseBenchmarkRequest(var Request: TBenchmarkRequest; var Client: TBaseLLMClient);
 function BenchmarkCaseMark(const Entry: TBenchmarkEntry): TBenchmarkMark;
 procedure DrawBenchmarkMark(Host: TControl; Surface: TCanvas; Mark: TBenchmarkMark;
   X, CenterY: Integer; SuccessIcon, ErrorIcon: TPortableNetworkGraphic);
@@ -90,7 +97,8 @@ procedure ShowAssociationBenchmark(AOwner: TComponent; const Connection: TAIReso
 implementation
 
 uses
-  ui_style, ui_icons, ai_association_flow, ai_association_indices;
+  ui_style, ui_icons, ai_association_flow, ai_association_indices, ai_providers,
+  ai_chatgpt_login, ai_chatgpt_vault, ai_credential_store;
 
 {$R *.lfm}
 
@@ -114,6 +122,12 @@ resourcestring
   SBenchmarkAuth = 'The provider denied access. Check the API key and model.';
   SBenchmarkQuota = 'Provider limit reached. Check your quota or try again later.';
   SBenchmarkInternal = 'Could not prepare or evaluate this case.';
+  SPlanCompare = 'Use Compare association models to start a ChatGPT plan evaluation.';
+  SPlanLimit = 'ChatGPT usage limit reached. Check your plan or credits.';
+  SPlanTransient = 'ChatGPT is temporarily unavailable. Try again later.';
+  SPlanSignIn = 'ChatGPT could not verify this session. Sign in again.';
+  SPlanUnsupported = 'This ChatGPT account cannot use the requested model or feature.';
+  SPlanInterrupted = 'The ChatGPT response was interrupted. This request may have used your plan or credits.';
   SCaseName = 'Test case';
   SCaseResult = 'Result';
   SCaseWorking = 'Sending…';
@@ -180,13 +194,104 @@ begin
   Result := bmReview;
 end;
 
+type
+  // Detached requests never touch controls. Keep the client alive until the
+  // worker returns, including during shutdown before session finalization.
+  TBenchmarkCleanup = class(TTimer)
+  private
+    FPending: array of TBenchmarkRequest;
+    procedure Collect(Sender: TObject);
+  public
+    procedure Add(Request: TBenchmarkRequest);
+    destructor Destroy; override;
+  end;
+
+var
+  Cleanup: TBenchmarkCleanup;
+
+procedure TBenchmarkCleanup.Add(Request: TBenchmarkRequest);
+begin
+  Insert(Request, FPending, Length(FPending));
+  Enabled := True;
+end;
+
+procedure TBenchmarkCleanup.Collect(Sender: TObject);
+var
+  I: Integer;
+  Request: TBenchmarkRequest;
+  Client: TBaseLLMClient;
+begin
+  Enabled := False;
+  for I := High(FPending) downto 0 do
+  begin
+    Request := FPending[I];
+    if Assigned(Sender) and not Request.Finished then Continue;
+    Delete(FPending, I, 1);
+    Client := Request.FClient;
+    Request.WaitFor;
+    Request.Free;
+    Client.Free;
+  end;
+  Enabled := Length(FPending) > 0;
+end;
+
+destructor TBenchmarkCleanup.Destroy;
+begin
+  Collect(nil);
+  inherited Destroy;
+end;
+
+procedure ReleaseBenchmarkRequest(var Request: TBenchmarkRequest; var Client: TBaseLLMClient);
+begin
+  if Assigned(Request) and not Request.Finished then
+  begin
+    Request.Terminate;
+    if not Assigned(Cleanup) then
+    begin
+      Cleanup := TBenchmarkCleanup.Create(nil);
+      Cleanup.Interval := 100;
+      Cleanup.OnTimer := @Cleanup.Collect;
+    end;
+    Cleanup.Add(Request);
+    Request := nil;
+    Client := nil;
+    Exit;
+  end;
+  FreeAndNil(Request);
+  FreeAndNil(Client);
+end;
+
 constructor TBenchmarkRequest.Create(Client: TBaseLLMClient;
-  const Messages: TLLMMessageArray);
+  const Messages: TLLMMessageArray; IsPlan: Boolean);
 begin
   inherited Create(True);
   FreeOnTerminate := False;
   FClient := Client;
   FMessages := Messages;
+  FIsPlan := IsPlan or UsesChatGPTPlan(Client.Provider);
+  FailureKind := cfInterrupted;
+end;
+
+procedure TBenchmarkRequest.RecordPlanFailure(E: Exception);
+begin
+  if E is EChatGPTRequestError then
+  begin
+    FailureKind := EChatGPTRequestError(E).Kind;
+    ModelUnavailable := EChatGPTRequestError(E).Code = 'model_not_found';
+  end
+  else if (E is EChatGPTReauthRequired) or (E is EAICredentialError) then
+    FailureKind := cfSignIn
+  else if (E is EChatGPTLogin) or (E is EChatGPTVault) then
+    FailureKind := cfTransient
+  else
+    FailureKind := cfInterrupted;
+  case FailureKind of
+    cfLimit: Error := SPlanLimit;
+    cfTransient: Error := SPlanTransient;
+    cfSignIn: Error := SPlanSignIn;
+    cfUnsupported: Error := SPlanUnsupported;
+    else Error := SPlanInterrupted;
+  end;
 end;
 
 procedure TBenchmarkRequest.Execute;
@@ -195,13 +300,17 @@ var
 begin
   Started := GetTickCount64;
   try
+    // Only a completed reply reaches scoring, including malformed JSON.
     Response := FClient.Generate(FMessages, lofJSON);
   except
     // HTTP errors can contain a key, a URL or part of the provider response.
     on E: Exception do
     begin
+      Response := Default(TLLMResponse);
       Response.Usage := FClient.LastUsage;
-      if (Pos('401', E.Message) > 0) or (Pos('403', E.Message) > 0) or
+      if FIsPlan then
+        RecordPlanFailure(E)
+      else if (Pos('401', E.Message) > 0) or (Pos('403', E.Message) > 0) or
          (Pos('invalid_api_key', E.Message) > 0) then
         Error := SBenchmarkAuth
       else if Pos('429', E.Message) > 0 then
@@ -237,6 +346,8 @@ procedure TFrmAssociationBenchmark.Configure(const Connection: TAIResolvedConnec
 
 begin
   FConnection := Connection;
+  // Plan usage requires the ranking dialog's selection and confirmation.
+  FReadOnly := UsesChatGPTPlan(Connection.Provider) or UsesChatGPTPlan(Connection.Definition.Id);
   ApplyDialogStyle(Self);
   Caption := SBenchmarkTitle;
   StyleControl(LblModel, uirSectionTitle);
@@ -279,6 +390,8 @@ var
   Prefix, Value: string;
 begin
   Configure(Connection);
+  FReadOnly := True;
+  BtnStart.Enabled := False;
   FEntries := Copy(Entries);
   LblVersion.Caption := Mode;
   LblDescription.Caption := SReviewIntro;
@@ -487,7 +600,8 @@ begin
   GridCases.Row := 1;
   ResizeCases(nil);
   Pages.ActivePage := TabCompare;
-  LblCalls.Caption := Format(SCallLimit, [Length(FEntries)]);
+  if FReadOnly then LblCalls.Caption := SPlanCompare
+  else LblCalls.Caption := Format(SCallLimit, [Length(FEntries)]);
   Progress.Position := 0;
   Progress.Max := GridCases.RowCount - 1;
   LblStatus.Font.Color := UIAccentColor;
@@ -504,7 +618,7 @@ begin
   FStopping := False;
   ChkNew.Enabled := not Value;
   ChkComplete.Enabled := not Value;
-  BtnStart.Enabled := Length(FEntries) > 0;
+  BtnStart.Enabled := not FReadOnly and (Length(FEntries) > 0);
   if Value then
     BtnStart.Caption := SStopEvaluation
   else
@@ -516,6 +630,7 @@ end;
 
 procedure TFrmAssociationBenchmark.StartClick(Sender: TObject);
 begin
+  if FReadOnly then Exit;
   if FRunning then
   begin
     RequestStop;
@@ -628,12 +743,7 @@ destructor TFrmAssociationBenchmark.Destroy;
 begin
   FConfigured := False;
   if Assigned(Poll) then Poll.Enabled := False;
-  if Assigned(FRequest) then
-  begin
-    FRequest.WaitFor;
-    FRequest.Free;
-  end;
-  FClient.Free;
+  ReleaseBenchmarkRequest(FRequest, FClient);
   FSuccessIcon.Free;
   FErrorIcon.Free;
   inherited Destroy;
@@ -823,4 +933,6 @@ begin
   end;
 end;
 
+finalization
+  Cleanup.Free;
 end.

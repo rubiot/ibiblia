@@ -1,0 +1,70 @@
+object FrmRankingUsage: TFrmRankingUsage
+  Width = 558
+  Height = 374
+  ClientWidth = 558
+  ClientHeight = 374
+  Constraints.MinWidth = 555
+  Constraints.MinHeight = 390
+  DesignTimePPI = 96
+  Font.Name = 'Segoe UI'
+  Font.Height = -13
+  Position = poOwnerFormCenter
+  object LblAccount: TLabel
+    Left = 18
+    Top = 15
+    Width = 522
+    Height = 24
+    AutoSize = False
+    Anchors = [akTop, akLeft, akRight]
+    ShowAccelChar = False
+    ShowHint = True
+  end
+  object LblCalls: TLabel
+    Left = 18
+    Top = 47
+    Width = 522
+    Height = 44
+    AutoSize = False
+    Anchors = [akTop, akLeft, akRight]
+    WordWrap = True
+  end
+  object MemoCases: TMemo
+    Left = 18
+    Top = 96
+    Width = 522
+    Height = 138
+    Anchors = [akLeft, akTop, akRight, akBottom]
+    ReadOnly = True
+    ScrollBars = ssAutoVertical
+    TabOrder = 0
+    WordWrap = True
+  end
+  object LblNote: TLabel
+    Left = 18
+    Top = 246
+    Width = 522
+    Height = 70
+    AutoSize = False
+    Anchors = [akLeft, akBottom, akRight]
+    WordWrap = True
+  end
+  object BtnOK: TButton
+    Left = 222
+    Top = 324
+    Width = 186
+    Height = 34
+    Anchors = [akRight, akBottom]
+    ModalResult = 1
+    TabOrder = 1
+  end
+  object BtnCancel: TButton
+    Left = 420
+    Top = 324
+    Width = 120
+    Height = 34
+    Anchors = [akRight, akBottom]
+    Cancel = True
+    ModalResult = 2
+    TabOrder = 2
+  end
+end

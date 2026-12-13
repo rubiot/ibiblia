@@ -489,7 +489,7 @@ object FrmLLMOptions: TFrmLLMOptions
   object btnPlanLogin: TButton
     Left = 16
     Top = 770
-    Width = 210
+    Width = 160
     Height = 34
     Anchors = [akLeft, akBottom]
     Visible = False
@@ -497,7 +497,7 @@ object FrmLLMOptions: TFrmLLMOptions
     OnClick = PlanAction
   end
   object btnPlanOther: TButton
-    Left = 234
+    Left = 184
     Top = 770
     Width = 124
     Height = 34
@@ -507,7 +507,7 @@ object FrmLLMOptions: TFrmLLMOptions
     OnClick = PlanAction
   end
   object btnPlanTest: TButton
-    Left = 366
+    Left = 316
     Top = 770
     Width = 127
     Height = 34
@@ -517,11 +517,11 @@ object FrmLLMOptions: TFrmLLMOptions
     OnClick = PlanAction
   end
   object btnPlanUsage: TButton
-    Left = 501
-    Top = 770
-    Width = 117
+    Left = 698
+    Top = 730
+    Width = 128
     Height = 34
-    Anchors = [akLeft, akBottom]
+    Anchors = [akRight, akBottom]
     Visible = False
     TabOrder = 9
     OnClick = PlanAction

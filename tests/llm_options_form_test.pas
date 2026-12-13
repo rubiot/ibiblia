@@ -38,6 +38,9 @@ type
     procedure ExplicitProviderKeepsManualModelAndSeparateDraftKeys;
     procedure ChatGPTUsesSessionModelsAndKeepsTheAPIKey;
     procedure ChatGPTProjectAndFlowNeverStoreTheSession;
+    procedure ChatGPTRankingUsesOnlyCurrentAccountModels;
+    procedure ChatGPTRankingRequiresTheOriginalRegistration;
+    procedure ChatGPTRankedModelStaysInTheSelectedScope;
     {$IFDEF MSWINDOWS}
     procedure ChatGPTRestoresAndSwitchesProtectedAccounts;
     procedure ChatGPTProjectOpensWithoutAnAccountInAnotherProfile;
@@ -290,7 +293,7 @@ begin
   Result := nil;
 end;
 
-procedure SetUpPlanCatalog;
+procedure SetUpPlanCatalog(const Client: string = '');
 var Slugs, Names: TStringList;
 begin
   Slugs := TStringList.Create;
@@ -301,7 +304,7 @@ begin
     Slugs.Add('gpt-4o-mini');
     Names.Add('Shared model');
     ActivateChatGPTSession('synthetic-plan-token','synthetic@example.invalid',
-      IncHour(LocalTimeToUniversal(Now)),Slugs,Names);
+      IncHour(LocalTimeToUniversal(Now)),Slugs,Names,Client);
   finally
     Names.Free;
     Slugs.Free;
@@ -363,6 +366,7 @@ begin
     FForm.cbPlanAccount.ItemIndex := 0;
     FForm.cbPlanAccount.OnSelect(FForm.cbPlanAccount);
     AssertFalse(FForm.btnOK.Enabled);
+    AssertFalse(FForm.btnEvaluate.Enabled);
     Deadline := GetTickCount64 + 5000;
     while (not FForm.btnOK.Enabled) and (GetTickCount64 < Deadline) do
     begin
@@ -370,6 +374,7 @@ begin
       Sleep(10);
     end;
     AssertTrue('A stored account can be selected without the browser', FForm.btnOK.Enabled);
+    AssertTrue(FForm.btnEvaluate.Enabled);
     AssertEquals(0,FForm.cbPlanAccount.ItemIndex);
     AssertEquals('test-client-1',ChatGPTAccountID);
     AssertFalse(ChatGPTModelAvailable('model-2'));
@@ -515,6 +520,143 @@ begin
     AssertEquals(SyntheticGlobalKey,FForm.leGlobalKey.Text);
   finally
     ClearChatGPTSession;
+  end;
+end;
+
+procedure TLLMOptionsFormTests.ChatGPTRankingUsesOnlyCurrentAccountModels;
+var
+  D: TAIProviderDefinition;
+  C: TAIResolvedConnection;
+  Models: TStringList;
+  Options: TRankingOptionsAccess;
+  Store: TCountingCredentialStore;
+  Reads: Integer;
+begin
+  Options := TRankingOptionsAccess(FForm);
+  Store := TCountingCredentialStore.Create(True);
+  FStore := Store;
+  Models := TStringList.Create;
+  SetUpPlanCatalog;
+  try
+    SeedGlobalSettings;
+    FForm.SetProject(nil,FSettingsFile,FStore);
+    AssertTrue(TryBuiltinAIProvider(ChatGPTProviderId,D));
+    SelectProvider(FForm.cbGlobalProvider,D.DisplayName);
+    AssertTrue(FForm.btnEvaluate.Visible);
+    AssertTrue(FForm.btnEvaluate.Enabled);
+    AssertTrue(FForm.btnPlanTest.Left + FForm.btnPlanTest.Width < FForm.btnEvaluate.Left);
+    AssertTrue(FForm.lblCatalog.Left + FForm.lblCatalog.Width < FForm.btnPlanUsage.Left);
+    AssertTrue(FForm.btnPlanUsage.Top + FForm.btnPlanUsage.Height < FForm.btnOK.Top);
+    FForm.cbGlobalModel.Text := 'manual-api-id';
+    Reads := Store.Reads;
+    C := Options.RankingConnection(Models);
+    AssertEquals(Reads,Store.Reads);
+    AssertEquals(ChatGPTProviderId,C.Provider);
+    AssertEquals(ChatGPTSessionVersion,C.ChatGPTVersion);
+    AssertEquals('',C.ApiKey);
+    AssertTrue(C.UseResponses);
+    AssertFalse(C.UseNativeJSON);
+    AssertEquals('',C.Model);
+    AssertEquals(2,Models.Count);
+    AssertEquals('subscription-first',Models[0]);
+    AssertEquals('gpt-4o-mini',Models[1]);
+    try
+      Options.ApplyRankedModel(C,'manual-api-id');
+      Fail('A manually typed API model is not a ChatGPT choice');
+    except on E: EAICredentialError do AssertTrue(E.Message <> '') end;
+    Options.ApplyRankedModel(C,'gpt-4o-mini');
+    AssertEquals(1,FForm.cbGlobalModel.ItemIndex);
+    C := Options.RankingConnection(Models);
+    AssertEquals('gpt-4o-mini',C.Model);
+    AssertEquals(ChatGPTProviderId,C.Provider);
+    AssertEquals('',C.ApiKey);
+    SelectProvider(FForm.cbGlobalProvider,'OpenAI');
+    AssertEquals(SyntheticGlobalKey,FForm.DraftConnection.ApiKey);
+    AssertEquals('gpt-4o-mini',FForm.DraftConnection.Model);
+    AssertEquals(FForm.lblConnection.Width,FForm.lblCatalog.Width);
+  finally
+    ClearChatGPTSession;
+    Models.Free;
+  end;
+end;
+
+procedure TLLMOptionsFormTests.ChatGPTRankingRequiresTheOriginalRegistration;
+var
+  D: TAIProviderDefinition;
+  C: TAIResolvedConnection;
+  Models: TStringList;
+  Options: TRankingOptionsAccess;
+begin
+  Options := TRankingOptionsAccess(FForm);
+  Models := TStringList.Create;
+  SetUpPlanCatalog('registration-one');
+  try
+    AssertTrue(TryBuiltinAIProvider(ChatGPTProviderId,D));
+    SelectProvider(FForm.cbGlobalProvider,D.DisplayName);
+    C := Options.RankingConnection(Models);
+    SetUpPlanCatalog('registration-two');
+    try
+      Options.RankingConnection(Models);
+      Fail('A stale account catalog must not start a comparison');
+    except on E: EAICredentialError do AssertTrue(E.Message <> '') end;
+    try
+      Options.ApplyRankedModel(C,'subscription-first','registration-one');
+      Fail('Even a shared model requires the original registration');
+    except on E: EAICredentialError do AssertTrue(E.Message <> '') end;
+    AssertEquals('',FForm.cbGlobalModel.Text);
+    SetUpPlanCatalog('registration-one');
+    Options.ApplyRankedModel(C,'subscription-first','registration-one');
+    AssertEquals('subscription-first',FForm.DraftConnection.Model);
+    AssertEquals(ChatGPTSessionVersion,FForm.DraftConnection.ChatGPTVersion);
+    AssertFalse(FileExists(FSettingsFile));
+  finally
+    ClearChatGPTSession;
+    Models.Free;
+  end;
+end;
+
+procedure TLLMOptionsFormTests.ChatGPTRankedModelStaysInTheSelectedScope;
+var
+  D: TAIProviderDefinition;
+  C: TAIResolvedConnection;
+  Models: TStringList;
+  Options: TRankingOptionsAccess;
+begin
+  Options := TRankingOptionsAccess(FForm);
+  Models := TStringList.Create;
+  SetUpPlanCatalog;
+  try
+    SeedGlobalSettings;
+    CreateTemporaryProject;
+    FForm.SetProject(FProject,FSettingsFile,FStore);
+    AssertTrue(TryBuiltinAIProvider(ChatGPTProviderId,D));
+    FForm.chkInheritModel.Checked := False;
+    SelectProvider(FForm.cbProjectProvider,D.DisplayName);
+    C := Options.RankingConnection(Models);
+    Options.ApplyRankedModel(C,'subscription-first');
+    AssertEquals('subscription-first',FForm.DraftConnection.Model);
+    AssertEquals('gpt-4o-mini',FForm.cbGlobalModel.Text);
+    FForm.pcFlows.ActivePage := FForm.tsAssociation;
+    FForm.pcFlows.OnChange(FForm.pcFlows);
+    C := Options.RankingConnection(Models);
+    AssertEquals('subscription-first',C.Model);
+    Options.ApplyRankedModel(C,'gpt-4o-mini');
+    C := FForm.DraftConnection;
+    AssertEquals('gpt-4o-mini',C.Model);
+    AssertEquals(ChatGPTProviderId,C.Provider);
+    AssertEquals(Ord(asoFlow),Ord(C.ProviderSource));
+    AssertEquals('',C.ApiKey);
+    FForm.pcFlows.ActivePage := FForm.tsProject;
+    FForm.pcFlows.OnChange(FForm.pcFlows);
+    AssertEquals('subscription-first',FForm.DraftConnection.Model);
+    FForm.pcFlows.ActivePage := FForm.tsGlobal;
+    FForm.pcFlows.OnChange(FForm.pcFlows);
+    AssertEquals('OpenAI',FForm.DraftConnection.Provider);
+    AssertEquals(SyntheticGlobalKey,FForm.DraftConnection.ApiKey);
+    AssertFalse(FProject.Modificado);
+  finally
+    ClearChatGPTSession;
+    Models.Free;
   end;
 end;
 

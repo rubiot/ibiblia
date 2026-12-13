@@ -47,6 +47,7 @@ end;
 function SameCatalog(const A, B: TAIResolvedConnection): Boolean;
 begin
   Result := SameText(A.Provider, B.Provider) and (A.ApiKey = B.ApiKey) and
+    (A.ChatGPTVersion = B.ChatGPTVersion) and
     (A.Definition.BaseURL = B.Definition.BaseURL) and
     (A.Definition.Protocol = B.Definition.Protocol);
 end;
@@ -284,7 +285,7 @@ function TFrmLLMOptions.RankingConnection(Models: TStrings): TAIResolvedConnecti
 var Model: string; I: Integer;
 begin
   // Reuse the credential already validated for the visible provider and tab.
-  if UsesChatGPTPlan(CurrentProvider) or not FHaveCatalogContext or (FContextPage <> pcFlows.ActivePage) or
+  if not FHaveCatalogContext or (FContextPage <> pcFlows.ActivePage) or
      not btnEvaluate.Enabled or not SameText(CurrentProvider, FCatalogContext.Provider) then
     raise EAICredentialError.Create(rsSettingsError);
   Result := FCatalogContext;
@@ -297,6 +298,18 @@ begin
     if (I >= 0) and FFlowTabs[I].chkUseOverride.Checked and
       (Trim(ModelID(FFlowTabs[I].CbModel)) <> '') then Model := Trim(ModelID(FFlowTabs[I].CbModel));
   end;
+  if UsesChatGPTPlan(Result.Provider) then
+  begin
+    // The editable combo can retain an API ID or a previous account's model.
+    ChatGPTModelChoices(Models);
+    CheckAIConnectionSession(Result);
+    if (Models.Count = 0) or Assigned(FPlanTask) then
+      raise EAICredentialError.Create(rsPlanSignedOut);
+    for I := 0 to Models.Count - 1 do Models[I] := PlanModelID(Models[I]);
+    if ChatGPTModelAvailable(Model) then Result := ConnectionForModel(Result, Model)
+    else Result.Model := '';
+    Exit;
+  end;
   if Model = '' then Result.Model := ''
   else if Model <> Result.Model then Result := ConnectionForModel(Result, Model);
   Models.Assign(FCatalogNames);
@@ -305,11 +318,21 @@ begin
 end;
 
 procedure TFrmLLMOptions.ApplyRankedModel(const Connection: TAIResolvedConnection;
-  const ChosenModel: string);
+  const ChosenModel: string; const PlanClient: string);
 var
   I: Integer;
 begin
   if (ChosenModel = '') or (ChosenModel = Connection.Model) then Exit;
+  if UsesChatGPTPlan(Connection.Provider) then
+  begin
+    if not UsesChatGPTPlan(CurrentProvider) or (FContextPage <> pcFlows.ActivePage) or
+       Assigned(FPlanTask) then raise EAICredentialError.Create(rsSettingsError);
+    // A paused comparison may have renewed this same account's registration.
+    if (PlanClient = '') or (PlanClient <> ChatGPTSessionClient) then
+      CheckAIConnectionSession(Connection);
+    RequireChatGPTModel(ChosenModel);
+    FAutoPending := True;
+  end;
   I := ActiveFlowIndex;
   FLoadingSettings := True;
   try
@@ -321,9 +344,12 @@ begin
         if (Trim(FFlowTabs[I].EditApiKey.Text) <> '') or
           (FKeyErrors[acsAssociation] <> '') then
           raise EAICredentialError.Create(rsInactiveFlowKey);
-        FillProviders(FFlowTabs[I].CbProvider, AI_INHERIT_PROJECT_PROVIDER, True);
+        if not UsesChatGPTPlan(Connection.Provider) then
+          FillProviders(FFlowTabs[I].CbProvider, AI_INHERIT_PROJECT_PROVIDER, True);
         FFlowTabs[I].chkUseOverride.Checked := True;
       end;
+      if UsesChatGPTPlan(Connection.Provider) then
+        FillProviders(FFlowTabs[I].CbProvider, Connection.Provider, True);
       FFlowTabs[I].CbModel.Text := ChosenModel;
     end
     else if pcFlows.ActivePage = tsProject then
@@ -369,13 +395,16 @@ begin
   FPortal := '';
   if FGlobalSettings.TryGetProvider(CurrentProvider, D) then FPortal := D.KeyURL;
   btnPortal.Enabled := FPortal <> '';
-  btnEvaluate.Visible := (pcFlows.ActivePage <> tsTranslation) and not UsesChatGPTPlan(CurrentProvider);
+  btnEvaluate.Visible := (pcFlows.ActivePage <> tsTranslation) and
+    (not UsesChatGPTPlan(CurrentProvider) or (ChatGPTAccount <> ''));
   btnEvaluate.Enabled := False;
   try
     C := DraftConnection(False);
     if UsesChatGPTPlan(C.Provider) then
     begin
       btnTest.Enabled := False;
+      btnEvaluate.Enabled := btnEvaluate.Visible and not Assigned(FPlanTask) and
+        (FCatalogNames.Count > 0);
       FCatalogContext := C;
       if Assigned(FPlanTask) then
       begin

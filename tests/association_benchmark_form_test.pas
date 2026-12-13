@@ -23,12 +23,17 @@ type
     procedure ShowsAppliedPrecisionSeparatelyFromCoverage;
     procedure StopFinishesOnlyTheCurrentRequest;
     procedure ProviderFailureStopsRunAndHidesSecrets;
+    procedure PlanFailuresKeepTheirCategoryAndHideDiagnostics;
+    procedure InvalidFinalPlanAnswerStillReachesScoring;
+    procedure PlanPreviewAndReviewCannotLaunchRequests;
+    procedure ClosingDetachesRequestAndKeepsClientUntilWorkerExits;
   end;
 
 implementation
 
 uses
-  Forms, ai_effective_settings, ai_association_benchmark, ai_providers;
+  Forms, ai_effective_settings, ai_association_benchmark, ai_providers,
+  ai_chatgpt_http, ai_chatgpt_login, ai_credential_store;
 
 type
   TTestClient = class(TBaseLLMClient)
@@ -46,10 +51,52 @@ type
 
   TBenchmarkAccess = class(TFrmAssociationBenchmark);
 
+  TPlanClient = class(TTestClient)
+  public
+    function Generate(const Messages: array of TLLMMessage; Format: TLLMOutputFormat): TLLMResponse; override;
+    destructor Destroy; override;
+  end;
+
 var
   Calls: LongInt;
   FailAt: Integer;
   Samples: TBenchmarkCases;
+  Entered, MayFinish, Exited, Released: LongInt;
+
+function TPlanClient.Generate(const Messages: array of TLLMMessage;
+  Format: TLLMOutputFormat): TLLMResponse;
+const
+  Diagnostic = '401 429 synthetic-private-key';
+var
+  Started: QWord;
+begin
+  Result := Default(TLLMResponse);
+  FLastUsage.TotalTokens := 83;
+  FLastUsage.TotalKnown := True;
+  if Model = 'limit' then raise EChatGPTRequestError.Create(Diagnostic, cfLimit, 200);
+  if Model = 'throttle' then raise EChatGPTRequestError.Create(Diagnostic, cfTransient, 429);
+  if Model = 'unsupported' then raise EChatGPTRequestError.Create(Diagnostic, cfUnsupported);
+  if Model = 'expired' then raise EChatGPTReauthRequired.Create(Diagnostic);
+  if Model = 'account' then raise EAICredentialError.Create(Diagnostic);
+  if Model = 'offline' then raise Exception.Create(Diagnostic);
+  if Model = 'blocked' then
+  begin
+    Started := GetTickCount64;
+    InterlockedExchange(Entered, 1);
+    while (InterlockedCompareExchange(MayFinish, 0, 0) = 0) and
+          (GetTickCount64 - Started < 3000) do Sleep(2);
+    if TThread.CheckTerminated then InterlockedExchange(Exited, 1)
+    else InterlockedExchange(Exited, 2);
+  end;
+  Result.Usage := FLastUsage;
+  Result.Content := 'invalid JSON';
+end;
+
+destructor TPlanClient.Destroy;
+begin
+  if Model = 'blocked' then InterlockedExchange(Released, 1);
+  inherited Destroy;
+end;
 
 function TTestClient.HttpPostJson(const Url, JsonBody: string;
   const ExtraHeaders: array of string): string;
@@ -252,6 +299,122 @@ begin
   AssertEquals(0, Pos('synthetic-private-key', FForm.LblStatus.Caption +
     FForm.MemoRaw.Text + FForm.MemoCompare.Text + FForm.MemoPrompt.Text));
   AssertTrue(FForm.LblStatus.Caption <> '');
+end;
+
+procedure TAssociationBenchmarkFormTests.PlanFailuresKeepTheirCategoryAndHideDiagnostics;
+
+  procedure CheckFailure(const Model: string; Expected: TChatGPTFailureKind);
+  var
+    Client: TBaseLLMClient;
+    Request: TBenchmarkRequest;
+  begin
+    Client := TPlanClient.Create(Model, '');
+    Request := TBenchmarkRequest.Create(Client, nil, True);
+    try
+      Request.Start;
+      Request.WaitFor;
+      AssertEquals(Model, Ord(Expected), Ord(Request.FailureKind));
+      AssertTrue(Model, Request.Error <> '');
+      AssertEquals(0, Pos('synthetic-private-key', Request.Error));
+      AssertEquals('', Request.Response.Content);
+      AssertEquals(83, Request.Response.Usage.TotalTokens);
+    finally
+      ReleaseBenchmarkRequest(Request, Client);
+    end;
+  end;
+
+begin
+  CheckFailure('limit', cfLimit);
+  CheckFailure('throttle', cfTransient);
+  CheckFailure('unsupported', cfUnsupported);
+  CheckFailure('expired', cfSignIn);
+  CheckFailure('account', cfSignIn);
+  CheckFailure('offline', cfInterrupted);
+end;
+
+procedure TAssociationBenchmarkFormTests.InvalidFinalPlanAnswerStillReachesScoring;
+var
+  Client: TBaseLLMClient;
+  Request: TBenchmarkRequest;
+  Score: TBenchmarkResult;
+begin
+  Client := TPlanClient.Create('malformed', '');
+  Request := TBenchmarkRequest.Create(Client, nil, True);
+  try
+    Request.Start;
+    Request.WaitFor;
+    AssertEquals('', Request.Error);
+    AssertEquals('invalid JSON', Request.Response.Content);
+    Score := EvaluateBenchmarkResponse(Samples[0], Request.Response.Content);
+    AssertFalse(Score.ValidJSON);
+    AssertFalse(Score.Correct);
+  finally
+    ReleaseBenchmarkRequest(Request, Client);
+  end;
+end;
+
+procedure TAssociationBenchmarkFormTests.PlanPreviewAndReviewCannotLaunchRequests;
+var
+  Connection: TAIResolvedConnection;
+  Entries: TBenchmarkEntries;
+begin
+  Connection := Default(TAIResolvedConnection);
+  Connection.Provider := ChatGPTProviderId;
+  Connection.Model := 'test';
+  AssertTrue(TryBuiltinAIProvider(ChatGPTProviderId, Connection.Definition));
+  FForm.Configure(Connection);
+  AssertFalse(FForm.BtnStart.Enabled);
+  AssertEquals(0, Pos('API', FForm.LblCalls.Caption));
+  FForm.StartClick(nil);
+  AssertFalse(FForm.Running);
+  SetLength(Entries, 1);
+  Entries[0].Sample := Samples[0];
+  Entries[0].Scored := True;
+  Entries[0].Usage.CostKnown := True;
+  Entries[0].Usage.CostUSD := 3;
+  FForm.Review(Connection, Entries, 'test', 'test');
+  AssertFalse(FForm.BtnStart.Visible);
+  AssertEquals(0, Pos('$', FForm.LblUsage.Caption));
+  FForm.StartClick(nil);
+  AssertFalse(FForm.Running);
+  AssertEquals(0, Calls);
+end;
+
+procedure TAssociationBenchmarkFormTests.ClosingDetachesRequestAndKeepsClientUntilWorkerExits;
+var
+  Request: TBenchmarkRequest;
+  Client: TBaseLLMClient;
+  Started: QWord;
+begin
+  Entered := 0;
+  MayFinish := 0;
+  Exited := 0;
+  Released := 0;
+  Client := TPlanClient.Create('blocked', '');
+  Request := TBenchmarkRequest.Create(Client, nil, True);
+  try
+    Request.Start;
+    Started := GetTickCount64;
+    while (InterlockedCompareExchange(Entered, 0, 0) = 0) and
+          (GetTickCount64 - Started < 3000) do Sleep(2);
+    AssertEquals(1, InterlockedCompareExchange(Entered, 0, 0));
+    ReleaseBenchmarkRequest(Request, Client);
+    AssertTrue((Request = nil) and (Client = nil));
+    AssertEquals(0, InterlockedCompareExchange(Released, 0, 0));
+    AssertEquals(0, InterlockedCompareExchange(Exited, 0, 0));
+  finally
+    InterlockedExchange(MayFinish, 1);
+    ReleaseBenchmarkRequest(Request, Client);
+  end;
+  Started := GetTickCount64;
+  while (InterlockedCompareExchange(Released, 0, 0) = 0) and
+        (GetTickCount64 - Started < 3000) do
+  begin
+    Sleep(5);
+    Application.ProcessMessages;
+  end;
+  AssertEquals(1, InterlockedCompareExchange(Exited, 0, 0));
+  AssertEquals(1, InterlockedCompareExchange(Released, 0, 0));
 end;
 
 initialization

@@ -10854,8 +10854,207 @@ msgstr "Batches send one verse per request to OpenAI, including examples and ins
 
 #: formllmoptions.rsplanchoose
 msgctxt "formllmoptions.rsplanchoose"
-msgid "Choose a model from the account list. Model ranking is unavailable with the ChatGPT plan."
-msgstr "Choose a model from the account list. Model ranking is unavailable with the ChatGPT plan."
+msgid "Choose a model from the account list."
+msgstr "Choose a model from the account list."
+
+#: formassociationranking.srplan
+msgctxt "formassociationranking.srplan"
+msgid "ChatGPT plan"
+msgstr "ChatGPT plan"
+
+#: formassociationranking.srbilling
+msgctxt "formassociationranking.srbilling"
+msgid "Billing"
+msgstr "Billing"
+
+#: formassociationranking.srorderplan
+msgctxt "formassociationranking.srorderplan"
+msgid "Sort by score, median time per case or tokens."
+msgstr "Sort by score, median time per case or tokens."
+
+#: formassociationranking.srhintplan
+msgctxt "formassociationranking.srhintplan"
+msgid "Scores range from 0 to 100. Time and tokens cover completed cases, including basic cases. A dash means the token count is incomplete."
+msgstr "Scores range from 0 to 100. Time and tokens cover completed cases, including basic cases. A dash means the token count is incomplete."
+
+#: formassociationranking.srplanbudget
+#, object-pascal-format
+msgctxt "formassociationranking.srplanbudget"
+msgid "Up to %d calls · Uses your ChatGPT plan or credits."
+msgstr "Up to %d calls · Uses your ChatGPT plan or credits."
+
+#: formassociationranking.srplanused
+#, object-pascal-format
+msgctxt "formassociationranking.srplanused"
+msgid "ChatGPT plan · Interruptions: %d"
+msgstr "ChatGPT plan · Interruptions: %d"
+
+#: formassociationranking.srplanend
+#, object-pascal-format
+msgctxt "formassociationranking.srplanend"
+msgid "%s · %d completed calls · %s"
+msgstr "%s · %d completed calls · %s"
+
+#: formassociationranking.srplanpause
+msgctxt "formassociationranking.srplanpause"
+msgid "Pause"
+msgstr "Pause"
+
+#: formassociationranking.srplanresume
+msgctxt "formassociationranking.srplanresume"
+msgid "Resume"
+msgstr "Resume"
+
+#: formassociationranking.srplanpausing
+msgctxt "formassociationranking.srplanpausing"
+msgid "Pausing after the current request..."
+msgstr "Pausing after the current request..."
+
+#: formassociationranking.srplanpaused
+#, object-pascal-format
+msgctxt "formassociationranking.srplanpaused"
+msgid "Paused · %s · %s · Case %d/%d · %d completed calls"
+msgstr "Paused · %s · %s · Case %d/%d · %d completed calls"
+
+#: formassociationranking.srplancontinue
+msgctxt "formassociationranking.srplancontinue"
+msgid "Keep this window open to resume. Completed cases will be preserved."
+msgstr "Keep this window open to resume. Completed cases will be preserved."
+
+#: formassociationranking.srplanmanage
+msgctxt "formassociationranking.srplanmanage"
+msgid "Manage usage"
+msgstr "Manage usage"
+
+#: formassociationranking.srplansignin
+msgctxt "formassociationranking.srplansignin"
+msgid "Sign in again..."
+msgstr "Sign in again..."
+
+#: formassociationranking.srplancancel
+msgctxt "formassociationranking.srplancancel"
+msgid "Cancel sign-in"
+msgstr "Cancel sign-in"
+
+#: formassociationranking.srplanbrowser
+msgctxt "formassociationranking.srplanbrowser"
+msgid "Sign in with the same ChatGPT account and workspace in your browser."
+msgstr "Sign in with the same ChatGPT account and workspace in your browser."
+
+#: formassociationranking.srplansession
+msgctxt "formassociationranking.srplansession"
+msgid "The ChatGPT session changed. Start a new comparison with the selected account."
+msgstr "The ChatGPT session changed. Start a new comparison with the selected account."
+
+#: formassociationranking.srplanmissing
+msgctxt "formassociationranking.srplanmissing"
+msgid "This model is no longer available to this account."
+msgstr "This model is no longer available to this account."
+
+#: formassociationranking.srplanfailed
+msgctxt "formassociationranking.srplanfailed"
+msgid "Unable to verify the ChatGPT session. Sign in again and resume the comparison."
+msgstr "Unable to verify the ChatGPT session. Sign in again and resume the comparison."
+
+#: formassociationranking.srplanretry
+#, object-pascal-format
+msgctxt "formassociationranking.srplanretry"
+msgid "%s · %s · %d remaining"
+msgstr "%s · %s · %d remaining"
+
+#: formassociationranking.srplancases
+#, object-pascal-format
+msgctxt "formassociationranking.srplancases"
+msgid "%s · %s · up to %d calls"
+msgstr "%s · %s · up to %d calls"
+
+#: formassociationranking.srplanlimit
+msgctxt "formassociationranking.srplanlimit"
+msgid "Plan usage is paused. Check your usage before resuming."
+msgstr "Plan usage is paused. Check your usage before resuming."
+
+#: formassociationranking.srplandetails
+#, object-pascal-format
+msgctxt "formassociationranking.srplandetails"
+msgid "Interruptions: %d"
+msgstr "Interruptions: %d"
+
+#: form_ranking_usage.sruconfirm
+msgctxt "form_ranking_usage.sruconfirm"
+msgid "Confirm ChatGPT usage"
+msgstr "Confirm ChatGPT usage"
+
+#: form_ranking_usage.sruaccount
+#, object-pascal-format
+msgctxt "form_ranking_usage.sruaccount"
+msgid "ChatGPT plan · %s"
+msgstr "ChatGPT plan · %s"
+
+#: form_ranking_usage.srucalls
+#, object-pascal-format
+msgctxt "form_ranking_usage.srucalls"
+msgid "Up to %d calls to OpenAI. This comparison may use your ChatGPT plan or credits."
+msgstr "Up to %d calls to OpenAI. This comparison may use your ChatGPT plan or credits."
+
+#: form_ranking_usage.srunote
+msgctxt "form_ranking_usage.srunote"
+msgid "Only synthetic examples are sent. To compare models using an API key, start a separate comparison in AI options."
+msgstr "Only synthetic examples are sent. To compare models using an API key, start a separate comparison in AI options."
+
+#: form_ranking_usage.sruretry
+msgctxt "form_ranking_usage.sruretry"
+msgid "The interrupted call may have used your plan or credits. Resume from that case? Completed cases will not be sent again."
+msgstr "The interrupted call may have used your plan or credits. Resume from that case? Completed cases will not be sent again."
+
+#: form_ranking_usage.srucontinue
+msgctxt "form_ranking_usage.srucontinue"
+msgid "Only pending cases will be sent. Completed cases and scores will be preserved."
+msgstr "Only pending cases will be sent. Completed cases and scores will be preserved."
+
+#: form_ranking_usage.srustart
+msgctxt "form_ranking_usage.srustart"
+msgid "Start comparison"
+msgstr "Start comparison"
+
+#: form_ranking_usage.sruresume
+msgctxt "form_ranking_usage.sruresume"
+msgid "Resume comparison"
+msgstr "Resume comparison"
+
+#: form_ranking_usage.srucancel
+msgctxt "form_ranking_usage.srucancel"
+msgid "Cancel"
+msgstr "Cancel"
+
+#: formassociationbenchmark.splancompare
+msgctxt "formassociationbenchmark.splancompare"
+msgid "Use Compare association models to start a ChatGPT plan evaluation."
+msgstr "Use Compare association models to start a ChatGPT plan evaluation."
+
+#: formassociationbenchmark.splanlimit
+msgctxt "formassociationbenchmark.splanlimit"
+msgid "ChatGPT usage limit reached. Check your plan or credits."
+msgstr "ChatGPT usage limit reached. Check your plan or credits."
+
+#: formassociationbenchmark.splantransient
+msgctxt "formassociationbenchmark.splantransient"
+msgid "ChatGPT is temporarily unavailable. Try again later."
+msgstr "ChatGPT is temporarily unavailable. Try again later."
+
+#: formassociationbenchmark.splansignin
+msgctxt "formassociationbenchmark.splansignin"
+msgid "ChatGPT could not verify this session. Sign in again."
+msgstr "ChatGPT could not verify this session. Sign in again."
+
+#: formassociationbenchmark.splanunsupported
+msgctxt "formassociationbenchmark.splanunsupported"
+msgid "This ChatGPT account cannot use the requested model or feature."
+msgstr "This ChatGPT account cannot use the requested model or feature."
+
+#: formassociationbenchmark.splaninterrupted
+msgctxt "formassociationbenchmark.splaninterrupted"
+msgid "The ChatGPT response was interrupted. This request may have used your plan or credits."
+msgstr "The ChatGPT response was interrupted. This request may have used your plan or credits."
 
 #: formllmoptions.rsplansignedout
 msgctxt "formllmoptions.rsplansignedout"

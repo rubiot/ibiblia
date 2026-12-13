@@ -18,7 +18,7 @@ resourcestring
   rsPlanCancel = 'Cancel request';
   rsPlanUsage = 'Manage usage';
   rsPlanInfo = 'Batches send one verse per request to OpenAI, including examples and instructions. This may use your plan or credits. Keep the review window open to resume.';
-  rsPlanChoose = 'Choose a model from the account list. Model ranking is unavailable with the ChatGPT plan.';
+  rsPlanChoose = 'Choose a model from the account list.';
   rsPlanSignedOut = 'Sign in below to load the models available to your account.';
   rsPlanSignedIn = 'Using ChatGPT plan · %s';
   rsPlanOpening = 'Finish signing in with your browser. Waiting for authorization and models...';
@@ -26,16 +26,19 @@ resourcestring
   rsPlanWelcome = 'You are using your ChatGPT plan. Eligible requests may use your plan or credits. Select Manage usage to review your limits.';
   rsPlanChecked = 'Connected to ChatGPT. Model list updated. No verse was sent.';
 
-function ModelID(Combo: TComboBox): string;
+function PlanModelID(const Choice: string): string;
 var P: Integer;
 begin
+  // Account choices may show the friendly name after the model slug.
+  P := Pos('  -  ', Choice);
+  if P > 0 then Result := Copy(Choice, 1, P - 1)
+  else Result := Choice;
+end;
+
+function ModelID(Combo: TComboBox): string;
+begin
   Result := Combo.Text;
-  if Combo.Tag = 1 then
-  begin
-    // Plan choices show the slug followed by its friendly account-specific name.
-    P := Pos('  -  ', Result);
-    if P > 0 then SetLength(Result, P - 1);
-  end;
+  if Combo.Tag = 1 then Result := PlanModelID(Result);
 end;
 
 procedure TFrmLLMOptions.SwitchModelSource(Combo: TComboBox; const Provider: string;
@@ -142,6 +145,8 @@ begin
   btnPlanOther.Visible := IsPlan;
   btnPlanTest.Visible := IsPlan;
   btnPlanUsage.Visible := IsPlan;
+  if IsPlan then lblCatalog.Width := btnPlanUsage.Left - 2 * lblCatalog.Left
+  else lblCatalog.Width := lblConnection.Width;
   Busy := Assigned(FPlanTask);
   pcFlows.Enabled := not Busy;
   btnOK.Enabled := not Busy;

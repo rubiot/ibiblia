@@ -234,6 +234,26 @@ object FrmAssociationRanking: TFrmAssociationRanking
     ShowAccelChar = False
     ShowHint = True
   end
+  object BtnPause: TButton
+    Left = 668
+    Top = 504
+    Width = 150
+    Height = 34
+    Anchors = [akRight, akBottom]
+    TabOrder = 16
+    Visible = False
+    OnClick = PauseClick
+  end
+  object BtnManage: TButton
+    Left = 830
+    Top = 504
+    Width = 154
+    Height = 34
+    Anchors = [akRight, akBottom]
+    TabOrder = 17
+    Visible = False
+    OnClick = ManageClick
+  end
   object TotalProgress: TProgressBar
     Left = 16
     Top = 545

@@ -13,6 +13,7 @@ type
     FForm: TFrmAssociationRanking;
     procedure RunUntilStopped;
     procedure ConfigureModels;
+    procedure ConfigurePlan;
     procedure CaptureIfRequested(const Name: string);
   protected
     procedure SetUp; override;
@@ -24,13 +25,23 @@ type
     procedure CancelOnlyWaitsForOneRequest;
     procedure ReviewShowsFailedCaseWithoutNewRequests;
     procedure PortugueseLabelsAndLayout;
+    procedure PlanRequiresConsentAndIgnoresAPIModels;
+    procedure QuotaPausesSecondModelAndResumesOnlyPendingCases;
+    procedure ManualPauseKeepsCasesAndBlocksOtherRegistrations;
+    procedure RenewalFailureResumesWithOriginalRegistration;
+    procedure CancelPausedComparisonKeepsQualifiedModel;
+    procedure InvalidPlanDataFailsQualification;
+    procedure PlanRanksTwoModelsByModeAndHonorsAccountPause;
+    procedure PermissionDenialHoldsTheRestOfTheQueue;
   end;
 
 implementation
 
 uses
   Forms, Controls, Graphics, LCLTranslator, ai_effective_settings, llmclient,
-  ai_association_ranking, ai_association_benchmark, FormAssociationBenchmark;
+  ai_association_ranking, ai_association_benchmark, FormAssociationBenchmark,
+  DateUtils, ai_providers, ai_chatgpt_session, ai_chatgpt_http, ai_options_worker,
+  form_ranking_usage;
 
 type
   TOfflineClient = class(TBaseLLMClient)
@@ -48,10 +59,33 @@ type
     function CreateClient(const Connection: TAIResolvedConnection): TBaseLLMClient; override;
   end;
 
+  TPlanRanking = class(TFrmAssociationRanking)
+  protected
+    function CreateClient(const Connection: TAIResolvedConnection): TBaseLLMClient; override;
+    function ConfirmUsage(const Account, Cases: string; MaxCalls: Integer;
+      Resuming, Interrupted: Boolean): Boolean; override;
+    function BeginSignIn(const ClientID: string): IAIOptionsTask; override;
+  public
+    ApprovedUsage, IsResume, Warned: Boolean;
+    MaxRequests: Integer;
+    Summary, LoginID: string;
+  end;
+
+  TPlanLogin = class(TInterfacedObject, IAIOptionsTask)
+    function Finished: Boolean;
+    function Cancel: Boolean;
+    function RevocationConfirmed: Boolean;
+    function FirstRegistration: Boolean;
+    procedure ReadResult(Models: TStrings; out Failure: string);
+  end;
+
 var
   Calls: LongInt;
   Plan: TEvaluationPlan;
   FirstModel: string;
+  FailAt: Integer;
+  FailureKind: TChatGPTFailureKind;
+  RequestLog: string;
 
 function TOfflineClient.HttpPostJson(const Url, JsonBody: string;
   const ExtraHeaders: array of string): string;
@@ -81,6 +115,12 @@ begin
       if (Messages[1].Content = Plan[Mode][I].Messages[1].Content) and
          (Messages[0].Content = Plan[Mode][I].Messages[0].Content) then
       begin
+        RequestLog := RequestLog + Model + '/' + IntToStr(I) + ' ';
+        if Calls = FailAt then
+        begin
+          if FailureKind = cfSignIn then ClearChatGPTSession;
+          raise EChatGPTRequestError.Create('secret-value',FailureKind);
+        end;
         Data := Plan[Mode][I].Sample.ExpectedData;
         if (Model = 'fixture-incomplete') or ((Model = 'gpt-6-luna') and
            ((Mode and (I = 0)) or (not Mode and (I = 4)))) then Data := '[]';
@@ -127,12 +167,15 @@ begin
   Application.Initialize;
   Calls := 0;
   FirstModel := '';
+  FailAt := 0;
+  RequestLog := '';
   Plan := BuildEvaluationPlan;
   ConfigureModels;
 end;
 
 procedure TAssociationRankingFormTests.TearDown;
 begin
+  if FForm is TPlanRanking then ClearChatGPTSession;
   FreeAndNil(FForm);
   Plan := Default(TEvaluationPlan);
   inherited TearDown;
@@ -149,7 +192,7 @@ begin
   end;
   AssertFalse(FForm.Running);
   AssertFalse(FForm.Poll.Enabled);
-  AssertTrue(FForm.ModelList.Enabled);
+  AssertEquals(not FForm.Paused,FForm.ModelList.Enabled);
 end;
 
 procedure TAssociationRankingFormTests.FilterPreservesHiddenChecksAndNeverCallsProvider;
@@ -260,15 +303,15 @@ begin
   end;
 end;
 
-procedure TAssociationRankingFormTests.CaptureIfRequested(const Name: string);
+procedure CaptureDialogIfRequested(Dialog: TCustomForm; const Name: string);
 var Bitmap: TBitmap; Picture: TPortableNetworkGraphic; Folder: string;
 begin
   Folder := GetEnvironmentVariable('IBIBLIA_RANK_CAPTURE');
   if Folder = '' then Exit;
-  FForm.Show;
-  FForm.Repaint;
+  Dialog.Show;
+  Dialog.Repaint;
   Application.ProcessMessages;
-  Bitmap := FForm.GetFormImage;
+  Bitmap := Dialog.GetFormImage;
   Picture := TPortableNetworkGraphic.Create;
   try
     Picture.Assign(Bitmap);
@@ -276,8 +319,13 @@ begin
   finally
     Picture.Free;
     Bitmap.Free;
-    FForm.Hide;
+    Dialog.Hide;
   end;
+end;
+
+procedure TAssociationRankingFormTests.CaptureIfRequested(const Name: string);
+begin
+  CaptureDialogIfRequested(FForm,Name);
 end;
 
 procedure TAssociationRankingFormTests.PortugueseLabelsAndLayout;
@@ -307,6 +355,8 @@ begin
     SetDefaultLang('en', LanguagesDir, 'iBiblia', False);
   end;
 end;
+
+{$I association_ranking_plan_test.inc}
 
 initialization
   RegisterTest(TAssociationRankingFormTests);

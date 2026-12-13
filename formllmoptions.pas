@@ -209,7 +209,7 @@ type
   protected
     function RankingConnection(Models: TStrings): TAIResolvedConnection;
     procedure ApplyRankedModel(const Connection: TAIResolvedConnection;
-      const ChosenModel: string);
+      const ChosenModel: string; const PlanClient: string = '');
   public
     function DraftConnection(RequireModel: Boolean = True): TAIResolvedConnection;
     procedure ValidateCredentialBindings;
@@ -719,7 +719,7 @@ procedure TFrmLLMOptions.btnEvaluateClick(Sender: TObject);
 var
   Connection: TAIResolvedConnection;
   Models: TStringList;
-  ChosenModel: string;
+  ChosenModel, PlanClient: string;
 begin
   if not btnEvaluate.Visible or not btnEvaluate.Enabled then Exit;
   Models := TStringList.Create;
@@ -727,8 +727,24 @@ begin
     Models.CaseSensitive := True;
     try
       Connection := RankingConnection(Models);
-      if ChooseRankedAssociationModel(Self, Connection, Models, ChosenModel) then
-        ApplyRankedModel(Connection, ChosenModel);
+      PlanClient := '';
+      if UsesChatGPTPlan(Connection.Provider) then
+      begin
+        PlanClient := ChatGPTSessionClient;
+        CheckAIConnectionSession(Connection);
+      end;
+      try
+        if ChooseRankedAssociationModel(Self, Connection, Models, ChosenModel) then
+          ApplyRankedModel(Connection, ChosenModel, PlanClient);
+      finally
+        if UsesChatGPTPlan(Connection.Provider) and
+           (Connection.ChatGPTVersion <> ChatGPTSessionVersion) then
+        begin
+          FPlanAccountsLoaded := False;
+          FAutoPending := True;
+          UpdateTestEnabled;
+        end;
+      end;
     except
       on E: EAICredentialError do
         MessageDlg(rsTestFailedTitle, E.Message, mtError, [mbOK], 0);

@@ -25,13 +25,18 @@ type
     procedure ProviderFailuresAndCancellationAreNotRejections;
     procedure ScoresOnlyTheClassifyingCases;
     procedure UnknownUsageStaysPartialAndPricesAreProviderSpecific;
+    procedure PlanInterruptionsLeaveTheCurrentCaseUntouched;
+    procedure PlanPausePreservesTheQualificationRetry;
+    procedure CancellationKeepsThePlanResultInconclusive;
+    procedure PlanUsageNeverUsesAPICosts;
+    procedure PlanRanksByMedianWithoutChangingAPITiming;
     procedure SortsNumericColumnsAndKeepsMissingTotalsLast;
   end;
 
 implementation
 
 uses
-  llmclient, ai_association_benchmark, ai_benchmark_qualification;
+  llmclient, ai_association_benchmark, ai_benchmark_qualification, ai_providers;
 
 const
   FixtureProvider = 'synthetic-local-provider';
@@ -270,6 +275,191 @@ begin
     AssertEquals(100.0, Item.Points, 0.0001);
   finally
     Item.Free;
+  end;
+end;
+
+procedure TAIAssociationRankingTests.PlanInterruptionsLeaveTheCurrentCaseUntouched;
+var
+  Item: TModelEvaluation;
+  Messages: TLLMMessageArray;
+  Index: Integer;
+  PreviousAnswer: string;
+begin
+  Item := TModelEvaluation.Create(ChatGPTProviderId, 'A', False, True, FPlan[False]);
+  try
+    while Item.Entries[Item.Calls].Qualifier do Submit(Item);
+    Submit(Item, '[[[1],[1]],[[2],[2]]]');
+    Index := Item.Calls;
+    PreviousAnswer := Item.Entries[Index-1].Answer;
+    Messages := Item.NextMessages;
+    Item.Pause('Plan limit');
+    Item.Pause('Repeated notification');
+    AssertEquals(Ord(esInconclusive), Ord(Item.State));
+    AssertEquals(1, Item.Interruptions);
+    AssertTrue(Item.CanResume);
+    AssertEquals('Plan limit', Item.Reason);
+    try
+      Item.NextMessages;
+      Fail('Paused evaluations require explicit resumption');
+    except
+      on E: EInvalidOp do ;
+    end;
+    Item.Resume;
+    AssertFalse(Item.CanResume);
+    AssertEquals('', Item.Reason);
+    Submit(Item, '', 'Session expired', 30000);
+    AssertEquals(2, Item.Interruptions);
+    AssertEquals('Session expired', Item.Reason);
+    AssertTrue(Item.CanResume);
+    AssertEquals(Index, Item.Calls);
+    AssertEquals(Int64(Index) * 120, Item.Tokens);
+    AssertEquals(Int64(Index) * 1200, Int64(Item.TotalMs));
+    AssertEquals(PreviousAnswer, Item.Entries[Index-1].Answer);
+    AssertFalse(Item.Entries[Index].Scored);
+    AssertEquals('', Item.Entries[Index].Error);
+    AssertEquals('', Item.Entries[Index].Answer);
+    AssertEquals(0, Item.Entries[Index].Usage.TotalTokens);
+    AssertEquals(Int64(0), Int64(Item.Entries[Index].Milliseconds));
+    Item.Resume;
+    AssertEquals(Messages[1].Content, Item.Entries[Item.Calls].Messages[1].Content);
+    Finish(Item);
+    AssertEquals(Length(FPlan[False]), Item.Calls);
+    AssertEquals((80.0 + 5 * 100.0) / 6, Item.Points, 0.0001);
+    AssertEquals(Int64(Item.Calls) * 120, Item.Tokens);
+    AssertEquals(2, Item.Interruptions);
+    Item.Pause('Late interruption');
+    AssertFalse(Item.CanResume);
+    AssertEquals(Ord(esApproved), Ord(Item.State));
+  finally
+    Item.Free;
+  end;
+end;
+
+procedure TAIAssociationRankingTests.PlanPausePreservesTheQualificationRetry;
+var
+  Item: TModelEvaluation;
+  RetryPasses: Boolean;
+begin
+  for RetryPasses := False to True do
+  begin
+    Item := TModelEvaluation.Create(ChatGPTProviderId, 'A', False, True, FPlan[False]);
+    try
+      Submit(Item, '[]');
+      AssertTrue(Item.Entries[1].Retry);
+      Submit(Item, '', 'Transport error');
+      AssertEquals(Ord(esInconclusive), Ord(Item.State));
+      AssertEquals(1, Item.Calls);
+      AssertTrue(Item.Entries[1].Retry);
+      AssertTrue(Item.CanResume);
+      Item.Resume;
+      if RetryPasses then
+      begin
+        Submit(Item);
+        AssertEquals(Ord(esUnstable), Ord(Item.State));
+      end
+      else
+      begin
+        Submit(Item, '[]');
+        AssertEquals(Ord(esRejected), Ord(Item.State));
+      end;
+      AssertEquals(2, Item.Calls);
+      AssertEquals(1, Item.Interruptions);
+      AssertFalse(Item.CanResume);
+    finally
+      Item.Free;
+    end;
+  end;
+end;
+
+procedure TAIAssociationRankingTests.CancellationKeepsThePlanResultInconclusive;
+var
+  Item: TModelEvaluation;
+begin
+  Item := TModelEvaluation.Create(ChatGPTProviderId, 'A', True, True, FPlan[True]);
+  try
+    Item.Pause('Sign in again');
+    AssertTrue(Item.CanResume);
+    Item.Interrupt('');
+    AssertEquals(Ord(esInconclusive), Ord(Item.State));
+    AssertEquals('Sign in again', Item.Reason);
+    AssertEquals(0, Item.Calls);
+    AssertFalse(Item.CanResume);
+    try
+      Item.Resume;
+      Fail('Cancelled evaluations cannot resume');
+    except
+      on E: EInvalidOp do ;
+    end;
+  finally
+    Item.Free;
+  end;
+end;
+
+procedure TAIAssociationRankingTests.PlanUsageNeverUsesAPICosts;
+var
+  Items: TEvaluations;
+  USD: Double;
+begin
+  AssertFalse(ProjectedCallCost(ChatGPTProviderId, 'gpt-6-luna', USD));
+  SetLength(Items, 2);
+  Items[0] := TModelEvaluation.Create(ChatGPTProviderId, 'gpt-6-luna', True, False, FPlan[True]);
+  Items[1] := TModelEvaluation.Create(ChatGPTProviderId, 'A', True, False, FPlan[True]);
+  try
+    AssertFalse(Items[0].CostKnown);
+    Finish(Items[0], 1);
+    Submit(Items[1], '', '', 500, False);
+    Finish(Items[1]);
+    AssertFalse(Items[0].CostKnown);
+    AssertFalse(Items[0].Entries[0].Usage.CostKnown);
+    AssertEquals(0.0, Items[0].CostUSD, 0.00000001);
+    AssertTrue(Items[0].TokensKnown);
+    AssertEquals(Int64(Items[0].Calls) * 120, Items[0].Tokens);
+    AssertFalse(Items[1].TokensKnown);
+    SortApproved(Items, rmCost, False);
+    AssertEquals('gpt-6-luna', Items[0].Model);
+    SortApproved(Items, rmPoints, True);
+    AssertEquals('A', Items[0].Model);
+    SortApproved(Items, rmTokens, False);
+    AssertEquals('gpt-6-luna', Items[0].Model);
+  finally
+    Items[0].Free;
+    Items[1].Free;
+  end;
+end;
+
+procedure TAIAssociationRankingTests.PlanRanksByMedianWithoutChangingAPITiming;
+var
+  Items: TEvaluations;
+  Provider: string;
+  Plan: Boolean;
+begin
+  for Plan := False to True do
+  begin
+    if Plan then Provider := ChatGPTProviderId else Provider := FixtureProvider;
+    SetLength(Items, 2);
+    Items[0] := TModelEvaluation.Create(Provider, 'A', True, False, FPlan[True]);
+    Items[1] := TModelEvaluation.Create(Provider, 'B', True, False, FPlan[True]);
+    try
+      AssertEquals(0.0, Items[0].MedianSeconds, 0.0001);
+      Submit(Items[0], '', '', 30000);
+      Submit(Items[0], '', '', 600);
+      AssertEquals(15.3, Items[0].MedianSeconds, 0.0001);
+      Submit(Items[0], '', '', 500);
+      AssertEquals(0.6, Items[0].MedianSeconds, 0.0001);
+      while Items[0].State = esRunning do Submit(Items[0], '', '', 500);
+      Finish(Items[1]);
+      AssertTrue(Items[0].MeanSeconds > Items[1].MeanSeconds);
+      AssertTrue(Items[0].MedianSeconds < Items[1].MedianSeconds);
+      SortApproved(Items, rmTime, False);
+      if Plan then AssertEquals('A', Items[0].Model)
+      else AssertEquals('B', Items[0].Model);
+      SortApproved(Items, rmTime, True);
+      if Plan then AssertEquals('B', Items[0].Model)
+      else AssertEquals('A', Items[0].Model);
+    finally
+      Items[0].Free;
+      Items[1].Free;
+    end;
   end;
 end;
 

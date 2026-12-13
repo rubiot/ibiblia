@@ -16,9 +16,11 @@ type
   TModelEvaluation = class
   private
     FProvider: string;
+    FChatGPTPlan, FCanResume: Boolean;
+    FInterruptions: Integer;
     FConfirmFailure: Boolean;
-    FPoints: Double;
-    FScored: Integer;
+    FPoints, FMedian: Double;
+    FScored, FMedianCalls: Integer;
     procedure RecordUsage(const Usage: TLLMUsage; Elapsed: QWord);
   public
     Model, Reason: string;
@@ -34,10 +36,16 @@ type
       const Plan: TBenchmarkEntries);
     function NextMessages: TLLMMessageArray;
     procedure RecordResponse(const Response: TLLMResponse; const Failure: string; Elapsed: QWord);
+    procedure Pause(const Failure: string);
+    procedure Resume;
     procedure Interrupt(const Failure: string);
     function MeanSeconds: Double;
+    function MedianSeconds: Double;
+    function RankingSeconds: Double;
     function Points: Double;
     function StatusText: string;
+    property CanResume: Boolean read FCanResume;
+    property Interruptions: Integer read FInterruptions;
   end;
   TEvaluations = array of TModelEvaluation;
 
@@ -49,7 +57,7 @@ procedure SortApproved(var Items: TEvaluations; Metric: TRankMetric; Descending:
 implementation
 
 uses
-  Math, ai_model_pricing, ai_benchmark_qualification;
+  Math, ai_model_pricing, ai_benchmark_qualification, ai_providers;
 
 resourcestring
   SWaiting = 'Waiting';
@@ -99,6 +107,11 @@ end;
 function ProjectedCallCost(const Provider, Model: string; out USD: Double): Boolean;
 var Usage: TLLMUsage;
 begin
+  if UsesChatGPTPlan(Provider) then
+  begin
+    USD := 0;
+    Exit(False);
+  end;
   // A planning reference only. Final totals use the usage of each individual response.
   Usage := Default(TLLMUsage);
   Usage.PromptTokens := 450;
@@ -112,12 +125,13 @@ constructor TModelEvaluation.Create(const ProviderID, ModelID: string;
 begin
   inherited Create;
   FProvider := ProviderID;
+  FChatGPTPlan := UsesChatGPTPlan(ProviderID);
   Model := ModelID;
   Complete := ForCompletion;
   FConfirmFailure := ConfirmFailure;
   Entries := Copy(Plan);
   TokensKnown := True;
-  CostKnown := True;
+  CostKnown := not FChatGPTPlan;
 end;
 
 function TModelEvaluation.NextMessages: TLLMMessageArray;
@@ -134,6 +148,7 @@ begin
   Inc(TotalMs, Elapsed);
   if CompleteTokenUsage(Usage, Count) then Inc(Tokens, Count)
   else TokensKnown := False;
+  if FChatGPTPlan then Exit;
   if EstimateModelCost(FProvider, Model, Usage, Amount) then CostUSD := CostUSD + Amount
   else CostKnown := False;
 end;
@@ -146,10 +161,20 @@ var
   Problem: string;
 begin
   if State <> esRunning then raise EInvalidOp.Create('No active request');
+  if FChatGPTPlan and (Failure <> '') then
+  begin
+    Pause(Failure);
+    Exit;
+  end;
   Index := Calls;
   Entry := Entries[Index];
   Entry.Answer := Response.Content;
   Entry.Usage := Response.Usage;
+  if FChatGPTPlan then
+  begin
+    Entry.Usage.CostKnown := False;
+    Entry.Usage.CostUSD := 0;
+  end;
   Entry.Milliseconds := Elapsed;
   Entry.Error := Failure;
   Entries[Index] := Entry;
@@ -202,8 +227,27 @@ begin
   end;
 end;
 
+procedure TModelEvaluation.Pause(const Failure: string);
+begin
+  if not FChatGPTPlan or not (State in [esPending, esRunning]) then Exit;
+  // Calls indexes the next case, including a pending qualification retry.
+  Inc(FInterruptions);
+  State := esInconclusive;
+  FCanResume := True;
+  Reason := Failure;
+end;
+
+procedure TModelEvaluation.Resume;
+begin
+  if not FCanResume then raise EInvalidOp.Create('Evaluation is not paused');
+  FCanResume := False;
+  State := esRunning;
+  Reason := '';
+end;
+
 procedure TModelEvaluation.Interrupt(const Failure: string);
 begin
+  FCanResume := False;
   if not (State in [esPending, esRunning]) then Exit;
   if Failure = '' then State := esStopped else State := esInconclusive;
   Reason := Failure;
@@ -213,6 +257,38 @@ function TModelEvaluation.MeanSeconds: Double;
 begin
   if Calls = 0 then Exit(0);
   Result := TotalMs / (1000.0 * Calls);
+end;
+
+function TModelEvaluation.MedianSeconds: Double;
+var
+  Times: array of Double;
+  I, J: Integer;
+  Seconds: Double;
+begin
+  if Calls = 0 then Exit(0);
+  // Sorting may compare the same evaluation many times between responses.
+  if FMedianCalls = Calls then Exit(FMedian);
+  SetLength(Times, Calls);
+  for I := 0 to Calls-1 do
+  begin
+    Seconds := Entries[I].Milliseconds / 1000.0;
+    J := I;
+    while (J > 0) and (Times[J-1] > Seconds) do
+    begin
+      Times[J] := Times[J-1];
+      Dec(J);
+    end;
+    Times[J] := Seconds;
+  end;
+  FMedian := (Times[(Calls-1) div 2] + Times[Calls div 2]) / 2;
+  FMedianCalls := Calls;
+  Result := FMedian;
+end;
+
+function TModelEvaluation.RankingSeconds: Double;
+begin
+  if FChatGPTPlan then Result := MedianSeconds
+  else Result := MeanSeconds;
 end;
 
 function TModelEvaluation.Points: Double;
@@ -248,7 +324,7 @@ procedure SortApproved(var Items: TEvaluations; Metric: TRankMetric; Descending:
     case Metric of
       rmModel: Result := CompareText(A.Model, B.Model);
       rmPoints: Result := CompareValue(A.Points, B.Points);
-      rmTime: Result := CompareValue(A.MeanSeconds, B.MeanSeconds);
+      rmTime: Result := CompareValue(A.RankingSeconds, B.RankingSeconds);
       rmTokens: if A.TokensKnown then Result := CompareValue(A.Tokens, B.Tokens);
       rmCost: if A.CostKnown then Result := CompareValue(A.CostUSD, B.CostUSD);
     end;
@@ -259,6 +335,12 @@ procedure SortApproved(var Items: TEvaluations; Metric: TRankMetric; Descending:
 
 var I, J: Integer; Item: TModelEvaluation;
 begin
+  if Metric = rmCost then
+  begin
+    I := 0;
+    while (I < Length(Items)) and Items[I].FChatGPTPlan do Inc(I);
+    if I = Length(Items) then Exit;
+  end;
   for I := 1 to High(Items) do
   begin
     Item := Items[I];
