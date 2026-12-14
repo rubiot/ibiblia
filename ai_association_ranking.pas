@@ -11,6 +11,7 @@ const
   // Bump independently when the cases/scoring or the prompts change.
   CurrentBenchmarkVersion = 1;
   CurrentPromptVersion = 1;
+  RequiredCatalogRuns = 3;
 
 type
   TBasicFailurePolicy = (bfStop, bfRetry, bfMedium, bfMaximum);
@@ -18,6 +19,12 @@ type
     esUnstable, esInconclusive, esStopped);
   TRankMetric = (rmModel, rmPoints, rmTime, rmTokens, rmCost, rmDate, rmEffort);
   TEvaluationPlan = array[Boolean] of TBenchmarkEntries;
+
+  TCatalogSummary = record
+    Runs, Passed, Rejected, Unstable: Integer;
+    MeanPoints, MedianSeconds: Double;
+    InputTokens, OutputTokens: Int64;
+  end;
 
   TModelEvaluation = class
   private
@@ -43,6 +50,9 @@ type
     Tokens: Int64;
     CostUSD: Double;
     TokensKnown, CostKnown: Boolean;
+    Summary: TCatalogSummary;
+    constructor CreateSummary(const ProviderID, ModelID: string; ForCompletion: Boolean;
+      const Stats: TCatalogSummary);
     constructor Create(const ProviderID, ModelID: string; ForCompletion, ConfirmFailure: Boolean;
       const Plan: TBenchmarkEntries);
     constructor CreateComparison(const ProviderID, ModelID: string; ForCompletion: Boolean;
@@ -257,6 +267,16 @@ begin
   end;
 end;
 
+constructor TModelEvaluation.CreateSummary(const ProviderID, ModelID: string;
+  ForCompletion: Boolean; const Stats: TCatalogSummary);
+begin
+  Create(ProviderID, ModelID, ForCompletion, False, nil);
+  Summary := Stats;
+  State := esInconclusive;
+  TokensKnown := False;
+  CostKnown := False;
+end;
+
 constructor TModelEvaluation.CreateSaved(const ProviderID, ModelID: string;
   ForCompletion: Boolean; const SavedEntries: TBenchmarkEntries;
   SavedState: TEvaluationState; SavedPoints: Double; SavedInterruptions: Integer);
@@ -428,12 +448,14 @@ end;
 
 function TModelEvaluation.RankingSeconds: Double;
 begin
+  if Summary.Runs > 0 then Exit(Summary.MedianSeconds);
   if FChatGPTPlan then Result := MedianSeconds
   else Result := MeanSeconds;
 end;
 
 function TModelEvaluation.Points: Double;
 begin
+  if (Summary.Runs > 0) and (State = esApproved) then Exit(Summary.MeanPoints);
   if (State <> esApproved) or (FScored = 0) then Exit(0);
   Result := FPoints / FScored;
 end;

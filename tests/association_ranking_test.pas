@@ -35,6 +35,10 @@ type
     procedure CancelOnlyWaitsForOneRequest;
     procedure ReviewShowsFailedCaseWithoutNewRequests;
     procedure SavedResultsReopenWithoutNewRequests;
+    procedure CatalogAccumulatesIndependentEvaluationsWithoutSharingCases;
+    procedure InvalidOrCancelledCatalogPreservesLocalResults;
+    procedure CatalogNeverExportsCustomProviderOrChangesCredentials;
+    procedure OfflineCatalogDoesNotAddModelsToTheAccount;
     procedure SavedPlanCanBeReviewedWhileSignedOut;
     procedure SaveFailureKeepsLiveResults;
     procedure PortugueseLabelsAndLayout;
@@ -54,7 +58,7 @@ uses
   Forms, Controls, Graphics, LCLTranslator, ai_effective_settings, llmclient,
   ai_association_ranking, ai_association_benchmark, FormAssociationBenchmark,
   DateUtils, ai_providers, ai_chatgpt_session, ai_chatgpt_http, ai_options_worker,
-  form_ranking_usage;
+  form_ranking_usage, ai_evaluation_runs, ai_evaluation_catalog;
 
 type
   TOfflineClient = class(TBaseLLMClient)
@@ -80,10 +84,16 @@ type
   TOfflineRanking = class(TFrmAssociationRanking)
   protected
     function HistoryDirectory: string; override;
+    function CatalogPath(Bundled: Boolean): string; override;
+    function PickCatalogFile(ForExport: Boolean; out Path: string): Boolean; override;
+    function ConfirmCatalog(const Title, Preview: string): Boolean; override;
     function CreateClient(const Connection: TAIResolvedConnection): TBaseLLMClient; override;
     function BeginModelsDevRefresh(const Connection: TAIResolvedConnection): IAIOptionsTask; override;
   public
     Refreshes: Integer;
+    CatalogFile, Confirmation: string;
+    AllowFiles: Boolean;
+    Confirmations: Integer;
     RefreshConnection: TAIResolvedConnection;
     Task: TCatalogTask;
   end;
@@ -122,6 +132,25 @@ var
 function TOfflineRanking.HistoryDirectory: string;
 begin
   Result := TestHistory;
+end;
+
+function TOfflineRanking.CatalogPath(Bundled: Boolean): string;
+begin
+  if Bundled then Result := TestHistory + PathDelim + 'bundled.json'
+  else Result := TestHistory + PathDelim + 'imported.json';
+end;
+
+function TOfflineRanking.PickCatalogFile(ForExport: Boolean; out Path: string): Boolean;
+begin
+  Path := CatalogFile;
+  Result := Path <> '';
+end;
+
+function TOfflineRanking.ConfirmCatalog(const Title, Preview: string): Boolean;
+begin
+  Inc(Confirmations);
+  Confirmation := Preview;
+  Result := AllowFiles;
 end;
 
 function TCatalogTask.Finished: Boolean;
@@ -608,6 +637,8 @@ begin
   if Assigned(Screen.ActiveCustomForm) then Screen.ActiveCustomForm.ModalResult := mrCancel;
 end;
 
+{$I association_ranking_catalog_test.inc}
+
 procedure TAssociationRankingFormTests.SavedResultsReopenWithoutNewRequests;
 var Connection: TAIResolvedConnection; Models: TStringList; Count: Integer;
 begin
@@ -777,6 +808,16 @@ begin
       Application.ProcessMessages;
       AssertTrue(FForm.BtnUse.Enabled);
       CaptureIfRequested('historico');
+      AssertEquals('Minhas avaliações', FForm.ResultSource.Text);
+      AssertEquals('Importar catálogo…', FForm.BtnImport.Caption);
+      AssertEquals('Exportar resultados…', FForm.BtnExport.Caption);
+      TOfflineRanking(FForm).AllowFiles := True;
+      TOfflineRanking(FForm).CatalogFile := TestHistory + PathDelim + 'sample.json';
+      FForm.BtnExport.Click;
+      FForm.BtnImport.Click;
+      AssertEquals('Catálogo importado', FForm.ResultSource.Text);
+      AssertFalse(FForm.BtnUse.Enabled);
+      CaptureIfRequested('catalogo-parcial');
     finally
       Models.Free;
     end;

@@ -6,7 +6,9 @@ For Windows 10/11 x64. Extract the complete ZIP into a writable folder and run `
 
 Before updating, save and close iBiblia, back up the closed `.bib` project and keep the previous application folder. Extract this package into a new folder. Copy your old `iBiblia.ini` if you want to retain local preferences; preserve and merge any customized `iBiblia.models.json`. Open a project copy and check representative verses/exports before continuing. New saved metadata and credential migrations may not be understood by older versions.
 
-Projects remain `.bib` files. Global AI defaults are local to the Windows user; API secrets use Windows Credential Manager and do not travel with project copies. AI is optional and experimental, requires internet and a provider key, and sends relevant texts/instructions/examples to the selected provider. Review results; provider charges may apply.
+Projects remain `.bib` files. Global AI defaults are local to the Windows user. API secrets use Windows Credential Manager and do not travel with project copies. AI is optional and experimental. Running an AI task requires internet access and a provider key or supported account. It sends relevant texts, instructions and examples to the selected provider. Review results and check any applicable charges.
+
+Keep `iBiblia.evaluations.json` next to the executable. You can review the bundled association evaluations offline, separately from your personal results. See `docs/association-catalog.md` for import and export instructions.
 
 - Manual: https://github.com/rubiot/ibiblia/wiki/User-manual-(English)
 - Installation/update: https://github.com/rubiot/ibiblia/wiki/Installation-and-updating-(English)
@@ -20,7 +22,9 @@ Para Windows 10/11 x64. Extraia o ZIP inteiro para uma pasta em que possa gravar
 
 Antes de atualizar, salve e feche o iBiblia, faça backup do projeto `.bib` fechado e mantenha a pasta da versão anterior. Extraia este pacote para uma pasta nova. Copie seu antigo `iBiblia.ini` para manter preferências; preserve e incorpore alterações feitas em `iBiblia.models.json`. Abra uma cópia do projeto e confira versículos/exportações antes de prosseguir. Metadados novos e migrações de credenciais podem não ser entendidos por versões antigas.
 
-Projetos continuam sendo arquivos `.bib`. Padrões globais de IA são locais ao usuário do Windows; chaves ficam no Gerenciador de Credenciais e não acompanham cópias do projeto. A IA é opcional e experimental, exige internet/chave de provedor e envia textos, instruções e exemplos pertinentes ao provedor escolhido. Revise os resultados; pode haver cobrança pelo uso.
+Projetos continuam sendo arquivos `.bib`. Os padrões globais de IA são locais ao usuário do Windows. As chaves ficam no Gerenciador de Credenciais e não acompanham cópias do projeto. A IA é opcional e experimental. Executar uma tarefa de IA exige internet e uma chave de provedor ou conta compatível. A tarefa envia textos, instruções e exemplos pertinentes ao provedor escolhido. Revise os resultados e confira se há cobrança pelo uso.
+
+Mantenha `iBiblia.evaluations.json` junto ao executável. Você pode consultar as avaliações de associação do pacote sem internet, separadamente dos resultados pessoais. Veja como importar e exportar em `docs/association-catalog.md`.
 
 - Manual: https://github.com/rubiot/ibiblia/wiki/Manual-de-utiliza%C3%A7%C3%A3o-(Portugu%C3%AAs)
 - Instalação/atualização: https://github.com/rubiot/ibiblia/wiki/Instala%C3%A7%C3%A3o-e-atualiza%C3%A7%C3%A3o-(Portugu%C3%AAs)

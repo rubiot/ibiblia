@@ -138,6 +138,17 @@ object FrmAssociationRanking: TFrmAssociationRanking
     TabOrder = 7
     OnClick = ModelsDevClick
   end
+  object ResultSource: TComboBox
+    Left = 300
+    Top = 12
+    Width = 364
+    Height = 27
+    Anchors = [akLeft, akTop, akRight]
+    Visible = False
+    Style = csDropDownList
+    ShowHint = True
+    OnChange = SourceChanged
+  end
   object ViewMode: TComboBox
     Left = 676
     Top = 12
@@ -308,6 +319,26 @@ object FrmAssociationRanking: TFrmAssociationRanking
     Anchors = [akLeft, akBottom]
     TabOrder = 13
     OnClick = DetailsClick
+  end
+  object BtnImport: TButton
+    Left = 16
+    Top = 604
+    Width = 190
+    Height = 34
+    Anchors = [akLeft, akBottom]
+    Visible = False
+    ShowHint = True
+    OnClick = ImportClick
+  end
+  object BtnExport: TButton
+    Left = 218
+    Top = 604
+    Width = 224
+    Height = 34
+    Anchors = [akLeft, akBottom]
+    Visible = False
+    ShowHint = True
+    OnClick = ExportClick
   end
   object BtnDetails: TButton
     Left = 466

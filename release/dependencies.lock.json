@@ -98,7 +98,8 @@
     "libcrypto-3-x64.dll",
     "cacert.pem",
     "lemmas.dat",
-    "iBiblia.models.json"
+    "iBiblia.models.json",
+    "iBiblia.evaluations.json"
   ],
   "payload": [
     {
@@ -136,6 +137,10 @@
     {
       "source": "iBiblia.pricing.json",
       "destination": "iBiblia.pricing.json"
+    },
+    {
+      "source": "iBiblia.evaluations.json",
+      "destination": "iBiblia.evaluations.json"
     },
     {
       "source": "modelsdev/openai.json",
@@ -176,6 +181,10 @@
     {
       "source": "docs/README-portable.md",
       "destination": "README-portable.md"
+    },
+    {
+      "source": "docs/association-catalog.md",
+      "destination": "docs/association-catalog.md"
     },
     {
       "source": "release/THIRD-PARTY-NOTICES.txt",

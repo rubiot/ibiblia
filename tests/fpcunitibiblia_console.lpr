@@ -24,6 +24,7 @@ uses
   ai_benchmark_qualification_test,
   ai_association_ranking_test,
   ai_association_history_test,
+  ai_evaluation_catalog_test, ai_evaluation_summary_test,
   association_ranking_test,
   ai_processing_manager_test,
   ai_credentials_test,

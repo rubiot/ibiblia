@@ -10466,6 +10466,222 @@ msgstr "Stopped"
 msgid "Passed only on the second attempt."
 msgstr "Passed only on the second attempt."
 
+#: formassociationranking.scquickexport
+msgctxt "formassociationranking.scquickexport"
+msgid "Export…"
+msgstr "Export…"
+
+#: formassociationranking.scliveexporthint
+msgctxt "formassociationranking.scliveexporthint"
+msgid "Export all completed levels from this comparison, including failed basic cases."
+msgstr "Export all completed levels from this comparison, including failed basic cases."
+
+#: formassociationranking.scchanged
+msgctxt "formassociationranking.scchanged"
+msgid "The destination changed during confirmation. Check the file and try again."
+msgstr "The destination changed during confirmation. Check the file and try again."
+
+#: formassociationranking.scpersonal
+msgctxt "formassociationranking.scpersonal"
+msgid "My evaluations"
+msgstr "My evaluations"
+
+#: formassociationranking.scbundled
+msgctxt "formassociationranking.scbundled"
+msgid "iBiblia catalog"
+msgstr "iBiblia catalog"
+
+#: formassociationranking.scimported
+msgctxt "formassociationranking.scimported"
+msgid "Imported catalog"
+msgstr "Imported catalog"
+
+#: formassociationranking.scsourcehint
+msgctxt "formassociationranking.scsourcehint"
+msgid "Select the source of the results. Each source is stored separately."
+msgstr "Select the source of the results. Each source is stored separately."
+
+#: formassociationranking.scimport
+msgctxt "formassociationranking.scimport"
+msgid "Import catalog…"
+msgstr "Import catalog…"
+
+#: formassociationranking.scexport
+msgctxt "formassociationranking.scexport"
+msgid "Export results…"
+msgstr "Export results…"
+
+#: formassociationranking.scimporthint
+msgctxt "formassociationranking.scimporthint"
+msgid "Open a catalog from a JSON file and keep a separate local copy."
+msgstr "Open a catalog from a JSON file and keep a separate local copy."
+
+#: formassociationranking.scexporthint
+msgctxt "formassociationranking.scexporthint"
+msgid "Add the latest personal results for this provider to a new or existing catalog."
+msgstr "Add the latest personal results for this provider to a new or existing catalog."
+
+#: formassociationranking.scfilter
+msgctxt "formassociationranking.scfilter"
+msgid "Evaluation catalog (*.json)|*.json"
+msgstr "Evaluation catalog (*.json)|*.json"
+
+#: formassociationranking.scimportcheck
+#, object-pascal-format
+msgctxt "formassociationranking.scimportcheck"
+msgid "Import %d runs from this file (%d for %s)?"
+msgstr "Import %d runs from this file (%d for %s)?"
+
+#: formassociationranking.screplace
+msgctxt "formassociationranking.screplace"
+msgid "This replaces the previous imported catalog for all providers. Your personal results and the bundled catalog stay intact."
+msgstr "This replaces the previous imported catalog for all providers. Your personal results and the bundled catalog stay intact."
+
+#: formassociationranking.scexportcheck
+#, object-pascal-format
+msgctxt "formassociationranking.scexportcheck"
+msgid "Add %d new runs for %s across both modes? The resulting file will contain %d runs."
+msgstr "Add %d new runs for %s across both modes? The resulting file will contain %d runs."
+
+#: formassociationranking.scdisclosure
+msgctxt "formassociationranking.scdisclosure"
+msgid "The file includes model IDs, dates, settings and metrics. Prompts, responses and account details are excluded. Nothing is uploaded."
+msgstr "The file includes model IDs, dates, settings and metrics. Prompts, responses and account details are excluded. Nothing is uploaded."
+
+#: formassociationranking.scskipped
+#, object-pascal-format
+msgctxt "formassociationranking.scskipped"
+msgid "Skipped %d incompatible or incomplete results."
+msgstr "Skipped %d incompatible or incomplete results."
+
+#: formassociationranking.scnoruns
+msgctxt "formassociationranking.scnoruns"
+msgid "No compatible personal results to export for this provider."
+msgstr "No compatible personal results to export for this provider."
+
+#: formassociationranking.scexportdone
+#, object-pascal-format
+msgctxt "formassociationranking.scexportdone"
+msgid "Added %d runs to the catalog. Total runs in the file · %d"
+msgstr "Added %d runs to the catalog. Total runs in the file · %d"
+
+#: formassociationranking.scnochanges
+msgctxt "formassociationranking.scnochanges"
+msgid "These results are already in the file. No changes were made."
+msgstr "These results are already in the file. No changes were made."
+
+#: formassociationranking.scinvalid
+msgctxt "formassociationranking.scinvalid"
+msgid "Invalid or incompatible catalog. No files were changed."
+msgstr "Invalid or incompatible catalog. No files were changed."
+
+#: formassociationranking.scwritefailed
+msgctxt "formassociationranking.scwritefailed"
+msgid "Could not save the catalog. Check the destination and try again."
+msgstr "Could not save the catalog. Check the destination and try again."
+
+#: formassociationranking.scconflict
+msgctxt "formassociationranking.scconflict"
+msgid "Conflicting runs or catalog size limit reached. The original file was preserved."
+msgstr "Conflicting runs or catalog size limit reached. The original file was preserved."
+
+#: formassociationranking.scempty
+msgctxt "formassociationranking.scempty"
+msgid "No results for this provider and mode in the selected catalog."
+msgstr "No results for this provider and mode in the selected catalog."
+
+#: formassociationranking.scnotimported
+msgctxt "formassociationranking.scnotimported"
+msgid "Use Import catalog to open an evaluation file on this computer."
+msgstr "Use Import catalog to open an evaluation file on this computer."
+
+#: formassociationranking.scnobundled
+msgctxt "formassociationranking.scnobundled"
+msgid "This build has no published evaluations yet."
+msgstr "This build has no published evaluations yet."
+
+#: formassociationranking.scnoimportdata
+msgctxt "formassociationranking.scnoimportdata"
+msgid "This file contains no evaluations. The previous catalog was preserved."
+msgstr "This file contains no evaluations. The previous catalog was preserved."
+
+#: formassociationranking.scimportdone
+#, object-pascal-format
+msgctxt "formassociationranking.scimportdone"
+msgid "Imported %d runs. This local copy is separate from the iBiblia catalog."
+msgstr "Imported %d runs. This local copy is separate from the iBiblia catalog."
+
+#: formassociationranking.scimportednote
+msgctxt "formassociationranking.scimportednote"
+msgid "Imported from a local file. iBiblia has not verified the source of these results."
+msgstr "Imported from a local file. iBiblia has not verified the source of these results."
+
+#: formassociationranking.scbundlednote
+msgctxt "formassociationranking.scbundlednote"
+msgid "Evaluations distributed with iBiblia. Viewing the catalog makes no API calls."
+msgstr "Evaluations distributed with iBiblia. Viewing the catalog makes no API calls."
+
+#: formassociationranking.scrules
+#, object-pascal-format
+msgctxt "formassociationranking.scrules"
+msgid "At least %d runs must pass with no failures at the same effort. Scores and tokens are averages. Costs use current prices."
+msgstr "At least %d runs must pass with no failures at the same effort. Scores and tokens are averages. Costs use current prices."
+
+#: formassociationranking.scplanrules
+#, object-pascal-format
+msgctxt "formassociationranking.scplanrules"
+msgid "At least %d runs must pass with no failures at the same effort. Scores and tokens are averages. Usage is charged to the plan."
+msgstr "At least %d runs must pass with no failures at the same effort. Scores and tokens are averages. Usage is charged to the plan."
+
+#: formassociationranking.scorder
+msgctxt "formassociationranking.scorder"
+msgid "Click a column to sort. Times are medians per call."
+msgstr "Click a column to sort. Times are medians per call."
+
+#: formassociationranking.scstats
+#, object-pascal-format
+msgctxt "formassociationranking.scstats"
+msgid "Passed %d/%d · Disqualified %d · Unstable %d"
+msgstr "Passed %d/%d · Disqualified %d · Unstable %d"
+
+#: formassociationranking.sctokens
+#, object-pascal-format
+msgctxt "formassociationranking.sctokens"
+msgid "Mean tokens per approved run · Input %s · Output %s"
+msgstr "Mean tokens per approved run · Input %s · Output %s"
+
+#: formassociationranking.scversions
+#, object-pascal-format
+msgctxt "formassociationranking.scversions"
+msgid "Test v%d · Prompt v%d · Last run %s"
+msgstr "Test v%d · Prompt v%d · Last run %s"
+
+#: formassociationranking.scprovisional
+#, object-pascal-format
+msgctxt "formassociationranking.scprovisional"
+msgid "Passed %d of %d required runs"
+msgstr "Passed %d of %d required runs"
+
+#: formassociationranking.scstale
+msgctxt "formassociationranking.scstale"
+msgid "Outdated test or prompt"
+msgstr "Outdated test or prompt"
+
+#: formassociationranking.scunsupported
+msgctxt "formassociationranking.scunsupported"
+msgid "Unsupported effort for this model"
+msgstr "Unsupported effort for this model"
+
+#: formassociationranking.scinconsistent
+msgctxt "formassociationranking.scinconsistent"
+msgid "Failed in one or more runs"
+msgstr "Failed in one or more runs"
+
+#: formassociationranking.screjected
+msgctxt "formassociationranking.screjected"
+msgid "No run passed the basic cases"
+msgstr "No run passed the basic cases"
+
 #: formassociationranking.srhistorytitle
 msgctxt "formassociationranking.srhistorytitle"
 msgid "Saved association results"

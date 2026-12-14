@@ -25,6 +25,8 @@ type
     LblRanking: TLabel;
     BtnModelsDev: TButton;
     ViewMode: TComboBox;
+    ResultSource: TComboBox;
+    BtnImport, BtnExport: TButton;
     LblRules: TLabel;
     LblPassed: TLabel;
     LblOrder: TLabel;
@@ -43,6 +45,9 @@ type
     BtnUse: TButton;
     BtnClose: TButton;
     Poll: TTimer;
+    procedure SourceChanged(Sender: TObject);
+    procedure ImportClick(Sender: TObject);
+    procedure ExportClick(Sender: TObject);
     procedure SelectionChanged(Sender: TObject);
     procedure SelectClick(Sender: TObject);
     procedure FilterChanged(Sender: TObject);
@@ -87,6 +92,10 @@ type
     function Policy: TBasicFailurePolicy;
     procedure ClearQueue;
     procedure ShowSavedResults;
+    procedure CatalogStatus(const MessageText: string; Warning: Boolean = False);
+    function IsCatalog: Boolean;
+    function SummaryReason(Item: TModelEvaluation): string;
+    procedure ShowSummary(Item: TModelEvaluation);
     function CanUse(Item: TModelEvaluation): Boolean;
     procedure UpdateBudget;
     procedure UpdateResults;
@@ -104,6 +113,9 @@ type
     function Consumption: string;
   protected
     function HistoryDirectory: string; virtual;
+    function CatalogPath(Bundled: Boolean): string; virtual;
+    function PickCatalogFile(ForExport: Boolean; out Path: string): Boolean; virtual;
+    function ConfirmCatalog(const Title, Preview: string): Boolean; virtual;
     function CreateClient(const Connection: TAIResolvedConnection): TBaseLLMClient; virtual;
     function ConfirmUsage(const Account, Cases: string; MaxCalls: Integer;
       Resuming, Interrupted: Boolean): Boolean; virtual;
@@ -134,11 +146,15 @@ implementation
 
 uses
   Math, ui_style, ai_model_pricing, ai_providers, ai_chatgpt_session,
-  DateUtils, LCLIntf, form_ranking_usage, ai_association_history, ai_models_dev;
+  DateUtils, LCLIntf, form_ranking_usage, ai_association_history, ai_models_dev,
+  Dialogs, ai_evaluation_runs, ai_evaluation_catalog, ai_evaluation_summary;
 
 {$R *.lfm}
 
 resourcestring
+  SCQuickExport = 'Export…';
+  SCLiveExportHint = 'Export all completed levels from this comparison, including failed basic cases.';
+  SCChanged = 'The destination changed during confirmation. Check the file and try again.';
   SRTitle = 'Compare association models';
   SRHistoryTitle = 'Saved association results';
   SRHistoryRules = 'Latest completed evaluation for each model and reasoning effort on this computer. Time and cost reflect the original test.';
@@ -356,6 +372,11 @@ begin
     ShowSavedResults;
     Exit;
   end;
+  BtnExport.Caption := SCQuickExport;
+  BtnExport.Hint := SCLiveExportHint;
+  BtnCases.Width := UIScale(Self, 132);
+  BtnExport.Left := BtnCases.Left + BtnCases.Width + UIScale(Self, 10);
+  BtnExport.Width := UIScale(Self, 98);
   FilterChanged(nil);
   ModelList.ItemIndex := ModelList.Items.IndexOf(Connection.Model);
   SetRunning(False);
@@ -388,10 +409,11 @@ begin
   Result := FormatDateTime('ddddd hh:nn', UniversalTimeToLocal(Item.EvaluatedUTC));
 end;
 
+{$I formassociationranking_catalog.inc}
+
 procedure TFrmAssociationRanking.ShowSavedResults;
 var
-  ReadErrors: Boolean;
-  Item: TModelEvaluation;
+  Definition: TAIProviderDefinition;
   ExtraHeight: Integer;
 
   procedure Widen(Control: TControl);
@@ -402,7 +424,6 @@ var
 
 begin
   Caption := SRHistoryTitle;
-  FQueue := LoadEvaluations(HistoryDirectory, FConnection.Provider, ReadErrors);
   FUpdating := True;
   try
     // Use the entire comparison area for results, without any live test controls.
@@ -433,23 +454,22 @@ begin
     Widen(LblReason);
     Approved.ColCount := 8;
     Other.ColCount := 5;
-    if FSubscription then LblRules.Caption := SRHistoryPlanRules
-    else LblRules.Caption := SRHistoryRules;
-    if ReadErrors then
-    begin
-      LblStatus.Caption := SRHistoryReadError;
-      LblStatus.Font.Color := UIWarningColor;
-    end
-    else LblStatus.Caption := SRHistoryReady;
-    for Item in FQueue do
-    begin
-      ViewMode.ItemIndex := Ord(Item.Complete);
-      if not Item.Complete then Break;
-    end;
+    ResultSource.Items.Add(SCPersonal);
+    ResultSource.Items.Add(SCBundled);
+    ResultSource.Items.Add(SCImported);
+    ResultSource.ItemIndex := PersonalSource;
+    ResultSource.Hint := SCSourceHint;
+    ResultSource.Visible := TryBuiltinAIProvider(FConnection.Provider, Definition);
+    LblRanking.Visible := not ResultSource.Visible;
+    BtnImport.Visible := ResultSource.Visible;
+    BtnImport.Caption := SCImport;
+    BtnImport.Hint := SCImportHint;
+    BtnExport.Caption := SCExport;
+    BtnExport.Hint := SCExportHint;
   finally
     FUpdating := False;
   end;
-  UpdateResults;
+  SourceChanged(nil);
 end;
 
 procedure TFrmAssociationRanking.FilterChanged(Sender: TObject);
@@ -712,11 +732,14 @@ begin
   FSelected := Item;
   Approved.Invalidate;
   Other.Invalidate;
-  BtnDetails.Enabled := Assigned(Item) and ((Item.Calls > 0) or Assigned(Item.Previous)) and not FRunning;
+  BtnDetails.Enabled := Assigned(Item) and ((Item.Calls > 0) or Assigned(Item.Previous)
+    or (Item.Summary.Runs > 0)) and not FRunning;
   BtnUse.Enabled := CanUse(Item);
   LblReason.Font.Color := UIMutedTextColor;
-  if not Assigned(Item) and FSavedOnly then LblReason.Caption := SRHistoryEmpty
+  if not Assigned(Item) and IsCatalog then LblReason.Caption := SCEmpty
+  else if not Assigned(Item) and FSavedOnly then LblReason.Caption := SRHistoryEmpty
   else if not Assigned(Item) then LblReason.Caption := SRReview
+  else if Item.Summary.Runs > 0 then ShowSummary(Item)
   else
   begin
     if FSubscription then CostText := Format(SRPlanUsed,[Item.Interruptions])
@@ -896,6 +919,14 @@ begin
   end
   else
   begin
+    if Assigned(FSelected) and (FSelected.Summary.Runs > 0) then
+    begin
+      MessageDlg(FSelected.Model + ' · ' + EffortText(FSelected.Effort),
+        LblReason.Caption + LineEnding + Format(SCVersions, [FSelected.BenchmarkVersion,
+        FSelected.PromptVersion, TestedOn(FSelected)]) + LineEnding + LblRules.Caption,
+        mtInformation, [mbOK], 0);
+      Exit;
+    end;
     if not Assigned(FSelected) or ((FSelected.Calls = 0) and not Assigned(FSelected.Previous)) then Exit;
     Conn.Model := FSelected.Model;
   end;
@@ -935,7 +966,7 @@ end;
 {$I formassociationranking_plan.inc}
 
 procedure TFrmAssociationRanking.SetRunning(Value: Boolean);
-var Editable: Boolean;
+var Editable: Boolean; Item: TModelEvaluation; Definition: TAIProviderDefinition;
 begin
   FRunning := Value;
   FStopping := False;
@@ -949,6 +980,14 @@ begin
   FailurePolicy.Enabled := Editable;
   BtnModelsDev.Enabled := Editable and not Assigned(FModelsDevTask);
   BtnCases.Enabled := not Value;
+  BtnExport.Visible := False;
+  if Editable and TryBuiltinAIProvider(FConnection.Provider, Definition) then
+    for Item in FQueue do
+      if (Item.State in [esApproved, esRejected, esUnstable]) or Assigned(Item.Previous) then
+      begin
+        BtnExport.Visible := True;
+        Break;
+      end;
   if not Editable then BtnStart.Caption := SRStop
   else
   begin

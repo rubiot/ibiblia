@@ -24,6 +24,8 @@ type
     procedure TearDown; override;
   published
     procedure RestoresScoreUsageAndCaseDetails;
+    procedure CatalogRetainsUnknownUsageAndExcludesMismatchedCases;
+    procedure CatalogKeepsRetryOutcomesWithoutPrivateResponses;
     procedure ReplacesOnlyTheSameProviderModelModeAndEffort;
     procedure InterruptedRunsPreserveLastResult;
     procedure SubscriptionKeepsInterruptionsAndOmitsAPICost;
@@ -33,7 +35,7 @@ type
 implementation
 
 uses
-  Classes, ai_association_history, ai_providers, llmclient;
+  Classes, ai_association_history, ai_providers, llmclient, ai_evaluation_runs;
 
 const
   ModelID = 'demo/árvore:v2';
@@ -147,6 +149,45 @@ begin
   finally
     Item.Free;
   end;
+end;
+
+procedure TAIAssociationHistoryTests.CatalogRetainsUnknownUsageAndExcludesMismatchedCases;
+var Runs: TCatalogRuns; Skipped: Integer;
+begin
+  Store('OpenAI', 'gpt-6-luna', 'none', False, esApproved);
+  ReadBack('OpenAI', 1);
+  Runs := ExportableRuns(FItems, Skipped);
+  AssertEquals(1, Length(Runs));
+  AssertEquals(Int64(200), Runs[0].CachedTokens);
+  AssertEquals(Int64(50), Runs[0].CacheWriteTokens);
+  AssertEquals(Int64(1150), Runs[0].TotalTokens);
+  FItems[0].Entries[1].Usage.TotalTokens := 1;
+  Runs := ExportableRuns(FItems, Skipped);
+  AssertEquals(1, Length(Runs));
+  AssertEquals(Int64(-1), Runs[0].TotalTokens);
+  AssertEquals(Int64(-1), Runs[0].InputTokens);
+  AssertEquals(Int64(-1), Runs[0].OutputTokens);
+  FItems[0].Entries[1].Sample.SourceText := 'Different sample';
+  Runs := ExportableRuns(FItems, Skipped);
+  AssertEquals(0, Length(Runs));
+  AssertEquals(1, Skipped);
+end;
+
+procedure TAIAssociationHistoryTests.CatalogKeepsRetryOutcomesWithoutPrivateResponses;
+var Runs: TCatalogRuns; Skipped: Integer;
+begin
+  Store(ChatGPTProviderId, 'gpt-6-luna', 'default', True, esUnstable);
+  ReadBack(ChatGPTProviderId, 1);
+  Runs := ExportableRuns(FItems, Skipped);
+  AssertEquals(1, Length(Runs));
+  AssertEquals(Ord(esUnstable), Ord(Runs[0].State));
+  AssertEquals(2, Runs[0].Calls);
+  AssertEquals(Int64(-1), Runs[0].TotalTokens);
+  AssertTrue(Runs[0].Complete);
+  Inc(FItems[0].PromptVersion);
+  Runs := ExportableRuns(FItems, Skipped);
+  AssertEquals(0, Length(Runs));
+  AssertEquals(1, Skipped);
 end;
 
 procedure TAIAssociationHistoryTests.RestoresScoreUsageAndCaseDetails;

@@ -35,6 +35,8 @@ Expected outputs:
 
 The ZIP has no enclosing top-level directory. Its fixed allowlist includes the application, required runtime libraries, CA bundle, lemma resource, model catalog, language resources, portable instructions, notices/licenses and `release-manifest.json`. The embedded manifest records the source commit, toolchain and packaged-file hashes. See the script and dependency lock for exact names.
 
+Review the committed `iBiblia.evaluations.json` before packaging. The [association evaluation catalog](association-catalog.md) may contain an empty list of runs. Include only reviewed measurements from the standard tests. Keep prompts, responses, account details and personal history files out of the package.
+
 The package must not include projects, `iBiblia.ini`, user LLM configuration, credentials, logs, test executables, source/build scratch files or unrelated local resources. Build staging and caches remain under `outputs/`; they are not release assets. A hash manifest traces the artifact; it does not promise byte-identical output across different compilers or environments.
 
 ## Verify the extracted ZIP
@@ -49,6 +51,7 @@ Check at least:
 - Mixed-direction text, titles, rich translator notes and note previews.
 - Translation-memory entries, occurrence navigation/previews and custom status filters.
 - AI configuration, machine/project settings and example management without calling a paid provider. AI remains labeled experimental.
+- Offline association catalog access from the extracted application, including the empty state when no runs have been published. Check that `docs/association-catalog.md` is present.
 - Tagged/interlinear/concordance export to disposable files; inspect output, result/warning reporting and the intended existing-reader behavior.
 - Preferences, interface language switching and font/icon appearance at the supported display settings.
 
