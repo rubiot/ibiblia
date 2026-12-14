@@ -8,11 +8,17 @@ uses Classes, SysUtils, fpcunit, testregistry;
 
 type
   TAIPlanReviewTests = class(TTestCase)
+  private
+    FApplyDialogs: Integer;
+    procedure AnswerApplyDialog(Data: PtrInt);
+    procedure RunApplyReview(const SettingsFile: string; Redo, ExpectDialog: Boolean);
   published
     procedure PausedFormPreservesRejectedVersesAndComments;
     procedure ChangedInputCannotBecomeAnAcceptedPatch;
     procedure PreviewOfAPendingVerseDoesNotDropANewComment;
     procedure AccountLimitBlocksAnotherRequestUntilExplicitResume;
+    procedure ApplyOptOutRequiresSuccessfulApplyAndPreservesReview;
+    procedure RedoWithSavedPreferenceStillRequiresConfirmation;
   end;
 
 implementation
@@ -20,9 +26,19 @@ implementation
 uses Forms, Controls, Graphics, fpjson, jsonparser, DateUtils, LCLTranslator, SyncObjs,
   ai_flows, ai_batch_work_item, ai_processing_batch, ai_association_flow, ai_processing_manager,
   formaiprocessing, BibleTreeView, PatchFile, ai_chatgpt_session, ai_chatgpt_http,
-  ai_effective_settings, ai_providers, llmclient;
+  ai_effective_settings, ai_providers, llmclient, ai_global_settings,
+  form_confirm_associations, ai_flow_config;
 
 type
+  TConfirmationReview = class(TFrmAIProcessing)
+  protected
+    function OpenGlobalSettings: TAIGlobalSettings; override;
+  public
+    SettingsFile: string;
+    function ApplySelected(Proposed, Original: TAIProcessingBatch;
+      SelectedIndexes: TAIBatchIndexList): Integer;
+  end;
+
   TMockPlan = class(TProviderLLMClient)
   public
     Calls: PLongInt;
@@ -191,7 +207,7 @@ end;
 
 procedure TAIPlanReviewTests.PausedFormPreservesRejectedVersesAndComments;
 var
-  Manager: TReviewManager; Form: TFrmAIProcessing; Flow: IAIVerseFlow;
+  Manager: TReviewManager; Form: TConfirmationReview; Flow: IAIVerseFlow;
   Data: TVerseData; I: Integer; Options: TAIProcessingPreviewOptions;
   Items: TAIBatchWorkItemList; Tree: TBibleTreeView; Connection: TAIResolvedConnection;
   LanguagesDir: string; Capture: Boolean; Image: TBitmap; PNG: TPortableNetworkGraphic;
@@ -226,7 +242,7 @@ begin
   ReleaseFirst := TEvent.Create(nil,True,False,'');
   Manager.Started := FirstStarted;
   Manager.Release := ReleaseFirst;
-  Form := TFrmAIProcessing.Create(nil);
+  Form := TConfirmationReview.Create(nil);
   Items := TAIBatchWorkItemList.Create;
   try
     Data := Default(TVerseData);
@@ -254,12 +270,14 @@ begin
     WaitForReview;
     AssertTrue(Manager.IsPaused);
     AssertTrue(Manager.PauseKind = cfManual);
+    AssertFalse(Form.CanRememberApply);
     AssertEquals(1,Manager.Calls);
     AssertTrue(Form.Batch.IsFieldAccepted(0,arfAssociations));
     Form.BtnResumePlan.Click;
     AssertTrue(Form.BtnPausePlan.Visible);
     WaitForReview;
     AssertTrue(Manager.IsPaused);
+    AssertFalse(Form.CanRememberApply);
     AssertTrue(Form.BtnResumePlan.Visible and Form.BtnResumePlan.Enabled);
     AssertTrue(Form.BtnContinueAPI.Visible and Form.BtnManageUsage.Visible);
     AssertTrue(Pos('37',Form.LabelProgress.Caption) > 0);
@@ -307,6 +325,12 @@ begin
     AssertEquals('<par a="0" b="0"><par a="2" b="2">',Form.Batch.Pairs[37]);
     AssertTrue(Form.BtnApply.Enabled);
     AssertFalse(Form.BtnResumePlan.Visible);
+    AssertTrue(Form.CanRememberApply);
+    Form.Batch.SetError(1,'fixture-error');
+    AssertFalse(Form.CanRememberApply);
+    Form.Batch.SetError(1,'');
+    Form.Batch.MarkOutdated(1,'fixture-changed');
+    AssertFalse(Form.CanRememberApply);
   finally
     ReleaseFirst.SetEvent;
     Form.DetachManager(Manager);
@@ -318,6 +342,166 @@ begin
     ResumeChatGPTUsage;
     ClearChatGPTSession;
     if Capture then SetDefaultLang('en',LanguagesDir,'iBiblia',False);
+  end;
+end;
+
+function TConfirmationReview.OpenGlobalSettings: TAIGlobalSettings;
+begin
+  if SettingsFile = '' then raise Exception.Create('Missing test settings file');
+  Result := TAIGlobalSettings.Create(SettingsFile);
+end;
+
+function TConfirmationReview.ApplySelected(Proposed, Original: TAIProcessingBatch;
+  SelectedIndexes: TAIBatchIndexList): Integer;
+begin
+  Result := Proposed.CountAcceptedVerses(Original,SelectedIndexes);
+end;
+
+procedure TAIPlanReviewTests.AnswerApplyDialog(Data: PtrInt);
+var Dialog: TFrmConfirmAssociations; Directory: string;
+  Image: TBitmap; PNG: TPortableNetworkGraphic;
+begin
+  if not (Screen.ActiveCustomForm is TFrmConfirmAssociations) then
+  begin
+    if Assigned(Screen.ActiveCustomForm) then Screen.ActiveCustomForm.ModalResult := mrCancel;
+    Exit;
+  end;
+  Dialog := TFrmConfirmAssociations(Screen.ActiveCustomForm);
+  Inc(FApplyDialogs);
+  if Dialog.ChkSkip.Checked then FApplyDialogs := -100;
+  Dialog.ChkSkip.Checked := True;
+  Directory := GetEnvironmentVariable('IBIBLIA_BATCH_UI_CAPTURE');
+  if (Directory <> '') and (Data = mrOK) then
+  begin
+    Dialog.Repaint;
+    Image := Dialog.GetFormImage;
+    PNG := TPortableNetworkGraphic.Create;
+    try
+      PNG.Assign(Image);
+      PNG.SaveToFile(IncludeTrailingPathDelimiter(Directory) + 'aplicar.png');
+    finally
+      PNG.Free;
+      Image.Free;
+    end;
+  end;
+  if Data = mrOK then Dialog.BtnApply.Click else Dialog.BtnCancel.Click;
+end;
+
+procedure TAIPlanReviewTests.RunApplyReview(const SettingsFile: string;
+  Redo, ExpectDialog: Boolean);
+var
+  Manager: TReviewManager; Form: TConfirmationReview; Flow: IAIVerseFlow;
+  Data: TVerseData; I: Integer; Options: TAIProcessingPreviewOptions;
+  Items: TAIBatchWorkItemList; Connection: TAIResolvedConnection;
+  Deadline: QWord; Settings: TAIGlobalSettings;
+begin
+  Application.Initialize;
+  SelectFixture('review-confirm');
+  Connection := Default(TAIResolvedConnection);
+  Connection.Provider := ChatGPTProviderId;
+  AssertTrue(TryBuiltinAIProvider(ChatGPTProviderId,Connection.Definition));
+  Connection.Model := 'demo';
+  Connection.ChatGPTVersion := ChatGPTSessionVersion;
+  Manager := TReviewManager.Create(Connection,1);
+  Form := TConfirmationReview.Create(nil);
+  Form.SettingsFile := SettingsFile;
+  Items := TAIBatchWorkItemList.Create;
+  try
+    Data := Default(TVerseData);
+    Data.OriginalText := 'word word';
+    Data.TranslatedText := 'palavra palavra';
+    Options := Default(TAIProcessingPreviewOptions);
+    Options.TokenizerVersion := 1;
+    if Redo then
+    begin
+      Data.Associations := '<par a="0" b="0">';
+      Options.AssociationMode := abmRedo;
+    end;
+    for I := 1 to 2 do
+    begin
+      Data.ReferenceID := '1,1,' + IntToStr(I);
+      Data.ReferenceName := 'Test ' + IntToStr(I);
+      Items.AddItem(TAIBatchWorkItem.Create(1,Data));
+    end;
+    AssertEquals(0,FilterAssociationItems(Items,Options.AssociationMode));
+    Flow := GetFlowConfigById('association').CreateFlowInstance(CreateAIFlowContext(nil));
+    AssertTrue(Form.StartProcessing(Manager,Flow,Items,Options,@Form.ApplySelected));
+    Manager.StartBatch(Flow,Items);
+    Deadline := GetTickCount64 + 10000;
+    repeat
+      Form.TimerUpdateTimer(nil);
+      if not Form.TimerUpdate.Enabled then Break;
+      if GetTickCount64 >= Deadline then Fail('Review timed out');
+      Sleep(5);
+    until False;
+    AssertTrue(Form.BtnApply.Enabled);
+    AssertEquals(not Redo,Form.CanRememberApply);
+    if Redo then Exit;
+    FApplyDialogs := 0;
+    if ExpectDialog then
+    begin
+      Application.QueueAsyncCall(@AnswerApplyDialog,mrCancel);
+      Form.BtnApplyClick(nil);
+      AssertEquals(1,FApplyDialogs);
+      AssertEquals(mrNone,Form.ModalResult);
+      AssertFalse(FileExists(SettingsFile));
+      AssertEquals('',Form.Apply);
+    end;
+    Application.QueueAsyncCall(@AnswerApplyDialog,mrOK);
+    Form.BtnApplyClick(nil);
+    Application.RemoveAsyncCalls(Self);
+    AssertEquals(Ord(ExpectDialog)*2,FApplyDialogs);
+    AssertEquals(mrOK,Form.ModalResult);
+    if ExpectDialog then AssertFalse(FileExists(SettingsFile));
+    AssertTrue(Pos('2',Form.Apply)>0);
+    AssertEquals('',Form.Apply);
+    Settings := Form.OpenGlobalSettings;
+    try
+      AssertTrue(Settings.SkipSafeAssociationConfirmation);
+    finally
+      Settings.Free;
+    end;
+  finally
+    Application.RemoveAsyncCalls(Self);
+    Form.DetachManager(Manager);
+    Form.Free;
+    Manager.Free;
+    Items.Free;
+    ClearChatGPTSession;
+  end;
+end;
+
+procedure TAIPlanReviewTests.ApplyOptOutRequiresSuccessfulApplyAndPreservesReview;
+var Path, LanguagesDir: string;
+begin
+  Path := GetTempFileName(GetTempDir(False),'aic');
+  DeleteFile(Path);
+  LanguagesDir := ExpandFileName(ExtractFilePath(ParamStr(0)) + '..\languages');
+  SetDefaultLang('pt',LanguagesDir,'iBiblia',False);
+  try
+    RunApplyReview(Path,False,True);
+    RunApplyReview(Path,False,False);
+  finally
+    SetDefaultLang('en',LanguagesDir,'iBiblia',False);
+    DeleteFile(Path);
+  end;
+end;
+
+procedure TAIPlanReviewTests.RedoWithSavedPreferenceStillRequiresConfirmation;
+var Path: string; Settings: TAIGlobalSettings;
+begin
+  Path := GetTempFileName(GetTempDir(False),'aic');
+  try
+    Settings := TAIGlobalSettings.Create(Path);
+    try
+      Settings.SkipSafeAssociationConfirmation := True;
+      Settings.Save;
+    finally
+      Settings.Free;
+    end;
+    RunApplyReview(Path,True,False);
+  finally
+    DeleteFile(Path);
   end;
 end;
 

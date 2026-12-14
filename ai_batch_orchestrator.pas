@@ -12,6 +12,12 @@ type
   TCancelAIBatchProc = procedure of object;
   TConfirmAIUsage = function(const Provider, Model: string; OverridesPlan: Boolean;
     VerseCount: Integer): Boolean;
+  TAssociationBatchUsage = record
+    Provider, Model, Account: string;
+    IsPlan: Boolean;
+  end;
+  TChooseAssociationBatch = function(const Scope: string; Items: TAIBatchWorkItemList;
+    const Usage: TAssociationBatchUsage; out Mode: TAssociationBatchMode): Boolean;
   TFindTreeNodeByReferenceFunc = function(const Ref: string): TTreeNode of object;
   TMarkNodePendingProc = procedure(Node: TTreeNode; const Ref: string) of object;
 
@@ -49,6 +55,7 @@ type
     Flow: IAIVerseFlow;
     Manager: TAIProcessingManager;
     SkippedCount: Integer;
+    AssociationMode: TAssociationBatchMode;
   end;
 
   TAIBatchOrchestrator = class
@@ -57,6 +64,7 @@ type
     FContext: IAIBatchContext;
     FGlobalSettings: TAIGlobalSettings;
     FConfirmUsage: TConfirmAIUsage;
+    FChooseAssociation: TChooseAssociationBatch;
     function FilterIneligibleTranslationItems(WorkItems: TAIBatchWorkItemList;
       ForceOverwrite: Boolean): Integer;
     procedure MarkPendingNodes(WorkItems: TAIBatchWorkItemList);
@@ -64,14 +72,16 @@ type
     constructor Create(AConfig: TProjectConfig; AContext: IAIBatchContext;
       AGlobalSettings: TAIGlobalSettings = nil);
     property ConfirmUsage: TConfirmAIUsage read FConfirmUsage write FConfirmUsage;
+    property ChooseAssociation: TChooseAssociationBatch read FChooseAssociation write FChooseAssociation;
     function PrepareBatch(const FlowId: string; WorkItems: TAIBatchWorkItemList;
-      MaxParallel: Integer; AssociationMode: TAssociationBatchMode = abmUnassociated): TAIBatchPreparation;
+      MaxParallel: Integer; AssociationMode: TAssociationBatchMode = abmUnassociated;
+      const ScopeCaption: string = ''): TAIBatchPreparation;
   end;
 
 implementation
 
 uses ai_association_flow, ai_translation_flow, ai_credential_store, ai_effective_settings,
-  ai_providers;
+  ai_providers, ai_chatgpt_session;
 
 resourcestring
   SAIConfigurationMissing = 'Configure the AI model and API key in LLM Options before processing.';
@@ -180,23 +190,26 @@ end;
 
 function TAIBatchOrchestrator.PrepareBatch(const FlowId: string;
   WorkItems: TAIBatchWorkItemList; MaxParallel: Integer;
-  AssociationMode: TAssociationBatchMode): TAIBatchPreparation;
+  AssociationMode: TAssociationBatchMode; const ScopeCaption: string): TAIBatchPreparation;
 var
   FlowConfig: IAIFlowConfig;
-  ForceOverwrite: Boolean;
+  ForceOverwrite, ChooseMode, PlanConfirmed: Boolean;
   Settings: TAICommonSettings;
   Connection: TAIResolvedConnection;
+  Usage: TAssociationBatchUsage;
   Global: TAIGlobalSettings;
   Scope: TAICredentialScope;
 begin
   Result.Flow := nil;
   Result.Manager := nil;
   Result.SkippedCount := 0;
+  Result.AssociationMode := AssociationMode;
 
   if not Assigned(WorkItems) or (WorkItems.Count = 0) then
     Exit;
 
-  if SameText(FlowId, 'association') then
+  ChooseMode := SameText(FlowId, 'association') and Assigned(FChooseAssociation);
+  if SameText(FlowId, 'association') and not ChooseMode then
     Result.SkippedCount := FilterAssociationItems(WorkItems, AssociationMode)
   else if SameText(FlowId, 'translation') then
   begin
@@ -214,7 +227,7 @@ begin
   if not Assigned(FlowConfig) then
     Exit;
 
-  if SameText(FlowId, 'association') and (AssociationMode = abmComplete) then
+  if not ChooseMode and SameText(FlowId, 'association') and (AssociationMode = abmComplete) then
     Result.Flow := CreateCompletionAssociationFlow(CreateAIFlowContext(FConfig))
   else
     Result.Flow := FlowConfig.CreateFlowInstance(CreateAIFlowContext(FConfig));
@@ -231,6 +244,33 @@ begin
   finally
     if not Assigned(FGlobalSettings) then Global.Free;
   end;
+  PlanConfirmed := False;
+  if ChooseMode then
+  begin
+    // The mode dialog describes the exact connection that will run this batch.
+    // It receives only display values, never the resolved credential.
+    Usage := Default(TAssociationBatchUsage);
+    Usage.Provider := Connection.Definition.DisplayName;
+    if Usage.Provider = '' then Usage.Provider := Connection.Provider;
+    Usage.Model := Connection.Model;
+    Usage.IsPlan := UsesChatGPTPlan(Connection.Provider);
+    if Usage.IsPlan then Usage.Account := ChatGPTAccount;
+    if not FChooseAssociation(ScopeCaption,WorkItems,Usage,Result.AssociationMode) then
+    begin
+      Result.Flow := nil;
+      Exit;
+    end;
+    CheckAIConnectionSession(Connection);
+    Result.SkippedCount := FilterAssociationItems(WorkItems,Result.AssociationMode);
+    if WorkItems.Count = 0 then
+    begin
+      Result.Flow := nil;
+      Exit;
+    end;
+    if Result.AssociationMode = abmComplete then
+      Result.Flow := CreateCompletionAssociationFlow(CreateAIFlowContext(FConfig));
+    PlanConfirmed := Usage.IsPlan and not ChatGPTUsagePaused;
+  end;
   if UsesChatGPTPlan(Connection.Provider) then
   begin
     MaxParallel := 1;
@@ -238,8 +278,9 @@ begin
     // Results are proposals in the open review window until explicitly applied.
     Settings.AutoSaveInterval := 0;
   end;
-  if Assigned(FConfirmUsage) and not FConfirmUsage(Connection.Provider,
+  if not PlanConfirmed and Assigned(FConfirmUsage) and not FConfirmUsage(Connection.Provider,
     Connection.Model, Connection.OverridesChatGPTPlan, WorkItems.Count) then Exit;
+  CheckAIConnectionSession(Connection);
   if MaxParallel <= 0 then MaxParallel := Settings.MaxParallel;
   if Assigned(FContext) then FContext.CancelCurrentBatch;
   MarkPendingNodes(WorkItems);

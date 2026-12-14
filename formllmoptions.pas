@@ -74,6 +74,8 @@ type
     leGlobalMaxParallel: TLabeledEdit;
     leGlobalMaxRetries: TLabeledEdit;
     gbGlobalAdvanced: TGroupBox;
+    btnRestoreConfirmations: TButton;
+    lblAssociationConfirmation: TLabel;
     leGlobalRetryDelay: TLabeledEdit;
     leGlobalAutoSave: TLabeledEdit;
     lblProjectDescription: TLabel;
@@ -154,6 +156,8 @@ type
     procedure ShowConnection;
 
     procedure LoadGlobalSettings;
+    procedure RefreshConfirmationSettings;
+    procedure RestoreConfirmations(Sender: TObject);
     procedure CaptureGlobalSettings;
     procedure CaptureProjectSettings;
     procedure RefreshProjectSettings;
@@ -254,6 +258,9 @@ resourcestring
   rsProviderOverride = 'Provider Override (Optional)';
   rsUseFlowOverride = 'Use flow-specific provider/model/API key';
   rsGlobalTab = 'Machine defaults';
+  rsRestoreConfirmations = 'Restore confirmations';
+  rsAssociationConfirmOn = 'iBiblia asks for confirmation when you click Apply in an association batch.';
+  rsAssociationConfirmOff = 'The extra confirmation is off for completed batches that preserve existing associations.';
   rsProjectTab = 'This project';
   rsGlobalDescription = 'Defaults for this Windows user on this computer. API keys are stored in the local credential store. Changes are saved when you click OK.';
   rsProjectDescription = 'Each setting can follow the machine defaults or use its own value. Project changes take effect now and are stored when you save the project.';
@@ -346,6 +353,7 @@ end;
 procedure TFrmLLMOptions.LoadGlobalSettings;
 var Setting: TAICommonSetting; Value: string;
 begin
+  RefreshConfirmationSettings;
   for Setting in TAICommonSetting do
   begin
     Value := FGlobalSettings.ReadValue(Setting);
@@ -361,6 +369,23 @@ begin
     end;
   end;
   LoadGlobalKey;
+end;
+
+procedure TFrmLLMOptions.RefreshConfirmationSettings;
+begin
+  btnRestoreConfirmations.Enabled := Assigned(FGlobalSettings) and
+    FGlobalSettings.SkipSafeAssociationConfirmation;
+  if btnRestoreConfirmations.Enabled then
+    lblAssociationConfirmation.Caption := rsAssociationConfirmOff
+  else
+    lblAssociationConfirmation.Caption := rsAssociationConfirmOn;
+end;
+
+procedure TFrmLLMOptions.RestoreConfirmations(Sender: TObject);
+begin
+  if not Assigned(FGlobalSettings) then Exit;
+  FGlobalSettings.SkipSafeAssociationConfirmation := False;
+  RefreshConfirmationSettings;
 end;
 
 procedure TFrmLLMOptions.CaptureGlobalSettings;
@@ -593,6 +618,7 @@ begin
   leGlobalRetryDelay.EditLabel.Caption := rsRetryDelay;
   leGlobalAutoSave.EditLabel.Caption := rsAutoSave;
   gbGlobalAdvanced.Caption := rsAdvanced;
+  btnRestoreConfirmations.Caption := rsRestoreConfirmations;
   btnUseGlobal.Caption := rsUseGlobalForProject;
   btnCopyGlobal.Caption := rsCopyProjectToGlobal;
   btnOK.Caption := rsBtnOK;
@@ -657,6 +683,7 @@ begin
   btnNewProvider.OnClick := @ManageProvider;
   btnEditProvider.OnClick := @ManageProvider;
   btnRemoveProvider.OnClick := @ManageProvider;
+  btnRestoreConfirmations.OnClick := @RestoreConfirmations;
   ReloadModelRegistry;
   FillSupportedModelNames(cbModel.Items);
   FillSupportedModelNames(cbGlobalModel.Items);

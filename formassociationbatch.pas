@@ -5,7 +5,8 @@ unit FormAssociationBatch;
 interface
 
 uses
-  Classes, SysUtils, Forms, Controls, StdCtrls, ExtCtrls, ai_batch_work_item;
+  Classes, SysUtils, Forms, Controls, StdCtrls, ExtCtrls, ai_batch_work_item,
+  ai_batch_orchestrator;
 
 type
   TFrmAssociationBatch = class(TForm)
@@ -26,17 +27,22 @@ type
     RadioRedo: TRadioButton;
     LblSending: TLabel;
     LblEffect: TLabel;
+    UsagePanel: TPanel;
+    LblConnection: TLabel;
+    LblAccount: TLabel;
+    LblNotice: TLabel;
     procedure ModeChanged(Sender: TObject);
   private
     FSummary: TAssociationBatchSummary;
     function GetMode: TAssociationBatchMode;
   public
-    procedure Configure(const Scope: string; const Summary: TAssociationBatchSummary);
+    procedure Configure(const Scope: string; const Summary: TAssociationBatchSummary;
+      const Usage: TAssociationBatchUsage);
     property Mode: TAssociationBatchMode read GetMode;
   end;
 
 function ConfirmAssociationBatch(const Scope: string; Items: TAIBatchWorkItemList;
-  out Mode: TAssociationBatchMode): Boolean;
+  const Usage: TAssociationBatchUsage; out Mode: TAssociationBatchMode): Boolean;
 
 resourcestring
   SAssociationBatchTitle = 'Associate verses with AI';
@@ -56,6 +62,9 @@ resourcestring
   SCompleteMissingHint = 'Existing associations will be preserved. This batch uses numeric positions to link only words that are still free.';
   SRedoAllWarning = 'Applying the accepted proposals will replace all previous associations in those verses.';
   SProcessBatch = 'Process';
+  SBatchPlanModel = 'ChatGPT plan · %s';
+  SBatchAPIModel = 'API · %s · %s';
+  SBatchPlanNotice = 'Processing sends each verse to OpenAI with examples and instructions. This may use your ChatGPT plan or credits.';
   SNewAssociationsFmt = '%d new associations proposed. Existing associations preserved (%d).';
 
 implementation
@@ -95,7 +104,7 @@ begin
 end;
 
 procedure TFrmAssociationBatch.Configure(const Scope: string;
-  const Summary: TAssociationBatchSummary);
+  const Summary: TAssociationBatchSummary; const Usage: TAssociationBatchUsage);
 var
   Total: Integer;
 begin
@@ -105,6 +114,8 @@ begin
   StyleControl(LblSending, uirSectionTitle);
   StyleControl(LblTotal, uirHint);
   StyleControl(LblUnavailable, uirHint);
+  StyleControl(LblConnection, uirSectionTitle);
+  StyleControl(LblAccount, uirHint);
   Caption := SAssociationBatchTitle;
   LblScope.Caption := Scope;
   if Scope = '' then LblScope.Caption := SBatchSelection;
@@ -122,6 +133,25 @@ begin
   RadioUnassociated.Caption := SOnlyUnassociated;
   RadioComplete.Caption := SCompleteMissing;
   RadioRedo.Caption := SRedoAll;
+  LblAccount.Visible := Usage.IsPlan;
+  LblNotice.Visible := Usage.IsPlan;
+  if Usage.IsPlan then
+  begin
+    LblConnection.Caption := Format(SBatchPlanModel, [Usage.Model]);
+    LblAccount.Caption := Usage.Account;
+    LblNotice.Caption := SBatchPlanNotice;
+    UsagePanel.Height := LblNotice.Top + LblNotice.Height + UIScale(Self, 8);
+  end
+  else
+  begin
+    LblConnection.Caption := Format(SBatchAPIModel, [Usage.Provider, Usage.Model]);
+    LblAccount.Caption := '';
+    LblNotice.Caption := '';
+    UsagePanel.Height := LblConnection.Top + LblConnection.Height + UIScale(Self, 8);
+  end;
+  LblConnection.Hint := LblConnection.Caption;
+  LblAccount.Hint := LblAccount.Caption;
+  ClientHeight := UsagePanel.Top + UsagePanel.Height + UIScale(Self, 28) + BtnProcess.Height;
   BtnProcess.Caption := SProcessBatch;
   BtnCancel.Caption := SUICancel;
   RadioUnassociated.Checked := True;
@@ -129,7 +159,7 @@ begin
 end;
 
 function ConfirmAssociationBatch(const Scope: string; Items: TAIBatchWorkItemList;
-  out Mode: TAssociationBatchMode): Boolean;
+  const Usage: TAssociationBatchUsage; out Mode: TAssociationBatchMode): Boolean;
 var
   Dialog: TFrmAssociationBatch;
   Summary: TAssociationBatchSummary;
@@ -147,7 +177,7 @@ begin
   end;
   Dialog := TFrmAssociationBatch.Create(nil);
   try
-    Dialog.Configure(Scope, Summary);
+    Dialog.Configure(Scope, Summary, Usage);
     if (Dialog.ShowModal = mrOK) and Dialog.BtnProcess.Enabled then
     begin
       Mode := Dialog.Mode;

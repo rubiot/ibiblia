@@ -58,6 +58,7 @@ type
     procedure RankedModelChangesOnlyTheCurrentDraft;
     procedure RankedModelCannotReactivateAnOldFlowKey;
     procedure CancelDiscardsGlobalDraftWithoutCreatingFile;
+    procedure RestoreAssociationConfirmationsRequiresOK;
     procedure OKSavesGlobalDraftWithoutAnOpenProject;
     procedure OpeningAndCancellingDoesNotChangeProjectMetadata;
     procedure OneProjectOverrideDoesNotCopyInheritedValues;
@@ -1133,6 +1134,45 @@ begin
   end;
 end;
 
+procedure TLLMOptionsFormTests.RestoreAssociationConfirmationsRequiresOK;
+var Settings: TAIGlobalSettings; Previous, LabelOn: string;
+begin
+  AssertFalse(FForm.btnRestoreConfirmations.Enabled);
+  LabelOn := FForm.lblAssociationConfirmation.Caption;
+  AssertTrue(LabelOn <> '');
+  SeedGlobalSettings;
+  Settings := TAIGlobalSettings.Create(FSettingsFile, FStore);
+  try
+    Settings.SkipSafeAssociationConfirmation := True;
+    Settings.Save;
+  finally
+    Settings.Free;
+  end;
+  Previous := ReadFileText(FSettingsFile);
+  CreateOptionsForm;
+  AssertTrue(FForm.btnRestoreConfirmations.Enabled);
+  AssertTrue(FForm.lblAssociationConfirmation.Caption <> LabelOn);
+  FForm.btnRestoreConfirmations.Click;
+  AssertFalse(FForm.btnRestoreConfirmations.Enabled);
+  AssertEquals(LabelOn, FForm.lblAssociationConfirmation.Caption);
+  FForm.btnCancel.Click;
+  AssertEquals(Previous, ReadFileText(FSettingsFile));
+  CreateOptionsForm;
+  AssertTrue(FForm.btnRestoreConfirmations.Enabled);
+  FForm.btnRestoreConfirmations.Click;
+  FForm.btnOKClick(FForm.btnOK);
+  AssertEquals(Integer(mrOK), Integer(FForm.ModalResult));
+  Settings := TAIGlobalSettings.Create(FSettingsFile, FStore);
+  try
+    AssertFalse(Settings.SkipSafeAssociationConfirmation);
+    AssertEquals(SyntheticGlobalKey, Settings.ResolveCredential('OpenAI'));
+    AssertEquals('gpt-4o-mini', Settings.ReadValue(aisModel));
+    AssertEquals('4', Settings.ReadValue(aisMaxParallel));
+  finally
+    Settings.Free;
+  end;
+end;
+
 procedure TLLMOptionsFormTests.OKSavesGlobalDraftWithoutAnOpenProject;
 var Settings: TAIGlobalSettings;
 begin
@@ -1441,6 +1481,7 @@ begin
     AssertEquals('Salva para este usuário do Windows neste computador ao clicar em OK.',
       FForm.leGlobalKey.Hint);
     AssertEquals('Avançado', FForm.gbGlobalAdvanced.Caption);
+    AssertEquals('Restaurar confirmações', FForm.btnRestoreConfirmations.Caption);
     AssertEquals('Intervalo entre tentativas (milissegundos)',
       FForm.leGlobalRetryDelay.EditLabel.Caption);
     AssertEquals('Salvar a cada N itens concluídos (0 = desativado)',

@@ -17,6 +17,11 @@ type
     FConfig, FOtherConfig: TProjectConfig;
     FGlobal: TAIGlobalSettings;
     FStore: IAICredentialStore;
+    FBatchOrchestrator: TAIBatchOrchestrator;
+    FBatchItems: TAIBatchWorkItemList;
+    FPreparation: TAIBatchPreparation;
+    procedure SetUpAssociationChoice;
+    procedure PrepareAssociationChoice;
     procedure CreateProjectFile(const FileName: string);
     procedure SeedRawInfo(const Key, Value: string);
     procedure SeedGlobalConnection;
@@ -50,6 +55,13 @@ type
     procedure BatchPreparationFreezesResolvedExecutionSettings;
     procedure ChatGPTPlanBlocksUnlistedModelsAndStaleSessions;
     procedure ChatGPTPlanRestrictsBatchAndRetries;
+    procedure AssociationChoiceConfirmsPlanOnceUsingTheEffectiveModel;
+    procedure CancellingAssociationChoiceDoesNotFilterOrStartTheBatch;
+    procedure AssociationChoiceCannotAuthorizeAnotherAccount;
+    procedure AssociationChoiceKeepsAPIOverrideConfirmation;
+    {$IFDEF MSWINDOWS}
+    procedure AssociationChoiceDoesNotSilentlyResumePlanUsage;
+    {$ENDIF}
     procedure ChatGPTPlanIgnoresDormantKeysFromAnotherComputer;
     procedure ExplicitProviderControlsManualModelAndProtocol;
     procedure RankingRecalculatesModelOptionsWithoutChangingTheProvider;
@@ -235,6 +247,15 @@ end;
 procedure TAIEffectiveSettingsTests.TearDown;
 var Search: TSearchRec;
 begin
+  if Assigned(FBatchOrchestrator) then
+  begin
+    FPreparation.Manager.Free;
+    FPreparation.Flow := nil;
+    FBatchItems.Free;
+    FBatchOrchestrator.Free;
+    ResumeChatGPTUsage;
+    ClearChatGPTSession;
+  end;
   FGlobal.Free;
   FConfig.Free;
   FOtherConfig.Free;
@@ -827,6 +848,175 @@ begin
     ClearChatGPTSession;
   end;
 end;
+
+type
+  TAssociationPromptProbe = record
+    Cancel, SwitchAccount, OverridesPlan: Boolean;
+    ChoiceCount, SelectionCount, ExtraPrompts, ConfirmedCount: Integer;
+    Scope, ConfirmedProvider, ConfirmedModel: string;
+    Usage: TAssociationBatchUsage;
+  end;
+
+var
+  PromptProbe: TAssociationPromptProbe;
+
+procedure SelectBatchAccount(const Account: string);
+var Models: TStringList;
+begin
+  Models := TStringList.Create;
+  try
+    Models.Add('plan-model');
+    Models.Add('flow-model');
+    ActivateChatGPTSession('synthetic-session',Account,IncHour(LocalTimeToUniversal(Now)),
+      Models,Models,'test-batch-' + Account);
+  finally
+    Models.Free;
+  end;
+end;
+
+function ChooseCompletion(const Scope: string; Items: TAIBatchWorkItemList;
+  const Usage: TAssociationBatchUsage; out Mode: TAssociationBatchMode): Boolean;
+begin
+  Inc(PromptProbe.ChoiceCount);
+  PromptProbe.Scope := Scope;
+  PromptProbe.SelectionCount := Items.Count;
+  PromptProbe.Usage := Usage;
+  if PromptProbe.SwitchAccount then SelectBatchAccount('other');
+  Mode := abmComplete;
+  Result := not PromptProbe.Cancel;
+end;
+
+function DeclineExtraPrompt(const Provider, Model: string; OverridesPlan: Boolean;
+  VerseCount: Integer): Boolean;
+begin
+  Inc(PromptProbe.ExtraPrompts);
+  PromptProbe.ConfirmedProvider := Provider;
+  PromptProbe.ConfirmedModel := Model;
+  PromptProbe.OverridesPlan := OverridesPlan;
+  PromptProbe.ConfirmedCount := VerseCount;
+  Result := False;
+end;
+
+procedure TAIEffectiveSettingsTests.SetUpAssociationChoice;
+var Data: TVerseData;
+begin
+  PromptProbe := Default(TAssociationPromptProbe);
+  FBatchOrchestrator := TAIBatchOrchestrator.Create(FConfig,nil,FGlobal);
+  FBatchOrchestrator.ChooseAssociation := @ChooseCompletion;
+  FBatchOrchestrator.ConfirmUsage := @DeclineExtraPrompt;
+  SelectBatchAccount('example');
+  ResumeChatGPTUsage;
+  FGlobal.SetValue(aisProvider,ChatGPTProviderId);
+  FGlobal.SetValue(aisModel,'plan-model');
+  FConfig.WriteBoolean(GetFlowOverrideEnabledConfigKey('association'),True);
+  FConfig.WriteString(AI_ASSOCIATION_CONFIG_KEY_MODEL,'flow-model');
+
+  FBatchItems := TAIBatchWorkItemList.Create;
+  Data := Default(TVerseData);
+  Data.OriginalText := 'one two';
+  Data.TranslatedText := 'um dois';
+  Data.ReferenceID := '1,1,1';
+  FBatchItems.AddItem(TAIBatchWorkItem.Create(1,Data));
+  Data.ReferenceID := '1,1,2';
+  Data.Associations := '<par a="0" b="0">';
+  FBatchItems.AddItem(TAIBatchWorkItem.Create(1,Data));
+  Data.ReferenceID := '1,1,3';
+  Data.Associations := Data.Associations + '<par a="2" b="2">';
+  FBatchItems.AddItem(TAIBatchWorkItem.Create(1,Data));
+end;
+
+procedure TAIEffectiveSettingsTests.PrepareAssociationChoice;
+begin
+  FPreparation := FBatchOrchestrator.PrepareBatch('association',FBatchItems,8,
+    abmUnassociated,'Gen 1');
+  AssertEquals(1,PromptProbe.ChoiceCount);
+  AssertEquals('Gen 1',PromptProbe.Scope);
+  AssertEquals(3,PromptProbe.SelectionCount);
+end;
+
+procedure TAIEffectiveSettingsTests.AssociationChoiceConfirmsPlanOnceUsingTheEffectiveModel;
+begin
+  SetUpAssociationChoice;
+  PrepareAssociationChoice;
+  AssertTrue(PromptProbe.Usage.IsPlan);
+  AssertEquals('example',PromptProbe.Usage.Account);
+  AssertEquals('flow-model',PromptProbe.Usage.Model);
+  AssertEquals(0,PromptProbe.ExtraPrompts);
+  AssertEquals(Ord(abmComplete),Ord(FPreparation.AssociationMode));
+  AssertEquals(1,FPreparation.SkippedCount);
+  AssertEquals(2,FBatchItems.Count);
+  AssertEquals('1,1,2',FBatchItems[1].VerseData.ReferenceID);
+  AssertTrue(Assigned(FPreparation.Manager));
+  AssertEquals('flow-model',FPreparation.Manager.PlanModel);
+  AssertEquals('test-batch-example',FPreparation.Manager.PlanAccountID);
+  AssertTrue(FPreparation.Manager.IsStopped);
+end;
+
+procedure TAIEffectiveSettingsTests.CancellingAssociationChoiceDoesNotFilterOrStartTheBatch;
+begin
+  SetUpAssociationChoice;
+  PromptProbe.Cancel := True;
+  PrepareAssociationChoice;
+  AssertEquals(3,FBatchItems.Count);
+  AssertFalse(Assigned(FPreparation.Manager));
+  AssertEquals(0,PromptProbe.ExtraPrompts);
+end;
+
+procedure TAIEffectiveSettingsTests.AssociationChoiceCannotAuthorizeAnotherAccount;
+begin
+  SetUpAssociationChoice;
+  PromptProbe.SwitchAccount := True;
+  try
+    PrepareAssociationChoice;
+    Fail('Changing accounts during the dialog must invalidate the original consent.');
+  except
+    on E: EAICredentialError do AssertTrue(E.Message <> '');
+  end;
+  AssertEquals(1,PromptProbe.ChoiceCount);
+  AssertEquals('example',PromptProbe.Usage.Account);
+  AssertEquals('other',ChatGPTAccount);
+  AssertFalse(Assigned(FPreparation.Manager));
+end;
+
+procedure TAIEffectiveSettingsTests.AssociationChoiceKeepsAPIOverrideConfirmation;
+begin
+  SetUpAssociationChoice;
+  FGlobal.StageCredential('OpenAI','synthetic-api-key');
+  FConfig.WriteString(AI_ASSOCIATION_CONFIG_KEY_PROVIDER,'OpenAI');
+  FConfig.WriteString(AI_ASSOCIATION_CONFIG_KEY_MODEL,'gpt-4o-mini');
+  PrepareAssociationChoice;
+  AssertFalse(PromptProbe.Usage.IsPlan);
+  AssertEquals('',PromptProbe.Usage.Account);
+  AssertEquals('OpenAI',PromptProbe.Usage.Provider);
+  AssertEquals('gpt-4o-mini',PromptProbe.Usage.Model);
+  AssertEquals(1,PromptProbe.ExtraPrompts);
+  AssertTrue(PromptProbe.OverridesPlan);
+  AssertEquals('OpenAI',PromptProbe.ConfirmedProvider);
+  AssertEquals('gpt-4o-mini',PromptProbe.ConfirmedModel);
+  AssertEquals(2,PromptProbe.ConfirmedCount);
+  AssertFalse(Assigned(FPreparation.Manager));
+end;
+
+{$IFDEF MSWINDOWS}
+procedure TAIEffectiveSettingsTests.AssociationChoiceDoesNotSilentlyResumePlanUsage;
+var Guard: TChatGPTUsageGuard;
+begin
+  SetUpAssociationChoice;
+  Guard := TChatGPTUsageGuard.Create(ChatGPTSessionVersion);
+  try
+    Guard.Pause;
+  finally
+    Guard.Free;
+  end;
+  PrepareAssociationChoice;
+  AssertEquals(1,PromptProbe.ExtraPrompts);
+  AssertFalse(PromptProbe.OverridesPlan);
+  AssertEquals(ChatGPTProviderId,PromptProbe.ConfirmedProvider);
+  AssertEquals(2,PromptProbe.ConfirmedCount);
+  AssertTrue(ChatGPTUsagePaused);
+  AssertFalse(Assigned(FPreparation.Manager));
+end;
+{$ENDIF}
 
 procedure TAIEffectiveSettingsTests.BatchPreparationFreezesResolvedExecutionSettings;
 var

@@ -11522,3 +11522,82 @@ msgstr "Tentar novamente os %d versículos com falha usando a API paga? Isso pod
 msgctxt "formaiprocessing.splanreported"
 msgid "Tokens reported by ChatGPT: %s"
 msgstr "Tokens informados pelo ChatGPT: %s"
+
+#: formllmoptions.rsrestoreconfirmations
+msgctxt "formllmoptions.rsrestoreconfirmations"
+msgid "Restore confirmations"
+msgstr "Restaurar confirmações"
+
+#: formllmoptions.rsassociationconfirmon
+msgctxt "formllmoptions.rsassociationconfirmon"
+msgid "iBiblia asks for confirmation when you click Apply in an association batch."
+msgstr "O iBíblia pede confirmação ao clicar em Aplicar nos lotes de associação."
+
+#: formllmoptions.rsassociationconfirmoff
+msgctxt "formllmoptions.rsassociationconfirmoff"
+msgid "The extra confirmation is off for completed batches that preserve existing associations."
+msgstr "A confirmação extra está desativada para lotes concluídos que preservam as associações existentes."
+
+#: formassociationbatch.sbatchplanmodel
+#, object-pascal-format
+msgctxt "formassociationbatch.sbatchplanmodel"
+msgid "ChatGPT plan · %s"
+msgstr "Plano ChatGPT · %s"
+
+#: formassociationbatch.sbatchapimodel
+#, object-pascal-format
+msgctxt "formassociationbatch.sbatchapimodel"
+msgid "API · %s · %s"
+msgstr "API · %s · %s"
+
+#: formassociationbatch.sbatchplannotice
+msgctxt "formassociationbatch.sbatchplannotice"
+msgid "Processing sends each verse to OpenAI with examples and instructions. This may use your ChatGPT plan or credits."
+msgstr "Cada versículo será enviado à OpenAI com exemplos e instruções. Isso pode consumir a franquia ou os créditos do seu plano ChatGPT."
+
+#: form_confirm_associations.sconfirmtitle
+msgctxt "form_confirm_associations.sconfirmtitle"
+msgid "Apply associations"
+msgstr "Aplicar associações"
+
+#: form_confirm_associations.sconfirmone
+msgctxt "form_confirm_associations.sconfirmone"
+msgid "Apply the accepted changes to one verse?"
+msgstr "Aplicar as alterações aceitas em um versículo?"
+
+#: form_confirm_associations.sconfirmmany
+#, object-pascal-format
+msgctxt "form_confirm_associations.sconfirmmany"
+msgid "Apply the accepted changes to %d verses?"
+msgstr "Aplicar as alterações aceitas em %d versículos?"
+
+#: form_confirm_associations.sconfirmeffect
+msgctxt "form_confirm_associations.sconfirmeffect"
+msgid "Existing associations will be preserved."
+msgstr "As associações existentes serão preservadas."
+
+#: form_confirm_associations.sconfirmskip
+msgctxt "form_confirm_associations.sconfirmskip"
+msgid "Do not ask again when applying changes that preserve existing associations."
+msgstr "Não perguntar novamente ao aplicar sem substituir associações existentes."
+
+#: form_confirm_associations.sconfirmrestore
+msgctxt "form_confirm_associations.sconfirmrestore"
+msgid "To turn this prompt back on, select Restore confirmations in LLM Options."
+msgstr "Para voltar a ver este aviso, clique em Restaurar confirmações nas Opções de IA."
+
+#: form_confirm_associations.sconfirmapply
+msgctxt "form_confirm_associations.sconfirmapply"
+msgid "Apply"
+msgstr "Aplicar"
+
+#: formaiprocessing.sapplypartialfmt
+#, object-pascal-format
+msgctxt "formaiprocessing.sapplypartialfmt"
+msgid "Changes applied to %d of %d verses. Review the project before continuing."
+msgstr "Alterações aplicadas em %d de %d versículos. Confira o projeto antes de continuar."
+
+#: formaiprocessing.sapplypreferencefailed
+msgctxt "formaiprocessing.sapplypreferencefailed"
+msgid "Changes were applied, but the confirmation preference could not be saved."
+msgstr "As alterações foram aplicadas, mas não foi possível salvar a preferência de confirmação."

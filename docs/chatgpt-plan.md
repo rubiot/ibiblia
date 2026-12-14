@@ -16,6 +16,14 @@ O Windows protege as sessões salvas para o usuário atual. Uma sessão temporá
 4. Clique nos cabeçalhos para ordenar os aprovados por nota, tempo mediano por caso ou tokens. Um traço indica contagem incompleta. **Plano ChatGPT** identifica a origem do consumo. Para comparar preços de API, abra uma avaliação separada com o provedor por chave.
 5. Use **Ver detalhes** para examinar as respostas. **Usar modelo selecionado** leva a escolha à aba atual das opções. Confirme com **OK** para salvar. Confira a qualidade em uma cópia do seu projeto, pois os exemplos do teste podem diferir dos idiomas e estilos que você usa.
 
+### Confirmações ao associar um capítulo
+
+A janela de associação mostra quantos versículos serão enviados, a conta e o modelo. Ao clicar em **Processar**, você autoriza o consumo indicado para esse lote. Na revisão, confira as propostas e clique em **Aplicar**. A barra de status da janela principal informa quantos versículos foram alterados.
+
+Em lotes concluídos sem falhas que preservam as associações, marque **Não perguntar novamente** para dispensar a confirmação extra nas próximas aplicações. A escolha fica salva após a aplicação bem-sucedida e vale para seus projetos neste usuário do Windows. Para reativar o aviso, abra **Opções de IA → Padrões deste computador → Restaurar confirmações** e clique em **OK**.
+
+O iBíblia continua pedindo confirmação para refazer associações, aplicar lotes incompletos, descartar resultados ou trocar o plano por uma API paga.
+
 ### Pausa, retomada e consumo
 
 **Pausar** aguarda a chamada atual. Se faltar franquia ou uma chamada for interrompida, a avaliação afetada fica inconclusiva e os demais modelos aguardam. Use **Gerenciar uso** e **Retomar** para conferir e autorizar apenas os casos pendentes. Entre novamente com a mesma conta se necessário. Uma chamada interrompida pode ter consumido créditos. Fechar a janela encerra a comparação.
@@ -37,6 +45,14 @@ Windows protects saved sessions for the current user. Temporary sessions may req
 3. The test sends synthetic examples to OpenAI. Models must pass every basic case in that mode. If you enable a recheck, passing only on retry means the model is unstable and stays outside the ranking. The score is the mean F1 across the additional cases on a scale from 0 to 100.
 4. Sort qualified models by score, median time per case or tokens. A dash means the token count is incomplete. **ChatGPT plan** identifies how the test is billed. To compare estimated API prices, start a separate evaluation with an API key provider.
 5. **View details** shows individual responses. **Use selected model** updates the current options tab. Click **OK** to save. Check the quality on a project copy because your languages and style may differ from the synthetic examples.
+
+### Confirming chapter associations
+
+The association window shows the verse count, account and model. **Process** authorizes the displayed usage for this batch. Review the proposals and click **Apply**. The main window's status bar shows how many verses changed.
+
+For completed batches without errors that preserve existing associations, check **Do not ask again** to skip the extra prompt on future applications. This choice is saved after a successful application and applies to all projects for this Windows user. To restore the prompt, choose **LLM Options → Machine defaults → Restore confirmations** and click **OK**.
+
+iBiblia still asks before replacing associations, applying incomplete batches, discarding results or switching from the plan to a paid API.
 
 ### Pause, resume and usage
 

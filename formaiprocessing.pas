@@ -8,7 +8,7 @@ uses
   ui_style, Classes, SysUtils, StrUtils, Forms, Controls, Graphics, Dialogs, StdCtrls,
   ComCtrls, ExtCtrls, BibleTreeView, Verse, CommentsView,
   ai_processing_manager, ai_flows, ai_processing_batch, ai_batch_work_item,
-  ai_options_worker;
+  ai_options_worker, ai_global_settings;
 
 type
   TAIProcessingStatus = (apsIdle, apsRunning, apsPaused, apsCancelling, apsCompleted, apsCancelled);
@@ -78,6 +78,8 @@ type
     FFindChanges: TFindChangedBatchVerses;
     FLoginTask: IAIOptionsTask;
     FReauthorized, FUsingAPI, FPauseRequested: Boolean;
+    FRememberApply: Boolean;
+    FConfirmedVerses: Integer;
     FReceived: array of Boolean;
     FPreviewOptions: TAIProcessingPreviewOptions;
     FIndex: integer;
@@ -148,9 +150,14 @@ type
     function FlowDisplayName(const Flow: IAIVerseFlow): string;
     function BuildSelectedIndexes: TAIBatchIndexList;
     function CountFailedVerses: Integer;
+    function ConfirmApply(const Summary: string; AcceptedCount, FailedCount: Integer): Boolean;
+    procedure RememberApplyChoice;
     function CanRetryVerse(Index: Integer): Boolean;
     function BuildApplySummary(out SelectedVerseCount, AcceptedVerseCount,
       AcceptedChangeCount, FailedCount: Integer): string;
+  protected
+    function OpenGlobalSettings: TAIGlobalSettings; virtual;
+    function CanRememberApply: Boolean;
   public
     constructor Create(AOwner: TComponent); override;
     function StartProcessing(Manager: TAIProcessingManager; Flow: IAIVerseFlow; 
@@ -158,7 +165,7 @@ type
                              const PreviewOptions: TAIProcessingPreviewOptions;
                              ApplyAcceptedBatch: TAIProcessingApplyBatchFunc;
                              FindChanges: TFindChangedBatchVerses = nil): boolean;
-    procedure Apply;
+    function Apply: string;
     procedure RequestCancellation(Manager: TAIProcessingManager = nil);
     procedure DetachManager(Manager: TAIProcessingManager);
     property Batch: TAIProcessingBatch read FBatch;
@@ -182,6 +189,8 @@ resourcestring
   STokensConsumedNone = 'Tokens consumed: 0';
   SApplySuccessful = 'Changes applied successfully';
   SApplySuccessfulFmt = 'Changes applied successfully (%d verses)';
+  SApplyPartialFmt = 'Changes applied to %d of %d verses. Review the project before continuing.';
+  SApplyPreferenceFailed = 'Changes were applied, but the confirmation preference could not be saved.';
   SCancelConfirmation = 'Are you sure you want to cancel the AI processing?';
   SConfirmation = 'Confirmation';
   SDiscardConfirmation = 'Are you sure you want to discard the AI results?';
@@ -242,7 +251,8 @@ implementation
 {$R *.lfm}
 
 uses ai_debug, FormAssociationBatch, LCLIntf, ai_chatgpt_http, ai_effective_settings,
-  ai_chatgpt_session, ai_providers, form_ai_batch_api;
+  ai_chatgpt_session, ai_providers, form_ai_batch_api, form_confirm_associations,
+  ai_credential_store;
 
 {$I formaiprocessing_plan.inc}
 
@@ -621,11 +631,81 @@ begin
   FApplyAcceptedBatch := nil;
 end;
 
+function TFrmAIProcessing.OpenGlobalSettings: TAIGlobalSettings;
+begin
+  Result := TAIGlobalSettings.Create;
+end;
+
+function TFrmAIProcessing.CanRememberApply: Boolean;
+var I: Integer;
+begin
+  Result := False;
+  if (FStatus <> apsCompleted) or not Assigned(FFlow) or
+     not SameText(FFlow.Name,'association') or
+     not (FPreviewOptions.AssociationMode in [abmUnassociated,abmComplete]) or
+     not Assigned(FManager) or (FBatch.Count = 0) or
+     (FManager.CompletedJobs <> FBatch.Count) then Exit;
+  for I := 0 to FBatch.Count - 1 do
+  begin
+    if not FReceived[I] or FBatch.IsOutdated(I) or (FBatch.Errors[I] <> '') or
+       (FBatch.ProcessingState[I] <> 'success') then Exit;
+    if (FPreviewOptions.AssociationMode = abmUnassociated) and
+       (FOriginalData.Pairs[I] <> '') then Exit;
+    // A reviewer can independently opt to replace an existing comment.
+    if (FOriginalData.Comments[I] <> '') and FBatch.IsFieldAccepted(I,arfComments) and
+       (FBatch.CommentsDecision[I] = acdUseAI) and
+       FBatch.FieldChanged(FOriginalData,I,arfComments) then Exit;
+  end;
+  Result := True;
+end;
+
+function TFrmAIProcessing.ConfirmApply(const Summary: string;
+  AcceptedCount, FailedCount: Integer): Boolean;
+var Settings: TAIGlobalSettings;
+begin
+  if (FailedCount = 0) and CanRememberApply then
+  begin
+    try
+      Settings := OpenGlobalSettings;
+      try
+        if Settings.SkipSafeAssociationConfirmation then Exit(True);
+      finally
+        Settings.Free;
+      end;
+    except
+      on EAICredentialError do
+        Exit(MessageDlg(SConfirmation,Summary,mtConfirmation,[mbYes,mbNo],0) = mrYes);
+    end;
+    Exit(ConfirmAcceptedAssociations(Self,AcceptedCount,FRememberApply));
+  end;
+  Result := MessageDlg(SConfirmation,Summary,mtConfirmation,[mbYes,mbNo],0) = mrYes;
+end;
+
+procedure TFrmAIProcessing.RememberApplyChoice;
+var Settings: TAIGlobalSettings;
+begin
+  try
+    Settings := OpenGlobalSettings;
+    try
+      Settings.SkipSafeAssociationConfirmation := True;
+      Settings.Save;
+    finally
+      Settings.Free;
+    end;
+  except
+    on EAICredentialError do
+      MessageDlg(SConfirmation,SApplyPreferenceFailed,mtWarning,[mbOK],0);
+  end;
+end;
+
 procedure TFrmAIProcessing.BtnApplyClick(Sender: TObject);
 var
   selectedVerseCount, acceptedVerseCount, acceptedChangeCount, failedCount: Integer;
   msg: string;
 begin
+  FRememberApply := False;
+  FConfirmedVerses := 0;
+  ModalResult := mrNone;
   if not Assigned(FManager) or Assigned(FLoginTask) or
     ((FStatus <> apsPaused) and not FManager.IsStopped) then
   begin
@@ -652,13 +732,10 @@ begin
     msg := msg + LineEnding + LineEnding + Format(SPlanFinish,[FManager.PendingJobs]);
   msg := msg + LineEnding + LineEnding + SAIReviewApplyQuestion;
 
-  if MessageDlg(SConfirmation, msg, mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
-  begin
-    ModalResult := mrNone;
-    Exit;
-  end;
+  if not ConfirmApply(msg,acceptedVerseCount,failedCount) then Exit;
 
   if CheckChanges > 0 then Exit;
+  FConfirmedVerses := acceptedVerseCount;
   if FStatus = apsPaused then EndPausedReview;
   ModalResult := mrOK;
 end;
@@ -1569,6 +1646,8 @@ begin
   FPreviewOptions := PreviewOptions;
   FApplyAcceptedBatch := ApplyAcceptedBatch;
   FFindChanges := FindChanges;
+  FRememberApply := False;
+  FConfirmedVerses := 0;
   FReceived := nil;
   SetLength(FReceived,WorkItems.Count);
   FPauseRequested := False;
@@ -1647,12 +1726,13 @@ begin
   Result := True;
 end;
 
-procedure TFrmAIProcessing.Apply;
+function TFrmAIProcessing.Apply: string;
 var
   selectedIndexes: TAIBatchIndexList;
   appliedCount: Integer;
 begin
-  if not Assigned(FApplyAcceptedBatch) then Exit;
+  Result := '';
+  if not Assigned(FApplyAcceptedBatch) or (FConfirmedVerses = 0) then Exit;
   // Any last-minute conflict is excluded by BuildPatchEntry. The remaining
   // checked proposals were already confirmed before the modal window closed.
   CheckChanges;
@@ -1680,7 +1760,16 @@ begin
   end;
   
   AIDebugLogFmt('[Apply] Batch apply complete. Applied %d verses', [appliedCount]);
-  ShowMessage(Format(SApplySuccessfulFmt, [appliedCount]));
+  if appliedCount <> FConfirmedVerses then
+    MessageDlg(SConfirmation,Format(SApplyPartialFmt,[appliedCount,FConfirmedVerses]),
+      mtWarning,[mbOK],0)
+  else
+  begin
+    Result := Format(SApplySuccessfulFmt,[appliedCount]);
+    if FRememberApply then RememberApplyChoice;
+  end;
+  FConfirmedVerses := 0;
+  FRememberApply := False;
 end;
 
 procedure TFrmAIProcessing.AfterConstruction;

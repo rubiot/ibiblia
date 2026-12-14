@@ -42,6 +42,7 @@ type
     procedure CancelDialog(Data: PtrInt);
   published
     procedure ShowsEligibleCountsAndResetsTheSelection;
+    procedure PresentsEffectiveConnectionForEachUsageType;
     procedure CancellingKeepsAllWorkItems;
   end;
 
@@ -321,6 +322,7 @@ procedure TAssociationBatchDialogTests.ShowsEligibleCountsAndResetsTheSelection;
 var
   Dialog: TFrmAssociationBatch;
   Summary: TAssociationBatchSummary;
+  Usage: TAssociationBatchUsage;
   LanguagesDir: string;
 
   procedure Capture(const Name: string);
@@ -355,9 +357,17 @@ begin
     Summary.Unassociated := 30;
     Summary.Partial := 12;
     Summary.Complete := 6;
-    Dialog.Configure('Mateus 5', Summary);
+    Usage := Default(TAssociationBatchUsage);
+    Usage.IsPlan := True;
+    Usage.Account := 'Conta de teste · Projeto A';
+    Usage.Model := 'modelo-teste';
+    Dialog.Configure('Mateus 5', Summary, Usage);
     Dialog.Show;
     AssertEquals('Associar versículos com IA', Dialog.Caption);
+    AssertEquals('Plano ChatGPT · modelo-teste', Dialog.LblConnection.Caption);
+    AssertEquals(Usage.Account, Dialog.LblAccount.Caption);
+    AssertTrue(Pos('OpenAI', Dialog.LblNotice.Caption) > 0);
+    AssertTrue(Pos('créditos', Dialog.LblNotice.Caption) > 0);
     AssertEquals('48 versículos', Dialog.LblTotal.Caption);
     AssertTrue(Dialog.RadioUnassociated.Checked);
     AssertEquals('30 versículos serão enviados à IA.', Dialog.LblSending.Caption);
@@ -367,6 +377,8 @@ begin
     AssertEquals(Ord(abmComplete), Ord(Dialog.Mode));
     AssertEquals('42 versículos serão enviados à IA.', Dialog.LblSending.Caption);
     AssertEquals(SCompleteMissingHint, Dialog.LblEffect.Caption);
+    AssertTrue(Dialog.LblNotice.Visible);
+    AssertEquals(SBatchPlanNotice, Dialog.LblNotice.Caption);
     Capture('completar');
     Dialog.RadioRedo.Checked := True;
     AssertEquals(Ord(abmRedo), Ord(Dialog.Mode));
@@ -374,10 +386,14 @@ begin
     AssertEquals(SRedoAllWarning, Dialog.LblEffect.Caption);
     AssertEquals(UIErrorColor, Dialog.LblEffect.Font.Color);
     Capture('refazer');
+    Usage.IsPlan := False;
+    Usage.Provider := 'Servidor local';
+    Dialog.Configure('Mateus 5', Summary, Usage);
+    Capture('provedor-api');
     Summary.Unassociated := 0;
     Summary.Partial := 0;
     Summary.Complete := 1;
-    Dialog.Configure('Mateus 5:14', Summary);
+    Dialog.Configure('Mateus 5:14', Summary, Usage);
     AssertEquals(Ord(abmUnassociated), Ord(Dialog.Mode));
     AssertFalse(Dialog.BtnProcess.Enabled);
     AssertEquals(SSendNone, Dialog.LblSending.Caption);
@@ -388,13 +404,66 @@ begin
     AssertEquals(SSendOne, Dialog.LblSending.Caption);
     Summary.Complete := 0;
     Summary.Unavailable := 1;
-    Dialog.Configure('Mateus 5:14', Summary);
+    Dialog.Configure('Mateus 5:14', Summary, Usage);
     AssertTrue(Dialog.LblUnavailable.Visible);
     Dialog.RadioRedo.Checked := True;
     AssertFalse(Dialog.BtnProcess.Enabled);
   finally
     Dialog.Free;
     SetDefaultLang('en', LanguagesDir, 'iBiblia', False);
+  end;
+end;
+
+procedure TAssociationBatchDialogTests.PresentsEffectiveConnectionForEachUsageType;
+var
+  Dialog: TFrmAssociationBatch;
+  Summary: TAssociationBatchSummary;
+  Usage: TAssociationBatchUsage;
+  PlanHeight: Integer;
+
+  procedure CheckLayout;
+  begin
+    AssertTrue(Dialog.LblEffect.Top + Dialog.LblEffect.Height <= Dialog.UsagePanel.Top);
+    AssertTrue(Dialog.UsagePanel.Top + Dialog.UsagePanel.Height < Dialog.BtnProcess.Top);
+    AssertTrue(Dialog.BtnProcess.Top + Dialog.BtnProcess.Height <= Dialog.ClientHeight);
+    AssertEquals(Dialog.BtnCancel.Top, Dialog.BtnProcess.Top);
+  end;
+
+begin
+  Forms.Application.Initialize;
+  SetDefaultLang('en', ExpandFileName(ExtractFilePath(ParamStr(0)) + '..\languages'),
+    'iBiblia', False);
+  Summary := Default(TAssociationBatchSummary);
+  Summary.Unassociated := 1;
+  Usage := Default(TAssociationBatchUsage);
+  Usage.Provider := 'Example & Co.';
+  Usage.Model := 'model-1';
+  Usage.Account := 'test@example.invalid';
+  Dialog := TFrmAssociationBatch.Create(nil);
+  try
+    Dialog.Configure('Matthew 1', Summary, Usage);
+    Dialog.Show;
+    CheckLayout;
+    AssertEquals('API · Example & Co. · model-1', Dialog.LblConnection.Caption);
+    AssertFalse(Dialog.LblAccount.Visible or Dialog.LblNotice.Visible);
+    AssertEquals('', Dialog.LblAccount.Caption);
+    Usage.IsPlan := True;
+    Dialog.Configure('Matthew 1', Summary, Usage);
+    CheckLayout;
+    PlanHeight := Dialog.ClientHeight;
+    AssertEquals('ChatGPT plan · model-1', Dialog.LblConnection.Caption);
+    AssertTrue(Dialog.LblAccount.Visible and Dialog.LblNotice.Visible);
+    AssertEquals(Usage.Account, Dialog.LblAccount.Caption);
+    AssertTrue(Pos('credits', Dialog.LblNotice.Caption) > 0);
+    AssertTrue(Dialog.LblNotice.Top + Dialog.LblNotice.Height <= Dialog.UsagePanel.Height);
+    Usage.IsPlan := False;
+    Dialog.Configure('Matthew 1', Summary, Usage);
+    CheckLayout;
+    AssertTrue(Dialog.ClientHeight < PlanHeight);
+    AssertEquals('', Dialog.LblNotice.Caption);
+    AssertEquals('', Dialog.LblAccount.Hint);
+  finally
+    Dialog.Free;
   end;
 end;
 
@@ -426,7 +495,8 @@ begin
     Items.AddItem(AssociationItem('40,1,2', 'one two', 'um dois', ''));
     Mode := abmRedo;
     Forms.Application.QueueAsyncCall(@CancelDialog, 0);
-    AssertFalse(ConfirmAssociationBatch('Matthew 1', Items, Mode));
+    AssertFalse(ConfirmAssociationBatch('Matthew 1', Items,
+      Default(TAssociationBatchUsage), Mode));
     AssertTrue(FHadDialog and FDefaultSafe);
     AssertEquals(Ord(abmUnassociated), Ord(Mode));
     AssertEquals(2, Items.Count);

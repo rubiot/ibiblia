@@ -220,6 +220,7 @@ type
     procedure ProjectNewVerse(Sender: TProject);
     procedure SyntagmClick(Sender: TSyntagm);
     procedure VerseChanged;
+    procedure ShowAIBatchStatus(const StatusText: string);
     procedure UpdateRecentProjects(m: TMenuItem;
       const PreviousFileName: string = '');
     procedure LoadRecentProjects(m: TMenuItem);
@@ -3002,6 +3003,7 @@ begin
         CurrentProject.AutoSave := FAutoSaveEnabled;
         CurrentProject.OnNewVerseSubscribe(@ProjectNewVerse);
         CurrentProject.OnAlterarVersiculo := @VerseChanged;
+        CurrentProject.OnAIBatchStatus := @ShowAIBatchStatus;
         CurrentProject.OnSintagmaClick := @SyntagmClick;
         CurrentProject.CreateProject(Staging.StagingFileName,
           Draft.ProjectName, Draft.TokenizerVersion);
@@ -3914,6 +3916,11 @@ begin
   {$ENDIF}
 end;
 
+procedure TMainForm.ShowAIBatchStatus(const StatusText: string);
+begin
+  StatusBar1.SimpleText := StatusText;
+end;
+
 procedure TMainForm.VerseChanged;
 begin
   if Assigned(CurrentProject) and CurrentProject.Modificado then
@@ -4430,6 +4437,7 @@ begin
   CurrentProject := TProject.Create([ScrollBoxSrcVerse, ScrollBoxDstVerse, ScrollBoxRef1Verse, ScrollBoxRef2Verse], TreeView1, RadioGroupStatus, FActualCommentsMemo);
   CurrentProject.OnNewVerseSubscribe(@ProjectNewVerse);
   CurrentProject.OnAlterarVersiculo := @VerseChanged;
+  CurrentProject.OnAIBatchStatus := @ShowAIBatchStatus;
   CurrentProject.OnSintagmaClick := @SyntagmClick;
   CurrentProject.PalavrasComStrongEmNegrito := FBoldStrongsEnabled;
   CurrentProject.MostrarQtdStrongs := FStrongsCountMode;

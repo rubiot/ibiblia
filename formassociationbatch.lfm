@@ -1,11 +1,11 @@
 object FrmAssociationBatch: TFrmAssociationBatch
   Left = 300
-  Height = 376
+  Height = 514
   Top = 160
   Width = 560
   BorderIcons = [biSystemMenu]
   BorderStyle = bsDialog
-  ClientHeight = 376
+  ClientHeight = 514
   ClientWidth = 560
   DesignTimePPI = 96
   Font.Name = 'Segoe UI'
@@ -140,20 +140,58 @@ object FrmAssociationBatch: TFrmAssociationBatch
     AutoSize = False
     WordWrap = True
   end
+  object UsagePanel: TPanel
+    Left = 16
+    Top = 326
+    Width = 528
+    Height = 128
+    BevelOuter = bvNone
+    Color = clWhite
+    ParentColor = False
+    TabOrder = 6
+    object LblConnection: TLabel
+      Left = 12
+      Top = 8
+      Width = 504
+      Height = 22
+      AutoSize = False
+      ShowAccelChar = False
+      ShowHint = True
+    end
+    object LblAccount: TLabel
+      Left = 12
+      Top = 31
+      Width = 504
+      Height = 22
+      AutoSize = False
+      ShowAccelChar = False
+      ShowHint = True
+    end
+    object LblNotice: TLabel
+      Left = 12
+      Top = 60
+      Width = 504
+      Height = 60
+      AutoSize = False
+      WordWrap = True
+    end
+  end
   object BtnCancel: TButton
     Left = 302
-    Top = 328
+    Top = 466
     Width = 112
     Height = 32
+    Anchors = [akRight, akBottom]
     Cancel = True
     ModalResult = 2
     TabOrder = 3
   end
   object BtnProcess: TButton
     Left = 424
-    Top = 328
+    Top = 466
     Width = 120
     Height = 32
+    Anchors = [akRight, akBottom]
     Default = True
     ModalResult = 1
     TabOrder = 4

@@ -124,6 +124,7 @@ type
   TOnNovoVersiculoEvents = specialize TFPGList<TOnNovoVersiculoEvent>;
   TOnSintagmaClickEvent = procedure (Sender: TSyntagm) of object;
   TOnProjectVerseChangedEvent = procedure () of object;
+  TOnAIBatchStatus = procedure(const StatusText: string) of object;
   AVersiculo = array[tbOrigem..tbConsulta2] of TVerse;
   ACamposTexto = array[tbOrigem..tbConsulta2] of integer;
   STextosBiblicos = set of TTipoTextoBiblico;
@@ -140,6 +141,7 @@ type
     FScrollEventsEnabled: boolean;
     FExportando: boolean;
     FOnAlterarVersiculo: TOnProjectVerseChangedEvent;
+    FOnAIBatchStatus: TOnAIBatchStatus;
     FDisplayTags: boolean;
     FSugerirAssociacaoAuto: boolean;
     FPalavrasComStrongEmNegrito: boolean;
@@ -558,6 +560,7 @@ type
     property Modificado: boolean read GetModificado;
     property Arvore: TTreeView read FArvore write FArvore;
     property OnAlterarVersiculo: TOnProjectVerseChangedEvent read FOnAlterarVersiculo write SetOnAlterarVersiculo;
+    property OnAIBatchStatus: TOnAIBatchStatus read FOnAIBatchStatus write FOnAIBatchStatus;
     property OnSintagmaClick: TOnSintagmaClickEvent read FOnSintagmaClick write SetOnSintagmaClick;
     property AtrasoExibicaoDefinicao: Cardinal read FAtrasoExibicao write SetAtrasoExibicao;
     property Ativo: boolean read FAtivo;
@@ -2337,8 +2340,7 @@ var
   list: TAIBatchWorkItemList;
   maxPar: Integer;
   clickedNode: TTreeNode;
-  flowId, scopeCaption: string;
-  associationMode: TAssociationBatchMode;
+  flowId, scopeCaption, statusText: string;
   flow: IAIVerseFlow;
   batchPrep: TAIBatchPreparation;
   orchestrator: TAIBatchOrchestrator;
@@ -2385,7 +2387,6 @@ begin
     else Exit;
   end;
   scopeCaption := AISelectionCaption(clickedNode);
-  associationMode := abmUnassociated;
   list := TAIBatchWorkItemList.Create;
   try
     // Association needs the actual verse pairs to show the counts before sending.
@@ -2409,14 +2410,7 @@ begin
       FinishScrollingSession;
     end;
     if list.Count = 0 then Exit;
-    if (flowId = 'association') and
-       not ConfirmAssociationBatch(scopeCaption, list, associationMode) then Exit;
-
     maxPar := 0; // Resolve common settings together when preparing the batch.
-
-    ResetAIBatchManager;
-
-    FAIBatchCompletionShown := False;
 
     // Note: Tree node visual updates are now handled by TFrmAIProcessing modal
     // The main tree (FArvore) is not affected until Apply is clicked
@@ -2433,8 +2427,9 @@ begin
     );
     try
       orchestrator.ConfirmUsage := @ConfirmAIUsage;
+      orchestrator.ChooseAssociation := @ConfirmAssociationBatch;
       try
-        batchPrep := orchestrator.PrepareBatch(flowId, list, maxPar, associationMode);
+        batchPrep := orchestrator.PrepareBatch(flowId, list, maxPar, abmUnassociated, scopeCaption);
       except
         on E: EAICredentialError do
         begin
@@ -2453,12 +2448,12 @@ begin
       Exit;
     end;
 
+    if not Assigned(batchPrep.Manager) then Exit;
+    FAIBatchCompletionShown := False;
     flow := batchPrep.Flow;
     FAIManager := batchPrep.Manager;
-    if flow = nil then Exit;
-    if not Assigned(FAIManager) then Exit;
 
-    previewOptions.AssociationMode := associationMode;
+    previewOptions.AssociationMode := batchPrep.AssociationMode;
     previewOptions.TokenizerVersion := TokenizerVersion;
     previewOptions.SourceFont := GetTextFont(tbOrigem);
     previewOptions.DestinationFont := GetTextFont(tbDestino);
@@ -2474,7 +2469,13 @@ begin
         FAIManager.StartBatch(flow, list);
         if FrmAIProcessing.ShowModal = mrOK then
         begin
-          FrmAIProcessing.Apply;
+          statusText := FrmAIProcessing.Apply;
+          if statusText <> '' then
+          begin
+            if (flowId = 'association') and Assigned(FOnAIBatchStatus) then
+              FOnAIBatchStatus(statusText)
+            else ShowMessage(statusText);
+          end;
         end;
       end;
     end;
@@ -5729,9 +5730,8 @@ var
   flow: IAIVerseFlow;
   batchPrep: TAIBatchPreparation;
   orchestrator: TAIBatchOrchestrator;
-  associationMode: TAssociationBatchMode;
 begin
-  if FSaveAsInProgress or not ConfirmAssociationBatch('', NodesVerses, associationMode) then Exit;
+  if FSaveAsInProgress then Exit;
   // Reset completion flag
   FAIBatchCompletionShown := False;
 
@@ -5747,16 +5747,15 @@ begin
   );
   try
     orchestrator.ConfirmUsage := @ConfirmAIUsage;
-    batchPrep := orchestrator.PrepareBatch('association', NodesVerses, MaxParallel,
-      associationMode);
+    orchestrator.ChooseAssociation := @ConfirmAssociationBatch;
+    batchPrep := orchestrator.PrepareBatch('association', NodesVerses, MaxParallel);
   finally
     orchestrator.Free;
   end;
 
+  if not Assigned(batchPrep.Manager) then Exit;
   flow := batchPrep.Flow;
   FAIManager := batchPrep.Manager;
-  if (flow = nil) or not Assigned(FAIManager) then
-    Exit;
 
   FAIManager.StartBatch(flow, NodesVerses);
 end;

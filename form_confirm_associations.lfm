@@ -1,0 +1,59 @@
+object FrmConfirmAssociations: TFrmConfirmAssociations
+  Width = 568
+  Height = 219
+  BorderIcons = [biSystemMenu]
+  BorderStyle = bsDialog
+  ClientWidth = 568
+  ClientHeight = 219
+  DesignTimePPI = 96
+  Font.Name = 'Segoe UI'
+  Font.Height = -13
+  Position = poOwnerFormCenter
+  object LblQuestion: TLabel
+    Left = 18
+    Top = 16
+    Width = 532
+    Height = 26
+    AutoSize = False
+  end
+  object LblEffect: TLabel
+    Left = 18
+    Top = 45
+    Width = 532
+    Height = 24
+    AutoSize = False
+  end
+  object ChkSkip: TCheckBox
+    Left = 18
+    Top = 80
+    Width = 532
+    Height = 26
+    AutoSize = False
+    TabOrder = 0
+  end
+  object LblRestore: TLabel
+    Left = 38
+    Top = 111
+    Width = 512
+    Height = 45
+    AutoSize = False
+    WordWrap = True
+  end
+  object BtnCancel: TButton
+    Left = 302
+    Top = 169
+    Width = 118
+    Height = 34
+    Cancel = True
+    ModalResult = 2
+    TabOrder = 1
+  end
+  object BtnApply: TButton
+    Left = 432
+    Top = 169
+    Width = 118
+    Height = 34
+    ModalResult = 1
+    TabOrder = 2
+  end
+end

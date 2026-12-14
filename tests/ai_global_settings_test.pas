@@ -24,6 +24,8 @@ type
     procedure TearDown; override;
   published
     procedure OpeningAndCancellingChangesHaveNoPersistentEffects;
+    procedure SafeAssociationPreferenceRequiresExplicitOptOut;
+    procedure SafeAssociationPreferenceMergesWithOtherSettings;
     procedure RoundTripStoresOnlyMetadataAndSeparatesProviders;
     procedure ReplacingAKeyPreservesReferencesUsedByExistingCopies;
     procedure StoreWriteFailurePreservesSavedSettingsAndCanRetry;
@@ -177,6 +179,52 @@ begin
   AssertFalse(FSettings.HasChanges);
   AssertFalse(FileExists(FFileName));
   AssertFalse(FSettings.HasCredential('Google'));
+end;
+
+procedure TAIGlobalSettingsTests.SafeAssociationPreferenceRequiresExplicitOptOut;
+begin
+  AssertFalse(FSettings.SkipSafeAssociationConfirmation);
+  FSettings.SkipSafeAssociationConfirmation := True;
+  AssertTrue(FSettings.HasChanges);
+  FSettings.SkipSafeAssociationConfirmation := False;
+  AssertFalse(FSettings.HasChanges);
+  FSettings.Save;
+  AssertFalse(FileExists(FFileName));
+  FSettings.SkipSafeAssociationConfirmation := True;
+  FSettings.Save;
+  AssertFalse(FSettings.HasChanges);
+  FreeAndNil(FSettings);
+  FSettings := TAIGlobalSettings.Create(FFileName,FStore);
+  AssertTrue(FSettings.SkipSafeAssociationConfirmation);
+  AssertFalse(FSettings.HasChanges);
+  AssertEquals(0,TGlobalFaultStore(FStoreObject).WriteCalls);
+end;
+
+procedure TAIGlobalSettingsTests.SafeAssociationPreferenceMergesWithOtherSettings;
+var Draft: TAIGlobalSettings;
+begin
+  SeedSavedSettings;
+  Draft := TAIGlobalSettings.Create(FFileName,FStore);
+  try
+    FSettings.SkipSafeAssociationConfirmation := True;
+    FSettings.Save;
+    Draft.SetValue(aisMaxParallel,'6');
+    Draft.Save;
+    AssertTrue(Draft.SkipSafeAssociationConfirmation);
+    FSettings.SkipSafeAssociationConfirmation := False;
+    FSettings.Save;
+    AssertEquals('6',FSettings.ReadValue(aisMaxParallel));
+    AssertFalse(FSettings.HasChanges);
+  finally
+    Draft.Free;
+  end;
+  FreeAndNil(FSettings);
+  FSettings := TAIGlobalSettings.Create(FFileName,FStore);
+  AssertFalse(FSettings.SkipSafeAssociationConfirmation);
+  AssertEquals('6',FSettings.ReadValue(aisMaxParallel));
+  AssertEquals('gpt-4o-mini',FSettings.ReadValue(aisModel));
+  AssertEquals('synthetic-original-key',FSettings.ResolveCredential('OpenAI'));
+  AssertEquals(1,TGlobalFaultStore(FStoreObject).WriteCalls);
 end;
 
 procedure TAIGlobalSettingsTests.RoundTripStoresOnlyMetadataAndSeparatesProviders;

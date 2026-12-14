@@ -18,6 +18,7 @@ type
     FFileName: string;
     FStore: IAICredentialStore;
     FValues, FOriginalValues: TAISettingValues;
+    FSkipSafeAssociationConfirmation, FOriginalSkipSafeAssociationConfirmation: Boolean;
     FProviders: array of TProviderState;
     function FindProvider(const Provider: string): Integer;
     function ProviderIndex(const Provider: string): Integer;
@@ -38,6 +39,8 @@ type
     procedure StageCredential(const Provider, Secret: string);
     procedure Save;
     function HasChanges: Boolean;
+    property SkipSafeAssociationConfirmation: Boolean read FSkipSafeAssociationConfirmation
+      write FSkipSafeAssociationConfirmation;
     property FileName: string read FFileName;
   end;
 
@@ -50,6 +53,7 @@ const
   ProviderSection = 'provider.';
   OptionsSection = 'options';
   CredentialsSection = 'credentials';
+  SkipSafeAssociationKey = 'skip_safe_association_confirmation';
 
 resourcestring
   SGlobalProviderInvalid = 'The AI credential provider is not supported.';
@@ -163,6 +167,8 @@ begin
         FValues[Setting] := Ini.ReadString(OptionsSection,
           AISettingConfigKey(Setting), '');
       FOriginalValues := FValues;
+      FSkipSafeAssociationConfirmation := Ini.ReadBool(OptionsSection, SkipSafeAssociationKey, False);
+      FOriginalSkipSafeAssociationConfirmation := FSkipSafeAssociationConfirmation;
       Sections := TStringList.Create;
       try
         Ini.ReadSections(Sections);
@@ -274,6 +280,7 @@ function TAIGlobalSettings.HasChanges: Boolean;
 var Setting: TAICommonSetting; I: Integer;
 begin
   Result := True;
+  if FSkipSafeAssociationConfirmation <> FOriginalSkipSafeAssociationConfirmation then Exit;
   for Setting in TAICommonSetting do
     if FValues[Setting] <> FOriginalValues[Setting] then Exit;
   for I := 0 to High(FProviders) do
@@ -315,6 +322,7 @@ var
   References: array of string;
   Sect, Id: string;
   SavedValues: TAISettingValues;
+  SavedSkipSafeAssociationConfirmation: Boolean;
 begin
   if not HasChanges then Exit;
   TemporaryFile := '';
@@ -361,6 +369,9 @@ begin
           SavedValues[Setting] := Ini.ReadString(OptionsSection,
             AISettingConfigKey(Setting), '');
         end;
+        if FSkipSafeAssociationConfirmation <> FOriginalSkipSafeAssociationConfirmation then
+          Ini.WriteBool(OptionsSection, SkipSafeAssociationKey, FSkipSafeAssociationConfirmation);
+        SavedSkipSafeAssociationConfirmation := Ini.ReadBool(OptionsSection, SkipSafeAssociationKey, False);
         for I := 0 to High(FProviders) do
         begin
           Id := FProviders[I].Definition.Id;
@@ -401,6 +412,8 @@ begin
       TemporaryFile := '';
       FValues := SavedValues;
       FOriginalValues := FValues;
+      FSkipSafeAssociationConfirmation := SavedSkipSafeAssociationConfirmation;
+      FOriginalSkipSafeAssociationConfirmation := FSkipSafeAssociationConfirmation;
       for I := 0 to High(FProviders) do
       begin
         FProviders[I].Reference := References[I];
