@@ -214,7 +214,8 @@ type
   protected
     function RankingConnection(Models: TStrings): TAIResolvedConnection;
     procedure ApplyRankedModel(const Connection: TAIResolvedConnection;
-      const ChosenModel: string; const PlanClient: string = '');
+      const ChosenModel: string; const PlanClient: string = '';
+      const ChosenEffort: string = ''; ChosenComplete: Boolean = False);
   public
     function DraftConnection(RequireModel: Boolean = True): TAIResolvedConnection;
     procedure ValidateCredentialBindings;
@@ -749,8 +750,8 @@ procedure TFrmLLMOptions.btnEvaluateClick(Sender: TObject);
 var
   Connection: TAIResolvedConnection;
   Models: TStringList;
-  ChosenModel, PlanClient: string;
-  SavedOnly: Boolean;
+  ChosenModel, ChosenEffort, PlanClient: string;
+  SavedOnly, ChosenComplete: Boolean;
   I: Integer;
 begin
   SavedOnly := Sender = btnHistory;
@@ -792,7 +793,8 @@ begin
         end;
       end;
       try
-        if ChooseRankedAssociationModel(Self, Connection, Models, ChosenModel, SavedOnly) then
+        if ChooseRankedAssociationModel(Self, Connection, Models, ChosenModel,
+          ChosenEffort, ChosenComplete, SavedOnly) then
         begin
           if SavedOnly then
           begin
@@ -801,7 +803,7 @@ begin
             if Models.IndexOf(ChosenModel) < 0 then
               raise EAICredentialError.Create(rsSettingsError);
           end;
-          ApplyRankedModel(Connection, ChosenModel, PlanClient);
+          ApplyRankedModel(Connection, ChosenModel, PlanClient, ChosenEffort, ChosenComplete);
         end;
       finally
         if not SavedOnly and UsesChatGPTPlan(Connection.Provider) and

@@ -12,9 +12,9 @@ O Windows protege as sessões salvas para o usuário atual. Uma sessão temporá
 
 1. Clique em **Avaliar associações...**. Comece com um modelo e uma modalidade. Para comparar dois modelos, marque ambos no mesmo teste. **Ver casos** mostra os exemplos antes do envio.
 2. Escolha **Associar do zero** ou **Completar associações faltantes**, ou marque as duas opções. Cada modalidade tem seu próprio ranking. **Iniciar comparação** mostra a conta, os modelos e o máximo de chamadas. A confirmação autoriza o uso da franquia ou dos créditos do plano apenas para essa execução.
-3. O teste envia exemplos sintéticos à OpenAI. Só entram no ranking os modelos aprovados em todos os casos básicos da modalidade. Se optar por repetir uma falha básica, um acerto na segunda tentativa indica instabilidade e deixa o modelo fora do ranking. A nota de 0 a 100 é a média das pontuações F1 dos casos adicionais.
+3. Em **Se um teste básico falhar**, o padrão é aumentar o esforço até o nível médio. O teste envia exemplos sintéticos à OpenAI. Cada aumento de esforço consome chamadas extras e começa pelo caso que falhou. Todos os casos básicos precisam passar no mesmo nível. Você também pode permitir o nível máximo, parar na primeira falha ou repetir uma vez no mesmo nível. Acertar só na repetição no mesmo nível indica instabilidade e deixa o modelo fora do ranking. A nota é a média das pontuações F1 dos casos adicionais no primeiro nível aprovado.
 4. Clique nos cabeçalhos para ordenar os aprovados por nota, tempo mediano por caso ou tokens. Um traço indica contagem incompleta. **Plano ChatGPT** identifica a origem do consumo. Para comparar preços de API, abra uma avaliação separada com o provedor por chave.
-5. Use **Ver detalhes** para examinar as respostas. **Usar modelo selecionado** leva a escolha à aba atual das opções. Confirme com **OK** para salvar. Confira a qualidade em uma cópia do seu projeto, pois os exemplos do teste podem diferir dos idiomas e estilos que você usa.
+5. Em **Ver detalhes**, escolha a tentativa para examinar suas respostas. O ranking usa apenas as medições do nível aprovado. **Usar modelo selecionado** leva o modelo e o esforço da modalidade exibida à aba atual das opções. Confirme com **OK** para salvar. Confira a qualidade em uma cópia do seu projeto, pois os exemplos do teste podem diferir dos idiomas e estilos que você usa.
 
 ### Confirmações ao associar um capítulo
 
@@ -42,9 +42,9 @@ Windows protects saved sessions for the current user. Temporary sessions may req
 
 1. Select **Evaluate associations...**. Start with one model and one mode. For a direct comparison, select both models in one test. **Review cases** previews the examples before sending.
 2. Choose **Associate from scratch**, **Complete missing associations** or both. Each mode has a separate ranking. **Start comparison** lists the account, models and maximum calls. Confirm to use the plan allowance or credits for this run.
-3. The test sends synthetic examples to OpenAI. Models must pass every basic case in that mode. If you enable a recheck, passing only on retry means the model is unstable and stays outside the ranking. The score is the mean F1 across the additional cases on a scale from 0 to 100.
+3. **If a basic case fails** defaults to increasing reasoning effort up to medium. The test sends synthetic examples to OpenAI. Each increase uses extra calls and starts with the failed case. All basic cases must pass at the same effort. You can also allow maximum effort, stop at the first failure or retry once at the same effort. Passing only on a same-level retry marks the model unstable and excludes it from the ranking. The score is the mean F1 across the additional cases at the first qualifying level.
 4. Sort qualified models by score, median time per case or tokens. A dash means the token count is incomplete. **ChatGPT plan** identifies how the test is billed. To compare estimated API prices, start a separate evaluation with an API key provider.
-5. **View details** shows individual responses. **Use selected model** updates the current options tab. Click **OK** to save. Check the quality on a project copy because your languages and style may differ from the synthetic examples.
+5. In **View details**, select an attempt to inspect its responses. The ranking uses only measurements at the qualifying level. **Use selected model** applies the model and the displayed mode’s effort to the current options tab. Click **OK** to save. Check the quality on a project copy because your languages and style may differ from the synthetic examples.
 
 ### Confirming chapter associations
 

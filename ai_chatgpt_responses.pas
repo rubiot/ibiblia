@@ -22,7 +22,7 @@ type
   end;
 
 // Takes ownership of the input messages.
-function ChatGPTRequestBody(const Model: string; Input: TJSONArray): string;
+function ChatGPTRequestBody(const Model: string; Input: TJSONArray; const Effort: string = ''): string;
 function CompleteChatGPTResponse(const AccessToken, Body: string; Timeout: Integer): TJSONObject;
 
 implementation
@@ -33,7 +33,7 @@ resourcestring
   SInvalidEvent = 'ChatGPT returned an invalid response event.';
   SIncomplete = 'The ChatGPT response did not complete. No suggestion was applied.';
 
-function ChatGPTRequestBody(const Model: string; Input: TJSONArray): string;
+function ChatGPTRequestBody(const Model: string; Input: TJSONArray; const Effort: string): string;
 var Request, Message: TJSONObject; I: Integer;
 begin
   Request := TJSONObject.Create;
@@ -47,6 +47,7 @@ begin
     Request.Add('model',Model);
     Request.Add('store',False);
     Request.Add('stream',True);
+    if Effort <> '' then Request.Add('reasoning', TJSONObject.Create(['effort', Effort]));
     Result := Request.AsJSON;
   finally
     Request.Free;

@@ -99,14 +99,22 @@ object FrmAssociationRanking: TFrmAssociationRanking
     State = cbChecked
     OnChange = ModeChanged
   end
-  object ChkConfirm: TCheckBox
+  object LblFailure: TLabel
     Left = 16
-    Top = 470
-    Width = 273
-    Height = 24
+    Top = 462
+    Width = 270
+    Height = 20
+    Anchors = [akLeft, akBottom]
+    AutoSize = False
+  end
+  object FailurePolicy: TComboBox
+    Left = 16
+    Top = 484
+    Width = 262
+    Height = 27
     Anchors = [akLeft, akBottom]
     TabOrder = 6
-    AutoSize = False
+    Style = csDropDownList
     ShowHint = True
     OnChange = ModeChanged
   end
@@ -176,7 +184,7 @@ object FrmAssociationRanking: TFrmAssociationRanking
     Height = 171
     Anchors = [akLeft, akTop, akRight, akBottom]
     TabOrder = 9
-    ColCount = 6
+    ColCount = 7
     ColumnClickSorts = False
     OnHeaderClick = SortClick
     FixedCols = 0
@@ -209,7 +217,7 @@ object FrmAssociationRanking: TFrmAssociationRanking
     Height = 120
     Anchors = [akLeft, akRight, akBottom]
     TabOrder = 10
-    ColCount = 3
+    ColCount = 4
     FixedCols = 0
     RowCount = 2
     DefaultRowHeight = 28

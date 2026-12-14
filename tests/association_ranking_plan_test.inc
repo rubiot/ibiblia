@@ -83,6 +83,8 @@ begin
     AssertTrue(TryBuiltinAIProvider(Conn.Provider,Conn.Definition));
     FForm := TPlanRanking.Create(nil);
     FForm.Configure(Conn,Models);
+    FForm.FailurePolicy.ItemIndex := Ord(bfStop);
+    FForm.ModeChanged(nil);
     TPlanRanking(FForm).ApprovedUsage := True;
   finally
     Models.Free;
@@ -122,6 +124,34 @@ begin
   finally
     D.Free;
   end;
+end;
+
+procedure TAssociationRankingFormTests.AdaptivePlanResumesAtTheCurrentEffort;
+var F: TPlanRanking;
+begin
+  ConfigurePlan;
+  F := TPlanRanking(FForm);
+  F.FailurePolicy.ItemIndex := Ord(bfMedium);
+  F.ModeChanged(nil);
+  AdaptiveFixture := True;
+  FailAt := 5;
+  FailureKind := cfLimit;
+  F.BtnStart.Click;
+  RunUntilStopped;
+  AssertTrue(F.Paused);
+  AssertEquals(18, F.MaxRequests);
+  AssertEquals('none/0 none/1 none/2 low/2 medium/2 ', EffortLog);
+  AssertTrue(F.BtnDetails.Enabled);
+  F.BtnPause.Click;
+  RunUntilStopped;
+  AssertTrue(F.IsResume);
+  AssertEquals(10, F.MaxRequests);
+  AssertEquals(15, Calls);
+  AssertTrue(Pos('medium/2 medium/2 medium/0 ', EffortLog) > 0);
+  AssertEquals('Medium', F.Approved.Cells[6,1]);
+  AssertEquals('4345', F.Approved.Cells[4,1]);
+  AssertEquals(0, Pos('US$', F.LblStatus.Caption));
+  AssertTrue(F.BtnUse.Enabled);
 end;
 
 procedure TAssociationRankingFormTests.QuotaPausesSecondModelAndResumesOnlyPendingCases;
@@ -265,7 +295,8 @@ begin
   FForm.BtnClear.Click;
   FForm.Filter.Text := 'fixture-incomplete';
   FForm.BtnSelect.Click;
-  FForm.ChkConfirm.Checked := True;
+  FForm.FailurePolicy.ItemIndex := Ord(bfRetry);
+  FForm.ModeChanged(nil);
   FForm.BtnStart.Click;
   RunUntilStopped;
   AssertEquals(2,Calls);

@@ -45,6 +45,8 @@ type
     procedure ReentrantReleaseIsRefusedUntilPumpReturns;
     procedure ResolvedConnectionStaysFrozenAfterProcessingStarts;
     procedure CompletionWorkerPreservesPairsThroughRetryAndReview;
+    procedure MixedBatchUsesEffortOfEachAssociationPrompt;
+    procedure APIResumeUsesEffortOfNewConnection;
     procedure PlanStopsAtHTTPQuotaAndResumesInOrder;
     procedure PlanStopsAtStreamQuotaAndResumesInOrder;
     procedure ManualPlanPauseCompletesCurrentAndHoldsNext;
@@ -76,7 +78,8 @@ type
     PlanTest, Streaming: Boolean;
     InterruptAt, FailureCount, InvalidReplyAt: Integer;
     FailureKind: TChatGPTFailureKind;
-    Requests: array[1..64] of string;
+    Requests, Efforts: array[1..64] of string;
+    Fast: array[1..64] of Boolean;
     constructor Create;
     destructor Destroy; override;
   end;
@@ -99,6 +102,7 @@ type
     function CreateLLMClient(const Provider, Model, ApiKey: string): TBaseLLMClient; override;
   public
     constructor Create(Control: TTestControl; Parallel: Integer = 1);
+    constructor CreateResolved(Control: TTestControl; const Connection: TAIResolvedConnection);
     destructor Destroy; override;
   end;
 
@@ -163,7 +167,8 @@ end;
 
 constructor TFakeClient.Create(Control: TTestControl);
 begin
-  inherited Create('model', 'test-key');
+  inherited Create(Control.CapturedModel, Control.CapturedApiKey);
+  FProvider := Control.CapturedProvider;
   FControl := Control;
 end;
 
@@ -198,6 +203,8 @@ var
   Call: Integer;
 begin
   Call := InterlockedIncrement(FControl.Calls);
+  FControl.Efforts[Call] := ReasoningEffort;
+  FControl.Fast[Call] := PreferFastResponse;
   if FControl.PlanTest then FControl.Requests[Call] := Messages[0].Content;
   if Length(Messages) > 1 then FControl.LastVerseMessage := Messages[1].Content;
   if Call = FControl.BlockRequest then
@@ -235,6 +242,12 @@ end;
 constructor TTestManager.Create(Control: TTestControl; Parallel: Integer);
 begin
   inherited Create('model', 'test-key', Parallel, False);
+  FControl := Control;
+end;
+
+constructor TTestManager.CreateResolved(Control: TTestControl; const Connection: TAIResolvedConnection);
+begin
+  inherited Create(Connection, 1);
   FControl := Control;
 end;
 
@@ -946,6 +959,75 @@ begin
     Form.Free;
     Items.Free;
   end;
+end;
+
+function LocalAssociationConnection: TAIResolvedConnection;
+begin
+  Result := Default(TAIResolvedConnection);
+  Result.Model := 'model';
+  Result.Definition.DisplayName := 'Local fixture';
+  Result.Definition.BaseURL := 'http://127.0.0.1:1/v1';
+  Result.Definition := CustomProviderDefinition(Result.Definition);
+  Result.Provider := Result.Definition.Id;
+  Result.ApiKey := 'test-key';
+  Result.AssociationEfforts[False] := 'low';
+  Result.AssociationEfforts[True] := 'medium';
+end;
+
+procedure TAIProcessingManagerTests.MixedBatchUsesEffortOfEachAssociationPrompt;
+var
+  Control: TTestControl;
+  Items: TAIBatchWorkItemList;
+  Data: TVerseData;
+begin
+  Control := TTestControl(FControl);
+  Control.Reply := '{"data":[[[2],[2]]]}';
+  FreeAndNil(FManager);
+  FManager := TTestManager.CreateResolved(Control, LocalAssociationConnection);
+  Items := TAIBatchWorkItemList.Create;
+  try
+    Data := Default(TVerseData);
+    Data.ReferenceID := '1,1,1';
+    Data.OriginalText := 'word word';
+    Data.TranslatedText := 'palavra palavra';
+    Data.Associations := '<par a="0" b="0">';
+    Items.AddItem(TAIBatchWorkItem.Create(1, Data));
+    Data.ReferenceID := '1,1,2';
+    Data.Associations := '';
+    Items.AddItem(TAIBatchWorkItem.Create(1, Data));
+    AssertEquals(0, FilterAssociationItems(Items, abmComplete));
+    FManager.StartBatch(CreateCompletionAssociationFlow(CreateAIFlowContext(nil)), Items);
+    WaitStopped;
+    AssertEquals(2, FManager.CompletedJobs);
+    AssertTrue(Control.Fast[1] and Control.Fast[2]);
+    AssertEquals('medium', Control.Efforts[1]);
+    AssertEquals('low', Control.Efforts[2]);
+    StartJobs(1); // Unrelated flow using the same connection
+    WaitStopped;
+    AssertEquals(3, AtomicValue(Control.Calls));
+    AssertFalse(Control.Fast[3]);
+    AssertEquals('', Control.Efforts[3]);
+  finally
+    Items.Free;
+  end;
+end;
+
+procedure TAIProcessingManagerTests.APIResumeUsesEffortOfNewConnection;
+var
+  Control: TTestControl;
+begin
+  Control := TTestControl(FControl);
+  Control.FailureKind := cfLimit;
+  Control.Reply := '{"data":[[[1],[1]]]}';
+  FFlow := TAIAssociationFlow.Create;
+  StartPlan(1, 1);
+  FManager.OnJobCompleted := nil;
+  WaitPaused;
+  AssertEquals('', Control.Efforts[1]);
+  AssertEquals(1, FManager.ResumeWithAPI(LocalAssociationConnection));
+  WaitStopped;
+  AssertEquals(1, FManager.CompletedJobs);
+  AssertEquals('low', Control.Efforts[2]);
 end;
 
 procedure TAIProcessingManagerTests.CancelledFormKeepsTimerAndBlocksCloseUntilStopped;

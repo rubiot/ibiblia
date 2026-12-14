@@ -351,6 +351,8 @@ end;
 procedure TAIWorkerThread.Execute;
 var
   job: TAIJob;
+  association: IAIAssociationRequest;
+  completion: Boolean;
   msgs: TLLMMessageArray;
   resp: TLLMResponse;
   retryDelay: Int64;
@@ -419,6 +421,13 @@ begin
           if FManager.CancellationRequested then
             Continue;
           FClient.PreferFastResponse := job.Flow.Name = 'association';
+          FClient.ReasoningEffort := '';
+          if FClient.PreferFastResponse then
+          begin
+            completion := Supports(job.Flow, IAIAssociationRequest, association) and
+              association.UsesCompletionPrompt(job.Verse);
+            FClient.ReasoningEffort := FManager.FConnection.AssociationEfforts[completion];
+          end;
           CheckAIConnectionSession(FManager.FConnection);
           job.Requested := True;
           try

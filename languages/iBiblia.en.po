@@ -10571,13 +10571,92 @@ msgctxt "formassociationranking.srcomplete"
 msgid "Complete missing associations"
 msgstr "Complete missing associations"
 
-#: formassociationranking.srconfirm
-msgid "Recheck a failed basic case"
-msgstr "Recheck a failed basic case"
+#: formassociationranking.srfailure
+msgctxt "formassociationranking.srfailure"
+msgid "If a basic case fails"
+msgstr "If a basic case fails"
 
-#: formassociationranking.srretryhint
-msgid "Repeat only the first failed basic case. A pass on retry marks the model unstable and excludes it from the ranking."
-msgstr "Repeat only the first failed basic case. A pass on retry marks the model unstable and excludes it from the ranking."
+#: formassociationranking.srstopmodel
+msgctxt "formassociationranking.srstopmodel"
+msgid "Stop testing this mode"
+msgstr "Stop testing this mode"
+
+#: formassociationranking.srretrysame
+msgctxt "formassociationranking.srretrysame"
+msgid "Retry once at the same effort"
+msgstr "Retry once at the same effort"
+
+#: formassociationranking.sruptomedium
+msgctxt "formassociationranking.sruptomedium"
+msgid "Increase effort up to medium"
+msgstr "Increase effort up to medium"
+
+#: formassociationranking.sruptomax
+msgctxt "formassociationranking.sruptomax"
+msgid "Increase effort up to maximum"
+msgstr "Increase effort up to maximum"
+
+#: formassociationranking.sradaptivehint
+msgctxt "formassociationranking.sradaptivehint"
+msgid "Only supported levels are tried. All basic cases must pass at the same effort. Higher effort can increase cost and response time."
+msgstr "Only supported levels are tried. All basic cases must pass at the same effort. Higher effort can increase cost and response time."
+
+#: formassociationranking.sreffortminimal
+msgctxt "formassociationranking.sreffortminimal"
+msgid "Minimal"
+msgstr "Minimal"
+
+#: formassociationranking.sreffortlow
+msgctxt "formassociationranking.sreffortlow"
+msgid "Low"
+msgstr "Low"
+
+#: formassociationranking.sreffortmedium
+msgctxt "formassociationranking.sreffortmedium"
+msgid "Medium"
+msgstr "Medium"
+
+#: formassociationranking.srefforthigh
+msgctxt "formassociationranking.srefforthigh"
+msgid "High"
+msgstr "High"
+
+#: formassociationranking.sreffortxhigh
+msgctxt "formassociationranking.sreffortxhigh"
+msgid "Very high"
+msgstr "Very high"
+
+#: formassociationranking.sreffortmax
+msgctxt "formassociationranking.sreffortmax"
+msgid "Maximum"
+msgstr "Maximum"
+
+#: formassociationranking.sreffortauto
+msgctxt "formassociationranking.sreffortauto"
+msgid "Dynamic"
+msgstr "Dynamic"
+
+#: formassociationranking.srattempts
+#, object-pascal-format
+msgctxt "formassociationranking.srattempts"
+msgid "%d attempts. The ranking uses only the approved effort. View details to compare attempts."
+msgstr "%d attempts. The ranking uses only the approved effort. View details to compare attempts."
+
+#: formassociationranking.srfailedat
+#, object-pascal-format
+msgctxt "formassociationranking.srfailedat"
+msgid "Failed through %s"
+msgstr "Failed through %s"
+
+#: formassociationranking.srrecheck
+msgctxt "formassociationranking.srrecheck"
+msgid "Try the same case again. A pass on retry marks the model unstable and excludes it from the ranking."
+msgstr "Try the same case again. A pass on retry marks the model unstable and excludes it from the ranking."
+
+#: llmclient.sinvalidreasoningeffort
+msgctxt "llmclient.sinvalidreasoningeffort"
+msgid "The selected reasoning effort is not available for this model."
+msgstr "The selected reasoning effort is not available for this model."
 
 #: formassociationranking.srranking
 msgid "Ranking by mode"
@@ -10675,12 +10754,12 @@ msgstr "Close"
 
 #: formassociationranking.srbudget
 #, object-pascal-format
-msgid "Up to %d calls · Projected cost without early exits %s · Charges may apply."
-msgstr "Up to %d calls · Projected cost without early exits %s · Charges may apply."
+msgid "Up to %d calls · Reference cost %s · Higher effort may cost more."
+msgstr "Up to %d calls · Reference cost %s · Higher effort may cost more."
 
 #: formassociationranking.srforecast
-msgid "Estimate for 450 input and 50 output tokens per call, without cache. Uses Models.dev and local prices when available. Actual charges may vary."
-msgstr "Estimate for 450 input and 50 output tokens per call, without cache. Uses Models.dev and local prices when available. Actual charges may vary."
+msgid "Based on 450 input and 50 output tokens per call, without cache, at the maximum call count. Reasoning can add tokens. This estimate is not a spending limit."
+msgstr "Based on 450 input and 50 output tokens per call, without cache, at the maximum call count. Reasoning can add tokens. This estimate is not a spending limit."
 
 #: formassociationranking.srmodelsdevrefresh
 msgid "Refresh Models.dev"
@@ -10735,8 +10814,8 @@ msgstr "%s · %s · Case %d/%d · %d calls · %s"
 
 #: formassociationranking.srend
 #, object-pascal-format
-msgid "%s · %d calls · Estimated cost %s"
-msgstr "%s · %d calls · Estimated cost %s"
+msgid "%s · %d calls · Estimated total cost %s"
+msgstr "%s · %d calls · Estimated total cost %s"
 
 #: formassociationranking.srdone
 msgid "Comparison complete"
@@ -10774,8 +10853,8 @@ msgid "Basic and scored cases"
 msgstr "Basic and scored cases"
 
 #: formassociationranking.srnote
-msgid "A failed basic case eliminates the model only in this mode. Open the details to inspect each response."
-msgstr "A failed basic case eliminates the model only in this mode. Open the details to inspect each response."
+msgid "A failed basic case disqualifies only the tested effort and mode. Open the details to inspect each response."
+msgstr "A failed basic case disqualifies only the tested effort and mode. Open the details to inspect each response."
 
 #: formassociationranking.srreview
 msgid "Compare the synthetic cases before starting. A good score does not guarantee the same quality on your project."

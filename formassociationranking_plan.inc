@@ -41,8 +41,10 @@ begin
       for I := FIndex to High(FQueue) do
       begin
         Item := FQueue[I];
-        Remaining := Length(Item.Entries) - Item.Calls;
-        Lines.Add(Format(SRPlanRetry,[Item.Model,ViewMode.Items[Ord(Item.Complete)],Remaining]));
+        if Policy = bfRetry then Remaining := Length(Item.Entries) - Item.Calls
+        else Remaining := Item.MaxCalls - Item.Calls;
+        Lines.Add(Format(SRPlanRetry,[Item.Model + ' · ' + EffortText(Item.Effort),
+          ViewMode.Items[Ord(Item.Complete)],Remaining]));
         Inc(N,Remaining);
       end;
     end
@@ -52,7 +54,7 @@ begin
         begin
           if Mode and not ChkComplete.Checked then Continue;
           if not Mode and not ChkNew.Checked then Continue;
-          Remaining := Length(FPlan[Mode]);
+          Remaining := PlannedCalls(FConnection.Provider,FChecked[I],Policy,FPlan[Mode]);
           Lines.Add(Format(SRPlanCases,[FChecked[I],ViewMode.Items[Ord(Mode)],Remaining]));
           Inc(N,Remaining);
         end;
@@ -97,7 +99,7 @@ begin
   ViewMode.ItemIndex := Ord(Item.Complete);
   FSelected := Item;
   SetRunning(False);
-  LblStatus.Caption := Format(SRPlanPaused,[Item.Model,ViewMode.Text,
+  LblStatus.Caption := Format(SRPlanPaused,[Item.Model + ' · ' + EffortText(Item.Effort),ViewMode.Text,
     Item.Calls+1,Length(Item.Entries),FCalls]);
   LblStatus.Hint := LblStatus.Caption;
   LblEstimate.Caption := SRPlanContinue;

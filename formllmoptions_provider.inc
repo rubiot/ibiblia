@@ -268,17 +268,20 @@ begin
   else Draft := FProjectSettings;
   AProvider := ''; AModel := ''; Key := ''; Binding := '';
   I := ActiveFlowIndex;
+  Scope := acsCommon;
+  if I >= 0 then
+    if FFlowTabs[I].FlowId = 'association' then Scope := acsAssociation else Scope := acsTranslation;
   if (I >= 0) and FFlowTabs[I].chkUseOverride.Checked then
   begin
     AProvider := ProviderId(FFlowTabs[I].CbProvider);
     AModel := Trim(ModelID(FFlowTabs[I].CbModel));
     Key := Trim(FFlowTabs[I].EditApiKey.Text);
-    if FFlowTabs[I].FlowId = 'association' then Scope := acsAssociation else Scope := acsTranslation;
     if not UsesChatGPTPlan(FlowProviderId(I)) and (Key = '') and (FKeyErrors[Scope] <> '') then
       raise EAICredentialError.Create(FKeyErrors[Scope]);
     Binding := FFlowKeyBindings[Scope];
   end;
-  Result := ResolveDraftAIConnection(Draft, FGlobalSettings, AProvider, AModel, Key, Binding, RequireModel);
+  Result := ResolveDraftAIConnection(Draft, FGlobalSettings, AProvider, AModel,
+    Key, Binding, RequireModel, Scope);
 end;
 
 function TFrmLLMOptions.RankingConnection(Models: TStrings): TAIResolvedConnection;
@@ -318,26 +321,33 @@ begin
 end;
 
 procedure TFrmLLMOptions.ApplyRankedModel(const Connection: TAIResolvedConnection;
-  const ChosenModel: string; const PlanClient: string);
+  const ChosenModel: string; const PlanClient: string; const ChosenEffort: string;
+  ChosenComplete: Boolean);
 var
   I: Integer;
+  Source: TAISettingSource;
 begin
-  if (ChosenModel = '') or (ChosenModel = Connection.Model) then Exit;
+  if (ChosenModel = '') or ((ChosenModel = Connection.Model) and (ChosenEffort = '')) then Exit;
+  I := ActiveFlowIndex;
+  if (I >= 0) and (FFlowTabs[I].FlowId <> 'association') then Exit;
+  if (ChosenEffort <> '') and not SupportsAssociationEffort(Connection.Provider, ChosenModel, ChosenEffort) then
+    raise EAICredentialError.Create(rsSettingsError);
   if UsesChatGPTPlan(Connection.Provider) then
   begin
     if not UsesChatGPTPlan(CurrentProvider) or (FContextPage <> pcFlows.ActivePage) or
        Assigned(FPlanTask) then raise EAICredentialError.Create(rsSettingsError);
     // A paused comparison may have renewed this same account's registration.
-    if (PlanClient = '') or (PlanClient <> ChatGPTSessionClient) then
-      CheckAIConnectionSession(Connection);
+    if PlanClient = '' then CheckAIConnectionSession(Connection)
+    else if PlanClient <> ChatGPTSessionClient then
+      raise EAICredentialError.Create(rsSettingsError);
     RequireChatGPTModel(ChosenModel);
     FAutoPending := True;
   end;
-  I := ActiveFlowIndex;
   FLoadingSettings := True;
   try
     if I >= 0 then
     begin
+      Source := asoFlow;
       if not FFlowTabs[I].chkUseOverride.Checked then
       begin
         // An inactive override can still retain a credential for another endpoint.
@@ -354,6 +364,7 @@ begin
     end
     else if pcFlows.ActivePage = tsProject then
     begin
+      Source := asoProject;
       FProjectSettings.Inherit[aisProvider] := False;
       FProjectSettings.Inherit[aisModel] := False;
       FProjectSettings.Values[aisProvider] := Connection.Provider;
@@ -361,9 +372,12 @@ begin
     end
     else
     begin
+      Source := asoGlobal;
       cbGlobalModel.Text := ChosenModel;
       CaptureGlobalSettings;
     end;
+    StageRankedAssociationEffort(FProjectSettings, FGlobalSettings, Source,
+      Connection, ChosenModel, ChosenEffort, ChosenComplete);
     RefreshProjectSettings;
   finally
     FLoadingSettings := False;
@@ -388,7 +402,23 @@ end;
 procedure TFrmLLMOptions.ShowConnection;
 var C: TAIResolvedConnection; D: TAIProviderDefinition; I: Integer;
   ProviderSource, KeySource, ModelName: string;
+
+  procedure UpdateConnectionHint;
+  var Summary: string;
+  begin
+    // LCL interprets a vertical bar as the end of the pop-up hint.
+    Summary := StringReplace(lblConnection.Caption, '|', '·', [rfReplaceAll]);
+    if (C.AssociationEfforts[False] <> '') or (C.AssociationEfforts[True] <> '') then
+      Summary := Summary + LineEnding + LineEnding + SREffort;
+    if C.AssociationEfforts[False] <> '' then
+      Summary := Summary + LineEnding + SRNew + ' — ' + EffortText(C.AssociationEfforts[False]);
+    if C.AssociationEfforts[True] <> '' then
+      Summary := Summary + LineEnding + SRComplete + ' — ' + EffortText(C.AssociationEfforts[True]);
+    lblConnection.Hint := Summary;
+  end;
+
 begin
+  lblConnection.ShowHint := True;
   I := ActiveFlowIndex;
   if I >= 0 then btnTest.Caption := rsFlowTest
   else btnTest.Caption := rsConnectionTest;
@@ -419,7 +449,8 @@ begin
       else if not ChatGPTModelAvailable(C.Model) then
         lblConnection.Caption := Format(rsPlanSignedIn,[ChatGPTAccount]) + LineEnding + rsPlanChoose
       else lblConnection.Caption := Format(rsPlanSelected,[ChatGPTAccount,C.Model]);
-      lblConnection.Hint := lblConnection.Caption;
+      if not Assigned(FPlanTask) and ChatGPTModelAvailable(C.Model) then UpdateConnectionHint
+      else lblConnection.Hint := lblConnection.Caption;
       if FPlanReadError <> '' then lblCatalog.Caption := FPlanReadError
       else if cbPlanAccount.Visible then
       begin
@@ -446,15 +477,15 @@ begin
     ProviderSource := ScopeCaption(C.ProviderSource);
     lblConnection.Caption := Format(rsEffective, [C.Definition.DisplayName, ProviderSource,
       ModelName, ScopeCaption(C.ModelSource)]) + LineEnding + Format(rsEffectiveKey, [KeySource]);
+    UpdateConnectionHint;
   except
     on E: Exception do begin
       FTestTask := nil;
       btnTest.Enabled := False;
       lblConnection.Caption := ProviderName(CurrentProvider) + ' - ' + E.Message;
+      lblConnection.Hint := lblConnection.Caption;
     end;
   end;
-  lblConnection.Hint := lblConnection.Caption;
-  lblConnection.ShowHint := True;
 end;
 
 procedure TFrmLLMOptions.OpenPortal(Sender: TObject);

@@ -24,6 +24,7 @@ type
   end;
 
   TBenchmarkEntry = record
+    PlanIndex: Integer;
     Sample: TBenchmarkCase;
     Messages: TLLMMessageArray;
     Answer, Error: string;

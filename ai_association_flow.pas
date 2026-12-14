@@ -101,7 +101,7 @@ type
   end;
 
   { TAIAssociationFlow }
-  TAIAssociationFlow = class(TInterfacedObject, IAIVerseFlow)
+  TAIAssociationFlow = class(TInterfacedObject, IAIVerseFlow, IAIAssociationRequest)
   private
     FPrompt: string;
     FIncludeComments: Boolean;
@@ -111,6 +111,7 @@ type
     FModelOverride: string;
     FApiKeyOverride: string;
   protected
+    function UsesCompletionPrompt(Verse: TVerse): Boolean;
     function Name: string;
     function OutputFormat: TLLMOutputFormat;
     procedure PrepareRequest(Verse: TVerse; out Messages: array of TLLMMessage); overload;
@@ -868,6 +869,11 @@ begin
   Result := FProviderOverride;
 end;
 
+function TAIAssociationFlow.UsesCompletionPrompt(Verse: TVerse): Boolean;
+begin
+  Result := FUseIndices and FCompleteMissing and Assigned(Verse) and Verse.HasAssociations;
+end;
+
 procedure TAIAssociationFlow.PrepareRequest(Verse: TVerse; out Messages: array of TLLMMessage);
 const
   CompletionRules =
@@ -885,7 +891,7 @@ begin
     begin
       Messages[1].Content := 'Original: ' + IndexedVerseText(Verse) + LineEnding +
         'Translated: ' + IndexedVerseText(Verse.PairedVerse);
-      if FCompleteMissing and Verse.HasAssociations then
+      if UsesCompletionPrompt(Verse) then
       begin
         Messages[0].Content := FPrompt + LineEnding + LineEnding + CompletionRules;
         Messages[1].Content := Messages[1].Content + LineEnding +
@@ -923,7 +929,7 @@ begin
   begin
     AssocResult := TAssociationResult(Result);
     if (AssocResult.ParseError = '') and (AssocResult.PairCount = 0) and
-       Assigned(Verse) and not (FCompleteMissing and Verse.HasAssociations) then
+       Assigned(Verse) and not UsesCompletionPrompt(Verse) then
     begin
       if (Trim(Verse.Text) <> '') or
          (Assigned(Verse.PairedVerse) and

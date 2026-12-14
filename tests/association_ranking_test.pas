@@ -12,6 +12,7 @@ type
   private
     FForm: TFrmAssociationRanking;
     FReviewedAnswer, FReviewedPrompt: string;
+    FReviewedAttempts: Integer;
     procedure ReadSavedCase(Data: PtrInt);
     procedure RunUntilStopped;
     procedure ConfigureModels;
@@ -27,6 +28,9 @@ type
     procedure CatalogRefreshDetachesAndSkipsUnsupportedProviders;
     procedure CatalogRefreshWaitsForPausedComparison;
     procedure SeparateWinnersDetailsAndExplicitChoice;
+    procedure AdaptiveComparisonRetainsEarlierResultsByModeAndEffort;
+    procedure AdaptiveCancellationDoesNotStartTheNextEffort;
+    procedure AdaptivePlanResumesAtTheCurrentEffort;
     procedure RejectedAndInconclusiveNeverBecomeWinners;
     procedure CancelOnlyWaitsForOneRequest;
     procedure ReviewShowsFailedCaseWithoutNewRequests;
@@ -111,6 +115,8 @@ var
   FailAt: Integer;
   FailureKind: TChatGPTFailureKind;
   RequestLog: string;
+  EffortLog: string;
+  AdaptiveFixture: Boolean;
   TestHistory: string;
 
 function TOfflineRanking.HistoryDirectory: string;
@@ -181,12 +187,15 @@ begin
          (Messages[0].Content = Plan[Mode][I].Messages[0].Content) then
       begin
         RequestLog := RequestLog + Model + '/' + IntToStr(I) + ' ';
+        EffortLog := EffortLog + ReasoningEffort + '/' + IntToStr(I) + ' ';
         if Calls = FailAt then
         begin
           if FailureKind = cfSignIn then ClearChatGPTSession;
           raise EChatGPTRequestError.Create('secret-value',FailureKind);
         end;
         Data := Plan[Mode][I].Sample.ExpectedData;
+        if AdaptiveFixture and (Model = 'gpt-6.1-terra') and not Mode and (I = 2)
+          and ((ReasoningEffort = 'none') or (ReasoningEffort = 'low')) then Data := '[]';
         if (Model = 'fixture-incomplete') or ((Model = 'gpt-6-luna') and
            ((Mode and (I = 0)) or (not Mode and (I = 4)))) then Data := '[]';
         Result.Content := '{"data":' + Data + '}';
@@ -221,6 +230,9 @@ begin
     Models.Add('gpt-6.1-terra');
     FForm := TOfflineRanking.Create(nil);
     FForm.Configure(Connection, Models);
+    AssertEquals(Ord(bfMedium), FForm.FailurePolicy.ItemIndex);
+    FForm.FailurePolicy.ItemIndex := Ord(bfStop);
+    FForm.ModeChanged(nil);
   finally
     Models.Free;
   end;
@@ -237,6 +249,8 @@ begin
   FirstModel := '';
   FailAt := 0;
   RequestLog := '';
+  EffortLog := '';
+  AdaptiveFixture := False;
   Plan := BuildEvaluationPlan;
   ConfigureModels;
 end;
@@ -427,13 +441,96 @@ begin
   AssertEquals(mrOK,FForm.ModalResult);
 end;
 
+procedure TAssociationRankingFormTests.AdaptiveComparisonRetainsEarlierResultsByModeAndEffort;
+var Connection: TAIResolvedConnection; Models: TStringList;
+begin
+  AdaptiveFixture := True;
+  FForm.FailurePolicy.ItemIndex := Ord(bfMedium);
+  FForm.ModeChanged(nil);
+  AssertEquals(33, FForm.TotalProgress.Max);
+  FForm.BtnStart.Click;
+  RunUntilStopped;
+  AssertEquals(21, Calls);
+  AssertEquals(33, FForm.TotalProgress.Position);
+  AssertEquals(1, Pos('none/0 none/1 none/2 low/2 medium/2 medium/0 medium/1 medium/3 medium/4 ', EffortLog));
+  AssertTrue(Pos('medium/9 none/0 none/1 ', EffortLog) > 0);
+  AssertEquals(2, FForm.Approved.RowCount);
+  AssertEquals('', FForm.Other.Cells[0,1]);
+  AssertEquals('Medium', FForm.Approved.Cells[6,1]);
+  AssertEquals('4345', FForm.Approved.Cells[4,1]);
+  AssertEquals(FormatFloat('0.000000##', 0.005725), FForm.Approved.Cells[5,1]);
+  AssertTrue(Pos('3 attempts', FForm.LblReason.Caption) > 0);
+  AssertTrue(Pos('21 ', FForm.LblStatus.Caption) > 0);
+  AssertTrue(Pos(FormatFloat('0.000000##', 0.011905), FForm.LblStatus.Caption) > 0);
+  CaptureIfRequested('adaptativo');
+  Application.QueueAsyncCall(@ReadSavedCase, 0);
+  try
+    FForm.BtnDetails.Click;
+  finally
+    Application.RemoveAsyncCalls(Self);
+  end;
+  AssertEquals(3, FReviewedAttempts);
+  AssertTrue(Pos('{"data":[]}', FReviewedAnswer) > 0);
+  FForm.ViewMode.ItemIndex := 1;
+  FForm.ViewChanged(nil);
+  AssertEquals('Off', FForm.Approved.Cells[6,1]);
+  FForm.BtnUse.Click;
+  AssertTrue(FForm.ChosenComplete);
+  AssertEquals('none', FForm.ChosenEffort);
+  FreeAndNil(FForm);
+  Connection := Default(TAIResolvedConnection);
+  Connection.Provider := 'OpenAI';
+  Models := TStringList.Create;
+  try
+    Models.Add('gpt-6.1-terra');
+    FForm := TOfflineRanking.Create(nil);
+    FForm.Configure(Connection, Models, True);
+    AssertEquals(3, FForm.Other.RowCount);
+    AssertTrue(FForm.Other.Cells[4,1] <> FForm.Other.Cells[4,2]);
+    AssertEquals('Medium', FForm.Approved.Cells[7,1]);
+    AssertTrue(FForm.BtnUse.Enabled);
+    FForm.BtnUse.Click;
+    AssertFalse(FForm.ChosenComplete);
+    AssertEquals('medium', FForm.ChosenEffort);
+    AssertEquals(21, Calls);
+  finally
+    Models.Free;
+  end;
+end;
+
+procedure TAssociationRankingFormTests.AdaptiveCancellationDoesNotStartTheNextEffort;
+var Started: QWord;
+begin
+  AdaptiveFixture := True;
+  FForm.ChkComplete.Checked := False;
+  FForm.FailurePolicy.ItemIndex := Ord(bfMaximum);
+  FForm.ModeChanged(nil);
+  AssertEquals(30, FForm.TotalProgress.Max);
+  FForm.BtnStart.Click;
+  Started := GetTickCount64;
+  while FForm.Running and (FForm.TotalProgress.Position < 2) and
+    (GetTickCount64 - Started < 10000) do
+  begin
+    Sleep(2);
+    FForm.PollTimer(nil);
+  end;
+  AssertTrue(FForm.Running);
+  FForm.BtnStart.Click;
+  RunUntilStopped;
+  AssertEquals(3, Calls);
+  AssertEquals('none/0 none/1 none/2 ', EffortLog);
+  AssertFalse(FForm.BtnUse.Enabled);
+  AssertTrue(FForm.BtnDetails.Enabled);
+end;
+
 procedure TAssociationRankingFormTests.RejectedAndInconclusiveNeverBecomeWinners;
 begin
   FForm.BtnClear.Click;
   FForm.Filter.Text := 'fixture';
   FForm.BtnSelect.Click;
   FForm.ChkComplete.Checked := False;
-  FForm.ChkConfirm.Checked := True;
+  FForm.FailurePolicy.ItemIndex := Ord(bfRetry);
+  FForm.ModeChanged(nil);
   FForm.BtnStart.Click;
   RunUntilStopped;
   AssertEquals(3,Calls);
@@ -497,6 +594,12 @@ begin
        (fsModal in Screen.Forms[I].FormState) then
     begin
       Review := TFrmAssociationBenchmark(Screen.Forms[I]);
+      FReviewedAttempts := Review.AttemptList.Items.Count;
+      if Review.AttemptList.Visible then
+      begin
+        Review.AttemptList.ItemIndex := 0;
+        Review.AttemptChanged(nil);
+      end;
       FReviewedAnswer := Review.MemoRaw.Text;
       FReviewedPrompt := Review.MemoPrompt.Text;
       Review.ModalResult := mrCancel;
@@ -640,6 +743,10 @@ begin
   try
     SetDefaultLang('pt', LanguagesDir, 'iBiblia', False);
     ConfigureModels;
+    FForm.FailurePolicy.ItemIndex := Ord(bfMedium);
+    FForm.ModeChanged(nil);
+    AssertEquals('Aumentar até o nível médio', FForm.FailurePolicy.Text);
+    AdaptiveFixture := True;
     AssertEquals('Iniciar comparação',FForm.BtnStart.Caption);
     AssertEquals('Nota ↓',FForm.Approved.Cells[2,0]);
     AssertEquals('Associar do zero',FForm.ChkNew.Caption);
@@ -665,7 +772,7 @@ begin
       FForm := TOfflineRanking.Create(nil);
       FForm.Configure(Connection, Models, True);
       AssertEquals('Esforço', FForm.Approved.Cells[7,0]);
-      AssertEquals('Desligado', FForm.Approved.Cells[7,1]);
+      AssertEquals('Médio', FForm.Approved.Cells[7,1]);
       FForm.Show;
       Application.ProcessMessages;
       AssertTrue(FForm.BtnUse.Enabled);

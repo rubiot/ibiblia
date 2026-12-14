@@ -35,6 +35,7 @@ type
   TFrmAssociationBenchmark = class(TForm)
     LblModel, LblVersion, LblDescription, LblCalls: TLabel;
     ChkNew, ChkComplete: TCheckBox;
+    AttemptList: TComboBox;
     PanelStats: TPanel;
     LblJSON, LblFormat, LblPrecision, LblCoverage, LblRepeats: TLabel;
     LblJSONValue, LblFormatValue, LblPrecisionValue, LblCoverageValue,
@@ -49,6 +50,7 @@ type
     BtnStart, BtnClose: TButton;
     Poll: TTimer;
     procedure ModeChanged(Sender: TObject);
+    procedure AttemptChanged(Sender: TObject);
     procedure StartClick(Sender: TObject);
     procedure PollTimer(Sender: TObject);
     procedure FormCloseQuery(Sender: TObject; var CanClose: Boolean);
@@ -62,6 +64,10 @@ type
   private
     FConnection: TAIResolvedConnection;
     FEntries: TBenchmarkEntries;
+    FReviews: array of record
+      Entries: TBenchmarkEntries;
+      Summary: string;
+    end;
     FClient: TBaseLLMClient;
     FRequest: TBenchmarkRequest;
     FConfigured, FRunning, FStopping, FReadOnly: Boolean;
@@ -76,12 +82,14 @@ type
     procedure StopWithError(const MessageText: string);
     procedure UpdateSummary;
     procedure ShowCase(Index: Integer);
+    procedure ShowReview(const Entries: TBenchmarkEntries; const Summary: string);
   protected
     function CreateClient: TBaseLLMClient; virtual;
   public
     procedure Configure(const Connection: TAIResolvedConnection; ForReview: Boolean = False);
     procedure Review(const Connection: TAIResolvedConnection; const Entries: TBenchmarkEntries;
       const Mode, Summary: string);
+    procedure AddAttempt(const Entries: TBenchmarkEntries; const Summary: string);
     destructor Destroy; override;
     property Running: Boolean read FRunning;
   end;
@@ -385,13 +393,9 @@ end;
 
 procedure TFrmAssociationBenchmark.Review(const Connection: TAIResolvedConnection;
   const Entries: TBenchmarkEntries; const Mode, Summary: string);
-var
-  I, Selected: Integer;
-  Prefix, Value: string;
 begin
   Configure(Connection, True);
   BtnStart.Enabled := False;
-  FEntries := Copy(Entries);
   LblVersion.Caption := Mode;
   LblDescription.Caption := SReviewIntro;
   ChkNew.Visible := False;
@@ -399,6 +403,41 @@ begin
   LblCalls.Visible := False;
   BtnStart.Visible := False;
   Progress.Visible := False;
+  AttemptList.Visible := False;
+  AttemptList.Clear;
+  FReviews := nil;
+  AddAttempt(Entries, Summary);
+end;
+
+procedure TFrmAssociationBenchmark.AddAttempt(const Entries: TBenchmarkEntries;
+  const Summary: string);
+var N: Integer;
+begin
+  N := Length(FReviews);
+  SetLength(FReviews, N+1);
+  FReviews[N].Entries := Entries;
+  FReviews[N].Summary := Summary;
+  AttemptList.Items.Add(Summary);
+  AttemptList.Visible := N > 0;
+  AttemptList.ItemIndex := N;
+  AttemptChanged(nil);
+end;
+
+procedure TFrmAssociationBenchmark.AttemptChanged(Sender: TObject);
+var N: Integer;
+begin
+  N := AttemptList.ItemIndex;
+  if (N < 0) or (N > High(FReviews)) then Exit;
+  ShowReview(FReviews[N].Entries, FReviews[N].Summary);
+end;
+
+procedure TFrmAssociationBenchmark.ShowReview(const Entries: TBenchmarkEntries;
+  const Summary: string);
+var
+  I, Selected: Integer;
+  Prefix, Value: string;
+begin
+  FEntries := Entries;
   LblStatus.Caption := Summary;
   LblStatus.Hint := Summary;
   LblStatus.ShowHint := True;

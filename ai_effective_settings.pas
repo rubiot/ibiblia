@@ -15,6 +15,7 @@ type
     ApiKey: string;
     InheritApiKey, ApiKeyConfigured: Boolean;
     ApiKeyError, ApiKeyProvider: string;
+    ProjectAssociationEfforts, FlowAssociationEfforts: string;
   end;
 
   TAICommonSettings = record
@@ -30,12 +31,16 @@ type
     OverridesChatGPTPlan: Boolean;
     ChatGPTVersion: Int64;
     ProviderSource, ModelSource, CredentialSource: TAISettingSource;
+    AssociationEfforts: array[Boolean] of string;
   end;
 
 procedure CheckAIConnectionSession(const Connection: TAIResolvedConnection);
 function ReadProjectAISettings(Config: TProjectConfig): TAIProjectAISettings;
 procedure StageProjectAISettings(Config: TProjectConfig;
   const Draft: TAIProjectAISettings);
+procedure StageRankedAssociationEffort(var Draft: TAIProjectAISettings;
+  Global: TAIGlobalSettings; Source: TAISettingSource;
+  const Connection: TAIResolvedConnection; const Model, Effort: string; Complete: Boolean);
 procedure ValidateAISettingValues(const Values: TAISettingValues);
 function ResolveCommonAISettings(const Draft: TAIProjectAISettings;
   Global: TAIGlobalSettings): TAICommonSettings; overload;
@@ -43,7 +48,7 @@ function ResolveCommonAISettings(Config: TProjectConfig;
   Global: TAIGlobalSettings = nil): TAICommonSettings; overload;
 function ResolveDraftAIConnection(const Draft: TAIProjectAISettings; Global: TAIGlobalSettings;
   const FlowProvider, FlowModel, FlowKey, FlowKeyProvider: string;
-  RequireModel: Boolean = True): TAIResolvedConnection;
+  RequireModel: Boolean = True; Scope: TAICredentialScope = acsCommon): TAIResolvedConnection;
 function ConnectionForModel(const Connection: TAIResolvedConnection;
   const Model: string): TAIResolvedConnection;
 function ResolveAIConnection(const Draft: TAIProjectAISettings;
@@ -57,7 +62,11 @@ procedure MigrateLegacyAISettings(Config: TProjectConfig);
 
 implementation
 
-uses Classes, ai_flow_config, ai_association_flow, llmclient, ai_chatgpt_session;
+uses Classes, ai_flow_config, ai_association_flow, llmclient, ai_chatgpt_session, sha1;
+
+const
+  ProjectAssociationEffortsKey = 'ai.common.association_efforts';
+  FlowAssociationEffortsKey = 'ai.flow.association.efforts';
 
 resourcestring
   SAIConfigurationMissing = 'Configure the AI model and API key in LLM Options before processing.';
@@ -132,6 +141,8 @@ begin
   Result.Inherit[aisProvider] := Result.Inherit[aisModel];
   Result.InheritApiKey := True;
   if not Assigned(Config) then Exit;
+  Result.ProjectAssociationEfforts := Config.ReadString(ProjectAssociationEffortsKey);
+  Result.FlowAssociationEfforts := Config.ReadString(FlowAssociationEffortsKey);
   Result.ApiKeyConfigured := Config.AICredentials.HasConfiguredCredential(acsCommon);
   Flag := Config.ReadString(AI_KEY_INHERIT_CONFIG);
   if Flag = '' then Result.InheritApiKey := not Result.ApiKeyConfigured
@@ -257,12 +268,96 @@ begin
   Result := Connection;
   Result.Model := Trim(Model);
   if Result.Model = '' then raise EAICredentialError.Create(SAIConfigurationMissing);
+  if Result.Model <> Connection.Model then
+  begin
+    Result.AssociationEfforts[False] := '';
+    Result.AssociationEfforts[True] := '';
+  end;
   ResolveModelOptions(Result);
+end;
+
+function EffortPreferenceId(const Connection: TAIResolvedConnection;
+  const Model: string): string;
+var Identity, Account: string;
+begin
+  if Model = '' then Exit('');
+  Identity := 'association' + #0 + Connection.Provider + #0 + Model;
+  if UsesChatGPTPlan(Connection.Provider) then
+  begin
+    Account := ChatGPTSessionClient;
+    if Account = '' then Exit('');
+    Identity := Identity + #0 + Account;
+  end;
+  Result := SHA1Print(SHA1String(Identity));
+end;
+
+function EffortKey(const Id: string; Complete: Boolean): string;
+begin
+  if Complete then Result := 'complete.' + Id else Result := 'new.' + Id;
+end;
+
+procedure StageRankedAssociationEffort(var Draft: TAIProjectAISettings;
+  Global: TAIGlobalSettings; Source: TAISettingSource;
+  const Connection: TAIResolvedConnection; const Model, Effort: string; Complete: Boolean);
+var Key: string; Choices: TStringList;
+begin
+  if (Effort = '') or not SupportsAssociationEffort(Connection.Provider, Model, Effort) then Exit;
+  Key := EffortPreferenceId(Connection, Model);
+  if Key = '' then Exit;
+  Key := EffortKey(Key, Complete);
+  if Source = asoGlobal then
+  begin
+    Global.StageAssociationEffort(Key, Effort);
+    Exit;
+  end;
+  Choices := TStringList.Create;
+  try
+    if Source = asoFlow then Choices.CommaText := Draft.FlowAssociationEfforts
+    else Choices.CommaText := Draft.ProjectAssociationEfforts;
+    Choices.Values[Key] := Effort;
+    if Source = asoFlow then Draft.FlowAssociationEfforts := Choices.CommaText
+    else Draft.ProjectAssociationEfforts := Choices.CommaText;
+  finally
+    Choices.Free;
+  end;
+end;
+
+procedure ResolveAssociationEfforts(var Connection: TAIResolvedConnection;
+  const Draft: TAIProjectAISettings; Global: TAIGlobalSettings; Scope: TAICredentialScope);
+var Id, Key, Effort: string; Complete: Boolean; Choices: TStringList;
+  function Lookup(const Encoded: string): string;
+  begin
+    if Encoded = '' then Exit('');
+    Choices.CommaText := Encoded;
+    Result := Choices.Values[Key];
+  end;
+begin
+  if Scope = acsTranslation then Exit;
+  Id := EffortPreferenceId(Connection, Connection.Model);
+  if Id = '' then Exit;
+  Choices := TStringList.Create;
+  try
+    // Each modality inherits independently, only for the same provider and model.
+    for Complete := False to True do
+    begin
+      Key := EffortKey(Id, Complete);
+      Effort := '';
+      if (Scope = acsAssociation) and (Connection.ModelSource = asoFlow) then
+        Effort := Lookup(Draft.FlowAssociationEfforts);
+      if (Effort = '') and not Draft.Inherit[aisModel] then
+        Effort := Lookup(Draft.ProjectAssociationEfforts);
+      if Effort = '' then Effort := Global.ReadAssociationEffort(Key);
+      if (Effort <> '') and SupportsAssociationEffort(Connection.Provider, Connection.Model, Effort) then
+        Connection.AssociationEfforts[Complete] := Effort;
+    end;
+  finally
+    Choices.Free;
+  end;
 end;
 
 function ResolveDraftAIConnection(const Draft: TAIProjectAISettings; Global: TAIGlobalSettings;
   const FlowProvider, FlowModel, FlowKey, FlowKeyProvider: string;
-  RequireModel: Boolean): TAIResolvedConnection;
+  RequireModel: Boolean; Scope: TAICredentialScope): TAIResolvedConnection;
 var Common: TAICommonSettings;
 begin
   if not Assigned(Global) then
@@ -270,7 +365,7 @@ begin
     Global := TAIGlobalSettings.Create;
     try
       Exit(ResolveDraftAIConnection(Draft, Global, FlowProvider, FlowModel,
-        FlowKey, FlowKeyProvider, RequireModel));
+        FlowKey, FlowKeyProvider, RequireModel, Scope));
     finally
       Global.Free;
     end;
@@ -313,6 +408,7 @@ begin
     Result.CredentialSource := asoGlobal;
     Result.ChatGPTVersion := ChatGPTSessionVersion;
     if RequireModel then RequireChatGPTModel(Result.Model);
+    ResolveAssociationEfforts(Result, Draft, Global, Scope);
     Exit;
   end;
   if FlowKey <> '' then
@@ -342,6 +438,7 @@ begin
     Result.CredentialSource := asoGlobal;
   end;
   if Result.Definition.IsBuiltin and (Result.ApiKey = '') then raise EAICredentialError.Create(SAIConfigurationMissing);
+  ResolveAssociationEfforts(Result, Draft, Global, Scope);
 end;
 
 function ResolveAIConnection(const Draft: TAIProjectAISettings;
@@ -373,8 +470,8 @@ begin
     end;
     if Assigned(Flow) then
       Result := ResolveDraftAIConnection(Draft, Global, Flow.ProviderOverride,
-        Flow.ModelOverride, Flow.ApiKeyOverride, KeyProvider)
-    else Result := ResolveDraftAIConnection(Draft, Global, '', '', '', '');
+        Flow.ModelOverride, Flow.ApiKeyOverride, KeyProvider, True, Scope)
+    else Result := ResolveDraftAIConnection(Draft, Global, '', '', '', '', True, Scope);
   finally
     if OwnGlobal then Global.Free;
   end;
@@ -404,6 +501,12 @@ begin
     if Draft.Inherit[Setting] then Values[Setting] := '';
   ValidateAISettingValues(Values);
   BindProjectAICredentials(Config);
+  if (Draft.ProjectAssociationEfforts <> '') and
+    (Config.ReadString(ProjectAssociationEffortsKey) <> Draft.ProjectAssociationEfforts) then
+    Config.WriteString(ProjectAssociationEffortsKey, Draft.ProjectAssociationEfforts);
+  if (Draft.FlowAssociationEfforts <> '') and
+    (Config.ReadString(FlowAssociationEffortsKey) <> Draft.FlowAssociationEfforts) then
+    Config.WriteString(FlowAssociationEffortsKey, Draft.FlowAssociationEfforts);
   for Setting in TAICommonSetting do
   begin
     if Setting = aisProvider then

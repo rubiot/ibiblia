@@ -26,6 +26,7 @@ type
     procedure OpeningAndCancellingChangesHaveNoPersistentEffects;
     procedure SafeAssociationPreferenceRequiresExplicitOptOut;
     procedure SafeAssociationPreferenceMergesWithOtherSettings;
+    procedure AssociationEffortsMergeSeparateDraftsOnlyWhenSaved;
     procedure RoundTripStoresOnlyMetadataAndSeparatesProviders;
     procedure ReplacingAKeyPreservesReferencesUsedByExistingCopies;
     procedure StoreWriteFailurePreservesSavedSettingsAndCanRetry;
@@ -198,6 +199,36 @@ begin
   AssertTrue(FSettings.SkipSafeAssociationConfirmation);
   AssertFalse(FSettings.HasChanges);
   AssertEquals(0,TGlobalFaultStore(FStoreObject).WriteCalls);
+end;
+
+procedure TAIGlobalSettingsTests.AssociationEffortsMergeSeparateDraftsOnlyWhenSaved;
+var Other: TAIGlobalSettings;
+begin
+  FSettings.StageAssociationEffort('new.test', 'low');
+  AssertTrue('First choice marks the draft as changed', FSettings.HasChanges);
+  AssertEquals('low', FSettings.ReadAssociationEffort('new.test'));
+  AssertFalse('A draft has no file yet', FileExists(FFileName));
+  Other := TAIGlobalSettings.Create(FFileName, FStore);
+  try
+    AssertEquals('', Other.ReadAssociationEffort('new.test'));
+    Other.StageAssociationEffort('complete.test', 'medium');
+    Other.Save;
+    FSettings.Save;
+    AssertFalse('Saving clears pending choices', FSettings.HasChanges);
+    AssertEquals('medium', FSettings.ReadAssociationEffort('complete.test'));
+  finally
+    Other.Free;
+  end;
+  Other := TAIGlobalSettings.Create(FFileName, FStore);
+  try
+    AssertEquals('low', Other.ReadAssociationEffort('new.test'));
+    AssertEquals('medium', Other.ReadAssociationEffort('complete.test'));
+    Other.StageAssociationEffort('new.test', 'high');
+    Other.StageAssociationEffort('new.test', 'low');
+    AssertFalse('Restoring the saved choice clears pending edits', Other.HasChanges);
+  finally
+    Other.Free;
+  end;
 end;
 
 procedure TAIGlobalSettingsTests.SafeAssociationPreferenceMergesWithOtherSettings;

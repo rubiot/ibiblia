@@ -18,6 +18,7 @@ type
     FSourcePanel, FDestinationPanel: TScrollBox;
     FStatusCombo: TComboBox;
     FProject: TProject;
+    FOriginalTokenizer: Integer;
     FPreviewText: string;
     procedure ReadAndClosePrompt(Data: PtrInt);
     function InstructionsMemo(Tab: TTabSheet): TMemo;
@@ -56,6 +57,8 @@ type
     procedure RankingUsesCatalogWithoutAnInitialModelAndAddsManualIds;
     procedure RankingReusesTheValidatedConnectionUntilOptionsClose;
     procedure RankedModelChangesOnlyTheCurrentDraft;
+    procedure RankedEffortForTheSameModelRequiresOK;
+    procedure RankedEffortStaysInTheSelectedProjectAndFlow;
     procedure RankedModelCannotReactivateAnOldFlowKey;
     procedure CancelDiscardsGlobalDraftWithoutCreatingFile;
     procedure RestoreAssociationConfirmationsRequiresOK;
@@ -78,7 +81,7 @@ uses
   ai_global_settings, ai_settings_types, ai_effective_settings, ai_association_flow,
   ai_translation_flow, ai_flows, ai_flow_config, llmclient, verse_render_buffer,
   ai_providers, form_ai_provider, DateUtils, ai_chatgpt_session, ai_chatgpt_login,
-  ai_chatgpt_accounts;
+  ai_chatgpt_accounts, FormAssociationRanking, ONTTokenizer;
 
 type
   TRankingOptionsAccess = class(TFrmLLMOptions);
@@ -238,6 +241,7 @@ end;
 procedure TLLMOptionsFormTests.SetUp;
 begin
   inherited SetUp;
+  FOriginalTokenizer := TTokenizerFactory.PreferredVersion;
   Forms.Application.Initialize;
   FTempDir := IncludeTrailingPathDelimiter(GetTempDir(False)) +
     Format('ibiblia_llm_form_%x_%x', [PtrUInt(Self), GetTickCount64]);
@@ -256,6 +260,8 @@ begin
     FProject.CloseProject(False);
     FreeAndNil(FProject);
   end;
+  // Opening the temporary project changes the tokenizer for subsequently created verses.
+  TTokenizerFactory.PreferredVersion := FOriginalTokenizer;
   FreeAndNil(FHost);
   FStore := nil;
   if FindFirst(TempPath('*'), faAnyFile, Search) = 0 then
@@ -1091,6 +1097,98 @@ begin
   AssertEquals(SyntheticScopedKey, C.ApiKey);
   AssertEquals('gpt-6-luna', FForm.cbModel.Text);
   AssertFalse(FProject.Modificado);
+end;
+
+procedure TLLMOptionsFormTests.RankedEffortForTheSameModelRequiresOK;
+const Model = 'gpt-6-luna';
+var Options: TRankingOptionsAccess; C: TAIResolvedConnection; Previous: string;
+begin
+  FForm.cbGlobalModel.Text := Model;
+  FForm.leGlobalKey.Text := SyntheticGlobalKey;
+  FForm.btnOKClick(FForm.btnOK);
+  Previous := ReadFileText(FSettingsFile);
+  CreateOptionsForm;
+  Options := TRankingOptionsAccess(FForm);
+  Options.ApplyRankedModel(FForm.DraftConnection, Model, '', 'low', False);
+  C := FForm.DraftConnection;
+  AssertEquals('low', C.AssociationEfforts[False]);
+  AssertEquals('', C.AssociationEfforts[True]);
+  AssertTrue(FForm.lblConnection.ShowHint);
+  AssertTrue(Pos(SRNew, FForm.lblConnection.Hint) > 0);
+  AssertTrue(Pos(EffortText('low'), FForm.lblConnection.Hint) > 0);
+  AssertEquals(0, Pos(SRComplete, FForm.lblConnection.Hint));
+  AssertEquals(0, Pos('|', FForm.lblConnection.Hint));
+  FForm.btnCancel.Click;
+  AssertEquals(Previous, ReadFileText(FSettingsFile));
+  CreateOptionsForm;
+  Options := TRankingOptionsAccess(FForm);
+  C := FForm.DraftConnection;
+  AssertEquals('', C.AssociationEfforts[False]);
+  Options.ApplyRankedModel(C, Model, '', 'none', False);
+  Options.ApplyRankedModel(C, Model, '', 'medium', True);
+  AssertEquals(Previous, ReadFileText(FSettingsFile));
+  FForm.btnOKClick(FForm.btnOK);
+  AssertEquals(Integer(mrOK), Integer(FForm.ModalResult));
+  CreateOptionsForm;
+  C := FForm.DraftConnection;
+  AssertEquals(Model, C.Model);
+  AssertEquals('none', C.AssociationEfforts[False]);
+  AssertEquals('medium', C.AssociationEfforts[True]);
+  AssertTrue(Pos(SRComplete, FForm.lblConnection.Hint) > 0);
+  AssertTrue(Pos(EffortText('medium'), FForm.lblConnection.Hint) > 0);
+  AssertEquals(0, Pos(SyntheticGlobalKey, FForm.lblConnection.Hint));
+  AssertEquals(0, Pos(SyntheticGlobalKey, ReadFileText(FSettingsFile)));
+end;
+
+procedure TLLMOptionsFormTests.RankedEffortStaysInTheSelectedProjectAndFlow;
+const Model = 'gpt-6-luna';
+var Options: TRankingOptionsAccess; C: TAIResolvedConnection;
+  procedure PickEfforts;
+  begin
+    FForm.SetProject(FProject, FSettingsFile, FStore);
+    Options.ApplyRankedModel(FForm.DraftConnection, Model, '', 'low', False);
+    FForm.pcFlows.ActivePage := FForm.tsAssociation;
+    FForm.pcFlows.OnChange(FForm.pcFlows);
+    Options.ApplyRankedModel(FForm.DraftConnection, Model, '', 'medium', True);
+    C := FForm.DraftConnection;
+    AssertEquals('low', C.AssociationEfforts[False]);
+    AssertEquals('medium', C.AssociationEfforts[True]);
+  end;
+begin
+  SeedGlobalSettings;
+  CreateTemporaryProject;
+  Options := TRankingOptionsAccess(FForm);
+  PickEfforts;
+  FForm.btnCancel.Click;
+  AssertFalse(FProject.Modificado);
+  FForm.SetProject(FProject, FSettingsFile, FStore);
+  C := FForm.DraftConnection;
+  AssertEquals('gpt-4o-mini', C.Model);
+  AssertEquals('', C.AssociationEfforts[False]);
+  PickEfforts;
+  FForm.btnOKClick(FForm.btnOK);
+  AssertEquals(Integer(mrOK), Integer(FForm.ModalResult));
+  FForm.SetProject(FProject, FSettingsFile, FStore);
+  C := FForm.DraftConnection;
+  AssertEquals('low', C.AssociationEfforts[False]);
+  AssertEquals('', C.AssociationEfforts[True]);
+  FForm.pcFlows.ActivePage := FForm.tsAssociation;
+  FForm.pcFlows.OnChange(FForm.pcFlows);
+  C := FForm.DraftConnection;
+  AssertEquals('low', C.AssociationEfforts[False]);
+  AssertEquals('medium', C.AssociationEfforts[True]);
+  FForm.pcFlows.ActivePage := FForm.tsTranslation;
+  FForm.pcFlows.OnChange(FForm.pcFlows);
+  C := FForm.DraftConnection;
+  AssertEquals('', C.AssociationEfforts[False]);
+  AssertEquals('', C.AssociationEfforts[True]);
+  AssertEquals(0, Pos(SRNew, FForm.lblConnection.Hint));
+  AssertEquals(0, Pos(SRComplete, FForm.lblConnection.Hint));
+  FForm.SetProject(nil, FSettingsFile, FStore);
+  FForm.cbGlobalModel.Text := Model;
+  C := FForm.DraftConnection;
+  AssertEquals('', C.AssociationEfforts[False]);
+  AssertEquals('', C.AssociationEfforts[True]);
 end;
 
 procedure TLLMOptionsFormTests.RankedModelCannotReactivateAnOldFlowKey;

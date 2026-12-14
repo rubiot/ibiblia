@@ -19,6 +19,7 @@ type
     FStore: IAICredentialStore;
     FValues, FOriginalValues: TAISettingValues;
     FSkipSafeAssociationConfirmation, FOriginalSkipSafeAssociationConfirmation: Boolean;
+    FAssociationEfforts, FPendingEfforts: TStringList;
     FProviders: array of TProviderState;
     function FindProvider(const Provider: string): Integer;
     function ProviderIndex(const Provider: string): Integer;
@@ -26,12 +27,15 @@ type
   public
     constructor Create(const AFileName: string = '';
       const AStore: IAICredentialStore = nil);
+    destructor Destroy; override;
     procedure ListProviders(List: TStrings);
     function TryGetProvider(const Id: string; out Definition: TAIProviderDefinition): Boolean;
     function PutProvider(const Definition: TAIProviderDefinition): string;
     procedure RemoveProvider(const Id: string);
     function ReadValue(Setting: TAICommonSetting): string;
     procedure SetValue(Setting: TAICommonSetting; const Value: string);
+    function ReadAssociationEffort(const Id: string): string;
+    procedure StageAssociationEffort(const Id, Effort: string);
     function HasCredential(const Provider: string): Boolean;
     function ResolveCredential(const Provider: string): string;
     function TryResolveCredential(const Provider: string; out Secret,
@@ -53,6 +57,7 @@ const
   ProviderSection = 'provider.';
   OptionsSection = 'options';
   CredentialsSection = 'credentials';
+  AssociationEffortsSection = 'association_efforts';
   SkipSafeAssociationKey = 'skip_safe_association_confirmation';
 
 resourcestring
@@ -149,7 +154,16 @@ begin
   else FFileName := ExpandFileName(AFileName);
   FStore := AStore;
   if not Assigned(FStore) then FStore := CreateAICredentialStore;
+  FAssociationEfforts := TStringList.Create;
+  FPendingEfforts := TStringList.Create;
   Load;
+end;
+
+destructor TAIGlobalSettings.Destroy;
+begin
+  FPendingEfforts.Free;
+  FAssociationEfforts.Free;
+  inherited Destroy;
 end;
 
 procedure TAIGlobalSettings.Load;
@@ -167,6 +181,7 @@ begin
         FValues[Setting] := Ini.ReadString(OptionsSection,
           AISettingConfigKey(Setting), '');
       FOriginalValues := FValues;
+      Ini.ReadSectionValues(AssociationEffortsSection, FAssociationEfforts);
       FSkipSafeAssociationConfirmation := Ini.ReadBool(OptionsSection, SkipSafeAssociationKey, False);
       FOriginalSkipSafeAssociationConfirmation := FSkipSafeAssociationConfirmation;
       Sections := TStringList.Create;
@@ -214,6 +229,24 @@ procedure TAIGlobalSettings.SetValue(Setting: TAICommonSetting;
   const Value: string);
 begin
   FValues[Setting] := Trim(Value);
+end;
+
+function TAIGlobalSettings.ReadAssociationEffort(const Id: string): string;
+begin
+  Result := FPendingEfforts.Values[Id];
+  if Result = '' then Result := FAssociationEfforts.Values[Id];
+end;
+
+procedure TAIGlobalSettings.StageAssociationEffort(const Id, Effort: string);
+var Pending: Integer;
+begin
+  if (Id = '') or (Effort = '') then Exit;
+  if FAssociationEfforts.Values[Id] = Effort then
+  begin
+    Pending := FPendingEfforts.IndexOfName(Id);
+    if Pending >= 0 then FPendingEfforts.Delete(Pending);
+  end
+  else FPendingEfforts.Values[Id] := Effort;
 end;
 
 function TAIGlobalSettings.HasCredential(const Provider: string): Boolean;
@@ -280,6 +313,7 @@ function TAIGlobalSettings.HasChanges: Boolean;
 var Setting: TAICommonSetting; I: Integer;
 begin
   Result := True;
+  if FPendingEfforts.Count > 0 then Exit;
   if FSkipSafeAssociationConfirmation <> FOriginalSkipSafeAssociationConfirmation then Exit;
   for Setting in TAICommonSetting do
     if FValues[Setting] <> FOriginalValues[Setting] then Exit;
@@ -322,10 +356,12 @@ var
   References: array of string;
   Sect, Id: string;
   SavedValues: TAISettingValues;
+  SavedEfforts: TStringList;
   SavedSkipSafeAssociationConfirmation: Boolean;
 begin
   if not HasChanges then Exit;
   TemporaryFile := '';
+  SavedEfforts := TStringList.Create;
   try
     try
       { Prepare every credential before publishing any configuration. Existing
@@ -372,6 +408,10 @@ begin
         if FSkipSafeAssociationConfirmation <> FOriginalSkipSafeAssociationConfirmation then
           Ini.WriteBool(OptionsSection, SkipSafeAssociationKey, FSkipSafeAssociationConfirmation);
         SavedSkipSafeAssociationConfirmation := Ini.ReadBool(OptionsSection, SkipSafeAssociationKey, False);
+        for I := 0 to FPendingEfforts.Count - 1 do
+          Ini.WriteString(AssociationEffortsSection, FPendingEfforts.Names[I],
+            FPendingEfforts.ValueFromIndex[I]);
+        Ini.ReadSectionValues(AssociationEffortsSection, SavedEfforts);
         for I := 0 to High(FProviders) do
         begin
           Id := FProviders[I].Definition.Id;
@@ -412,6 +452,8 @@ begin
       TemporaryFile := '';
       FValues := SavedValues;
       FOriginalValues := FValues;
+      FAssociationEfforts.Assign(SavedEfforts);
+      FPendingEfforts.Clear;
       FSkipSafeAssociationConfirmation := SavedSkipSafeAssociationConfirmation;
       FOriginalSkipSafeAssociationConfirmation := FSkipSafeAssociationConfirmation;
       for I := 0 to High(FProviders) do
@@ -427,6 +469,7 @@ begin
       raise EAICredentialError.Create(SGlobalSaveFailed);
     end;
   finally
+    SavedEfforts.Free;
     if TemporaryFile <> '' then SysUtils.DeleteFile(TemporaryFile);
   end;
 end;

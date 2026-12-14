@@ -22,6 +22,11 @@ type
     procedure FastResponseDisablesThinkingForDeepSeekFlash;
     procedure CatalogCapabilitiesHonorLocalSettingsAndProvider;
     procedure CatalogEffortUsesOnlySupportedControls;
+    procedure AssociationEffortsFollowTheProviderAndCatalog;
+    procedure OpenAIEffortOverridesFastResponseUntilReset;
+    procedure ChatGPTEffortPreservesPlanRequest;
+    procedure DeepSeekEffortRequiresThinkingAndRejectsUnsupportedValues;
+    procedure GeminiEffortUsesLevelOrBudget;
     procedure GeminiPreservesRolesAndReadsVisibleParts;
     procedure CustomRoutesKeepTheirConfiguredProtocolAndHost;
     procedure IncompleteRefusedOrEmptyOutputCannotBeApplied;
@@ -340,6 +345,9 @@ begin
     AssertEquals('none', FastResponseEffort('OpenAI', 'gpt-6-luna'));
     AssertEquals('none', FastResponseEffort('OpenAI', 'gpt-6.1-terra'));
     AssertEquals('disabled', FastResponseEffort('DeepSeek', 'deepseek-flash'));
+    AssertFalse(SupportsAssociationEffort('OpenAI', 'gpt-6-luna', 'medium'));
+    AssertFalse(SupportsAssociationEffort(ChatGPTProviderId, 'gpt-6-luna', 'none'));
+    AssertTrue(SupportsAssociationEffort('OpenAI', 'gpt-6-luna', 'none'));
   finally
     SetModelsDevTestPaths('', '');
   end;
@@ -382,6 +390,147 @@ begin
   end;
 end;
 
+procedure TAIGenerationTransportTests.AssociationEffortsFollowTheProviderAndCatalog;
+  procedure CheckLevels(const Provider, Model: string; const Expected: array of string);
+  var Actual: TReasoningEfforts; I: Integer;
+  begin
+    Actual := AssociationEfforts(Provider, Model);
+    AssertEquals(Model, Length(Expected), Length(Actual));
+    for I := 0 to High(Expected) do AssertEquals(Model, Expected[I], Actual[I]);
+    AssertTrue(SupportsAssociationEffort(Provider, Model, 'default'));
+  end;
+begin
+  CheckLevels('OpenAI', 'gpt-6-luna', ['none','low','medium','high','xhigh','max']);
+  CheckLevels(ChatGPTProviderId, 'gpt-6.1-terra', ['none','low','medium','high','xhigh','max']);
+  CheckLevels('OpenAI', 'gpt-6-astra', ['low','medium','high','xhigh','max']);
+  CheckLevels('DeepSeek', 'deepseek-flash', ['disabled','low','high','max']);
+  CheckLevels('Google', 'gemini-3.6-flash', ['minimal','low','medium','high']);
+  CheckLevels('Google', 'gemini-3.8-flash', ['low','medium','high']);
+  CheckLevels('Google', 'gemini-2.5-flash-lite', ['disabled','auto']);
+  CheckLevels('Google', 'gemini-2.5-pro', ['default']);
+  CheckLevels('OpenAI', 'gpt-6-luna-alias', ['default']);
+  CheckLevels('custom-fixture', 'gpt-6-luna', ['default']);
+  AssertFalse(SupportsAssociationEffort('OpenAI', 'gpt-6-astra', 'none'));
+  AssertFalse(SupportsAssociationEffort('DeepSeek', 'deepseek-flash', 'medium'));
+end;
+
+procedure TAIGenerationTransportTests.OpenAIEffortOverridesFastResponseUntilReset;
+var Client: TFixtureClient; Responses: Boolean;
+begin
+  for Responses := False to True do
+  begin
+    Client := MakeClient('OpenAI', Responses, True, 'gpt-6-luna');
+    try
+      if Responses then Client.Reply := RESPONSES_REPLY else Client.Reply := CHAT_REPLY;
+      Client.PreferFastResponse := True;
+      Client.ReasoningEffort := 'high';
+      Client.Generate(Input, lofJSON);
+      if Responses then
+      begin
+        AssertEquals('high', Client.Request.Objects['reasoning'].Get('effort', ''));
+        AssertNull(Client.Request.Find('reasoning_effort'));
+      end
+      else
+      begin
+        AssertEquals('high', Client.Request.Get('reasoning_effort', ''));
+        AssertNull(Client.Request.Find('reasoning'));
+      end;
+      AssertNull(Client.Request.Find('service_tier'));
+      Client.ReasoningEffort := 'default';
+      Client.Generate(Input, lofJSON);
+      AssertNull(Client.Request.Find('reasoning_effort'));
+      AssertNull(Client.Request.Find('reasoning'));
+      Client.ReasoningEffort := '';
+      Client.Generate(Input, lofJSON);
+      if Responses then AssertEquals('none', Client.Request.Objects['reasoning'].Get('effort', ''))
+      else AssertEquals('none', Client.Request.Get('reasoning_effort', ''));
+    finally Client.Free end;
+  end;
+end;
+
+procedure TAIGenerationTransportTests.ChatGPTEffortPreservesPlanRequest;
+var Client: TFixtureClient;
+begin
+  Client := MakeClient(ChatGPTProviderId, True, False, 'gpt-6.1-terra');
+  try
+    Client.Reply := 'ok';
+    Client.ReasoningEffort := 'high';
+    Client.Generate(Input, lofJSON);
+    AssertEquals('high', Client.Request.Objects['reasoning'].Get('effort', ''));
+    AssertNull(Client.Request.Find('service_tier'));
+    AssertTrue(Client.Request.Get('stream', False));
+    AssertFalse(Client.Request.Get('store', True));
+    Client.ReasoningEffort := 'none';
+    Client.Generate(Input, lofJSON);
+    AssertEquals('none', Client.Request.Objects['reasoning'].Get('effort', ''));
+    Client.ReasoningEffort := '';
+    Client.PreferFastResponse := True;
+    Client.Generate(Input, lofJSON);
+    AssertNull(Client.Request.Find('reasoning'));
+  finally Client.Free end;
+end;
+
+procedure TAIGenerationTransportTests.DeepSeekEffortRequiresThinkingAndRejectsUnsupportedValues;
+var Client: TFixtureClient;
+begin
+  Client := MakeClient('DeepSeek', False, True, 'deepseek-flash');
+  try
+    Client.Reply := CHAT_REPLY;
+    Client.ReasoningEffort := 'medium';
+    try
+      Client.Generate(Input, lofJSON);
+      Fail('An unsupported effort must not silently use another level.');
+    except on E: EArgumentException do AssertTrue(E.Message <> '') end;
+    AssertNull(Client.Request);
+    Client.PreferFastResponse := True;
+    Client.ReasoningEffort := 'max';
+    Client.Generate(Input, lofJSON);
+    AssertEquals('enabled', Client.Request.Objects['thinking'].Get('type', ''));
+    AssertEquals('max', Client.Request.Get('reasoning_effort', ''));
+    AssertNull(Client.Request.Find('service_tier'));
+    Client.ReasoningEffort := 'disabled';
+    Client.Generate(Input, lofJSON);
+    AssertEquals('disabled', Client.Request.Objects['thinking'].Get('type', ''));
+    AssertNull(Client.Request.Find('reasoning_effort'));
+  finally Client.Free end;
+end;
+
+procedure TAIGenerationTransportTests.GeminiEffortUsesLevelOrBudget;
+const Reply = '{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}';
+var Client: TFixtureClient; Config, Thinking: TJSONObject;
+begin
+  Client := MakeClient('Google', False, True, 'gemini-3.6-flash');
+  try
+    Client.Reply := Reply;
+    Client.ReasoningEffort := 'high';
+    Client.Generate(Input, lofJSON);
+    Config := Client.Request.Objects['generationConfig'];
+    AssertEquals('application/json', Config.Get('responseMimeType', ''));
+    Thinking := Config.Objects['thinkingConfig'];
+    AssertEquals('high', Thinking.Get('thinkingLevel', ''));
+    AssertNull(Thinking.Find('thinkingBudget'));
+    Client.ReasoningEffort := 'default';
+    Client.Generate(Input, lofText);
+    AssertNull(Client.Request.Find('generationConfig'));
+  finally Client.Free end;
+  Client := MakeClient('Google', False, False, 'gemini-2.5-flash-lite');
+  try
+    Client.Reply := Reply;
+    Client.ReasoningEffort := 'disabled';
+    Client.Generate(Input, lofJSON);
+    Config := Client.Request.Objects['generationConfig'];
+    AssertNull(Config.Find('responseMimeType'));
+    Thinking := Config.Objects['thinkingConfig'];
+    AssertEquals(0, Thinking.Get('thinkingBudget', 42));
+    AssertNull(Thinking.Find('thinkingLevel'));
+    Client.ReasoningEffort := 'auto';
+    Client.Generate(Input, lofJSON);
+    Thinking := Client.Request.Objects['generationConfig'].Objects['thinkingConfig'];
+    AssertEquals(-1, Thinking.Get('thinkingBudget', 42));
+    AssertNull(Thinking.Find('thinkingLevel'));
+  finally Client.Free end;
+end;
+
 procedure TAIGenerationTransportTests.GeminiPreservesRolesAndReadsVisibleParts;
 var Client: TFixtureClient; R: TLLMResponse;
 begin
@@ -411,10 +560,15 @@ begin
     Def := Default(TAIProviderDefinition);
     Def.Id := 'custom-fixture'; Def.BaseURL := 'http://127.0.0.1:9977/fixture/v1/';
     Def.Protocol := Protocol;
-    Client := TFixtureClient.CreateForProvider(Def,'not-an-openai-id','',False,True,200);
+    Client := TFixtureClient.CreateForProvider(Def,'gpt-6-luna','',False,True,200);
     try
       if Protocol = appOpenAIChat then Client.Reply := CHAT_REPLY else Client.Reply := RESPONSES_REPLY;
+      Client.PreferFastResponse := True;
+      Client.ReasoningEffort := 'high';
       Client.Generate(Input,lofText);
+      AssertNull(Client.Request.Find('reasoning'));
+      AssertNull(Client.Request.Find('reasoning_effort'));
+      AssertNull(Client.Request.Find('thinking'));
       if Protocol = appOpenAIChat then AssertEquals('http://127.0.0.1:9977/fixture/v1/chat/completions',Client.URL)
       else AssertEquals('http://127.0.0.1:9977/fixture/v1/responses',Client.URL);
       AssertEquals(Def.Id,Client.Provider);

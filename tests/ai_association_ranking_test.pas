@@ -19,6 +19,9 @@ type
   published
     procedure QualificationPrecedesScoringInBothModes;
     procedure OpeningOnlyNeedsCaseDescriptions;
+    procedure EscalationResetsAllBasicsAndStopsAtMedium;
+    procedure MaximumUsesSupportedLevelsAndStopsAtFirstPass;
+    procedure TechnicalErrorsAndScoringNeverIncreaseEffort;
     procedure FailureEliminatesOnlyTheAffectedMode;
     procedure RetryPassIsUnstableAndCountsBothAttempts;
     procedure RetryFailureStopsAtTheSecondAttempt;
@@ -113,6 +116,94 @@ begin
       AssertEquals(2, Length(FPlan[Mode][I].Messages));
       AssertFalse(FPlan[Mode][I].Retry or FPlan[Mode][I].Scored);
     end;
+  end;
+end;
+
+procedure TAIAssociationRankingTests.EscalationResetsAllBasicsAndStopsAtMedium;
+var Item: TModelEvaluation;
+begin
+  Item := TModelEvaluation.CreateComparison('OpenAI','gpt-6-luna',False,bfMedium,FPlan[False]);
+  try
+    AssertEquals(18, Item.MaxCalls);
+    AssertEquals('none', Item.Effort);
+    Submit(Item);
+    Submit(Item);
+    Submit(Item, '[]');
+    AssertTrue(AdvanceEffort(Item,FPlan[False]));
+    AssertEquals(14, Item.MaxCalls);
+    AssertEquals('low', Item.Effort);
+    AssertEquals(2, Item.Entries[0].PlanIndex);
+    AssertEquals(0, Item.Entries[1].PlanIndex);
+    AssertEquals(0, Item.Calls);
+    AssertEquals(3, Item.Previous.Calls);
+    Submit(Item);
+    Submit(Item, '[]');
+    AssertTrue(AdvanceEffort(Item,FPlan[False]));
+    AssertEquals('medium', Item.Effort);
+    AssertEquals(0, Item.Entries[0].PlanIndex);
+    AssertEquals(10, Item.MaxCalls);
+    AssertEquals(0, Length(Item.Entries[0].Answer));
+    Submit(Item, '[]');
+    AssertFalse(AdvanceEffort(Item,FPlan[False]));
+    AssertEquals(Ord(esRejected), Ord(Item.State));
+    AssertEquals(2, Item.Previous.Calls);
+    AssertEquals('none', Item.Previous.Previous.Effort);
+    AssertEquals(0, FPlan[False][0].PlanIndex);
+  finally
+    Item.Free;
+  end;
+end;
+
+procedure TAIAssociationRankingTests.MaximumUsesSupportedLevelsAndStopsAtFirstPass;
+const Levels: array[0..2] of string = ('disabled','low','high');
+var Item: TModelEvaluation; Level: string;
+begin
+  AssertEquals(10, PlannedCalls(FixtureProvider,'gpt-6-luna',bfMaximum,FPlan[False]));
+  AssertEquals(14, PlannedCalls('DeepSeek','deepseek-flash',bfMedium,FPlan[False]));
+  AssertEquals(18, PlannedCalls('Google','gemini-3.6-flash',bfMedium,FPlan[False]));
+  AssertEquals(14, PlannedCalls('Google','gemini-3.8-flash',bfMedium,FPlan[False]));
+  AssertEquals(10, PlannedCalls('Google','gemini-2.5-flash-lite',bfMedium,FPlan[False]));
+  AssertEquals(14, PlannedCalls('Google','gemini-2.5-flash-lite',bfMaximum,FPlan[False]));
+  Item := TModelEvaluation.CreateComparison('DeepSeek','deepseek-flash',True,bfMaximum,FPlan[True]);
+  try
+    AssertEquals(19, Item.MaxCalls);
+    for Level in Levels do
+    begin
+      AssertEquals(Level, Item.Effort);
+      Submit(Item, '[]');
+      AssertTrue(AdvanceEffort(Item,FPlan[True]));
+    end;
+    AssertEquals('max',Item.Effort);
+    Finish(Item);
+    AssertEquals(7,Item.Calls);
+    AssertEquals(840,Item.Tokens);
+    AssertEquals(7 * ChargePerCall,Item.CostUSD,0.0000001);
+    AssertEquals(100.0,Item.Points,0.001);
+    AssertFalse(AdvanceEffort(Item,FPlan[True]));
+  finally
+    Item.Free;
+  end;
+end;
+
+procedure TAIAssociationRankingTests.TechnicalErrorsAndScoringNeverIncreaseEffort;
+var Item: TModelEvaluation;
+begin
+  Item := TModelEvaluation.CreateComparison('OpenAI','gpt-6-luna',False,bfMaximum,FPlan[False]);
+  try
+    Submit(Item, '', 'timeout');
+    AssertEquals(Ord(esInconclusive), Ord(Item.State));
+    AssertFalse(AdvanceEffort(Item,FPlan[False]));
+  finally
+    Item.Free;
+  end;
+  Item := TModelEvaluation.CreateComparison('OpenAI','gpt-6-luna',False,bfMedium,FPlan[False]);
+  try
+    Finish(Item, 6);
+    AssertEquals(10, Item.Calls);
+    AssertEquals('none', Item.Effort);
+    AssertFalse(AdvanceEffort(Item,FPlan[False]));
+  finally
+    Item.Free;
   end;
 end;
 
@@ -506,6 +597,11 @@ begin
     CheckOrder(rmTokens, True, A, B, C);
     CheckOrder(rmCost, False, A, B, C);
     CheckOrder(rmCost, True, B, A, C);
+    A.Effort := 'none';
+    B.Effort := 'medium';
+    C.Effort := 'high';
+    CheckOrder(rmEffort, False, A, B, C);
+    CheckOrder(rmEffort, True, C, B, A);
     B.CostUSD := A.CostUSD;
     CheckOrder(rmCost, False, B, A, C);
   finally

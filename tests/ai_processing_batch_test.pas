@@ -50,7 +50,7 @@ implementation
 
 uses
   Verse, llmclient, ai_settings_types, ai_global_settings,
-  FormAssociationBatch, LCLTranslator, Controls, Graphics, ui_style;
+  FormAssociationBatch, LCLTranslator, Controls, Graphics, ui_style, ONTTokenizer;
 
 const
   FirstPair = '<par a="0" b="0">';
@@ -1178,6 +1178,7 @@ var
   Host: TForm;
   SourcePane, DestinationPane: TScrollBox;
   ProjectInstance: TProject;
+  OriginalTokenizer: Integer;
   Original, Accepted: TAIProcessingBatch;
 
   function Destination(Row: Integer): string;
@@ -1201,6 +1202,7 @@ begin
   FileName := IncludeTrailingPathDelimiter(GetTempDir(False)) +
     'ibiblia-ai-batch-' + GUIDToString(FixtureId) + '.bib';
   FirstDestination := Destination(1);
+  OriginalTokenizer := TTokenizerFactory.PreferredVersion;
   Host := nil;
   ProjectInstance := nil;
   Original := nil;
@@ -1275,6 +1277,7 @@ begin
     Accepted.Free;
     Original.Free;
     ProjectInstance.Free;
+    TTokenizerFactory.PreferredVersion := OriginalTokenizer;
     Host.Free;
     DeleteFile(FileName);
   end;

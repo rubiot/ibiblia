@@ -13,6 +13,7 @@ const
   CurrentPromptVersion = 1;
 
 type
+  TBasicFailurePolicy = (bfStop, bfRetry, bfMedium, bfMaximum);
   TEvaluationState = (esPending, esRunning, esApproved, esRejected,
     esUnstable, esInconclusive, esStopped);
   TRankMetric = (rmModel, rmPoints, rmTime, rmTokens, rmCost, rmDate, rmEffort);
@@ -26,6 +27,9 @@ type
     FConfirmFailure: Boolean;
     FPoints, FMedian: Double;
     FScored, FMedianCalls: Integer;
+    FLevels: TReasoningEfforts;
+    FPrevious: TModelEvaluation;
+    FMaxCalls: Integer;
     procedure RecordUsage(const Usage: TLLMUsage; Elapsed: QWord);
   public
     Model, Reason, Effort: string;
@@ -41,6 +45,9 @@ type
     TokensKnown, CostKnown: Boolean;
     constructor Create(const ProviderID, ModelID: string; ForCompletion, ConfirmFailure: Boolean;
       const Plan: TBenchmarkEntries);
+    constructor CreateComparison(const ProviderID, ModelID: string; ForCompletion: Boolean;
+      Policy: TBasicFailurePolicy; const Plan: TBenchmarkEntries);
+    destructor Destroy; override;
     constructor CreateSaved(const ProviderID, ModelID: string; ForCompletion: Boolean;
       const SavedEntries: TBenchmarkEntries; SavedState: TEvaluationState;
       SavedPoints: Double; SavedInterruptions: Integer);
@@ -55,12 +62,17 @@ type
     function Points: Double;
     function StatusText: string;
     property Provider: string read FProvider;
+    property Previous: TModelEvaluation read FPrevious;
+    property MaxCalls: Integer read FMaxCalls;
     property CanResume: Boolean read FCanResume;
     property Interruptions: Integer read FInterruptions;
   end;
   TEvaluations = array of TModelEvaluation;
 
 function BuildEvaluationPlan(IncludeMessages: Boolean = True): TEvaluationPlan;
+function PlannedCalls(const Provider, Model: string; Policy: TBasicFailurePolicy;
+  const Plan: TBenchmarkEntries): Integer;
+function AdvanceEffort(var Item: TModelEvaluation; const Plan: TBenchmarkEntries): Boolean;
 procedure PrepareEvaluationMessages(var Entries: TBenchmarkEntries);
 function ProjectedCallCost(const Provider, Model: string; out USD: Double): Boolean;
 procedure SortApproved(var Items: TEvaluations; Metric: TRankMetric; Descending: Boolean);
@@ -69,6 +81,21 @@ implementation
 
 uses
   Math, ai_model_pricing, ai_benchmark_qualification, ai_providers;
+
+function EffortOrder(const Effort: string): Integer;
+begin
+  case Effort of
+    'none', 'disabled': Result := 0;
+    'minimal': Result := 1;
+    'low': Result := 2;
+    'medium': Result := 3;
+    'high': Result := 4;
+    'xhigh': Result := 5;
+    'max': Result := 6;
+    'auto': Result := 7;
+    else Result := 8;
+  end;
+end;
 
 resourcestring
   SWaiting = 'Waiting';
@@ -99,6 +126,7 @@ var
   begin
     N := Length(Result[Mode]);
     SetLength(Result[Mode], N+1);
+    Result[Mode][N].PlanIndex := N;
     Result[Mode][N].Qualifier := Basic;
     Result[Mode][N].Sample := Value;
   end;
@@ -144,8 +172,89 @@ begin
   Complete := ForCompletion;
   FConfirmFailure := ConfirmFailure;
   Entries := Copy(Plan);
+  FMaxCalls := Length(Plan);
   TokensKnown := True;
   CostKnown := not FChatGPTPlan;
+end;
+
+function ComparisonLevels(const Provider, Model: string; Policy: TBasicFailurePolicy): TReasoningEfforts;
+var Level: string;
+begin
+  Result := nil;
+  if Policy in [bfStop, bfRetry] then
+  begin
+    SetLength(Result, 1);
+    Result[0] := FastResponseEffort(Provider, Model);
+    Exit;
+  end;
+  for Level in AssociationEfforts(Provider, Model) do
+  begin
+    if (Policy = bfMedium) and (EffortOrder(Level) > EffortOrder('medium')) then Continue;
+    Insert(Level, Result, Length(Result));
+  end;
+  if Length(Result) = 0 then
+  begin
+    SetLength(Result, 1);
+    Result[0] := 'default';
+  end;
+end;
+
+function CallLimit(const Plan: TBenchmarkEntries; Levels: Integer): Integer;
+var I: Integer;
+begin
+  // Qualification can be attempted at each level. Scoring runs at most once.
+  Result := Length(Plan);
+  for I := 0 to High(Plan) do
+    if Plan[I].Qualifier then Inc(Result, Levels-1);
+end;
+
+function PlannedCalls(const Provider, Model: string; Policy: TBasicFailurePolicy;
+  const Plan: TBenchmarkEntries): Integer;
+begin
+  Result := CallLimit(Plan, Length(ComparisonLevels(Provider, Model, Policy)));
+end;
+
+constructor TModelEvaluation.CreateComparison(const ProviderID, ModelID: string;
+  ForCompletion: Boolean; Policy: TBasicFailurePolicy; const Plan: TBenchmarkEntries);
+begin
+  Create(ProviderID, ModelID, ForCompletion, Policy = bfRetry, Plan);
+  FLevels := ComparisonLevels(ProviderID, ModelID, Policy);
+  Effort := FLevels[0];
+  FMaxCalls := CallLimit(Plan, Length(FLevels));
+end;
+
+destructor TModelEvaluation.Destroy;
+begin
+  FPrevious.Free;
+  inherited Destroy;
+end;
+
+function AdvanceEffort(var Item: TModelEvaluation; const Plan: TBenchmarkEntries): Boolean;
+var
+  Next: TModelEvaluation;
+  Failed: Integer;
+  Entry: TBenchmarkEntry;
+begin
+  Result := False;
+  if (Item.State <> esRejected) or (Length(Item.FLevels) < 2) or (Item.Calls < 1) then Exit;
+  Failed := Item.Entries[Item.Calls-1].PlanIndex;
+  if (Failed < 0) or (Failed > High(Plan)) or not Plan[Failed].Qualifier then Exit;
+  Next := TModelEvaluation.Create(Item.Provider, Item.Model, Item.Complete, False, Plan);
+  try
+    Next.FLevels := Copy(Item.FLevels, 1, Length(Item.FLevels)-1);
+    Next.Effort := Next.FLevels[0];
+    Next.FMaxCalls := CallLimit(Plan, Length(Next.FLevels));
+    // Try the last failure first, but require every basic case again at this effort.
+    Entry := Next.Entries[Failed];
+    Delete(Next.Entries, Failed, 1);
+    Insert(Entry, Next.Entries, 0);
+    Next.FPrevious := Item;
+    Item := Next;
+    Next := nil;
+    Result := True;
+  finally
+    Next.Free;
+  end;
 end;
 
 constructor TModelEvaluation.CreateSaved(const ProviderID, ModelID: string;
@@ -360,7 +469,7 @@ procedure SortApproved(var Items: TEvaluations; Metric: TRankMetric; Descending:
       rmTokens: if A.TokensKnown then Result := CompareValue(A.Tokens, B.Tokens);
       rmCost: if A.CostKnown then Result := CompareValue(A.CostUSD, B.CostUSD);
       rmDate: Result := CompareValue(A.EvaluatedUTC, B.EvaluatedUTC);
-      rmEffort: Result := CompareText(A.Effort, B.Effort);
+      rmEffort: Result := EffortOrder(A.Effort) - EffortOrder(B.Effort);
     end;
     if Descending then Result := -Result;
     if Result = 0 then Result := CompareValue(B.Points, A.Points);

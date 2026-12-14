@@ -846,6 +846,7 @@ begin
       Client := llmclient.CreateBackend(FConnection.Definition, FConnection.Model,
         FConnection.ApiKey, FConnection.UseResponses, FConnection.UseNativeJSON);
       Client.PreferFastResponse := True;
+      Client.ReasoningEffort := FConnection.AssociationEfforts[False];
       CheckAIConnectionSession(FConnection);
       FResponse := Client.Generate(FMessages, FFormat);
     except

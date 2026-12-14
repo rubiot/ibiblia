@@ -65,6 +65,8 @@ type
     procedure ChatGPTPlanIgnoresDormantKeysFromAnotherComputer;
     procedure ExplicitProviderControlsManualModelAndProtocol;
     procedure RankingRecalculatesModelOptionsWithoutChangingTheProvider;
+    procedure RankedEffortsRespectScopeModelProviderAndModality;
+    procedure RankedEffortsIsolatePlanAccountsAndAPIContinuation;
     procedure CustomEndpointChangesInvalidateKeys;
     procedure RejectsUnsafeProviderAddresses;
   end;
@@ -73,6 +75,87 @@ implementation
 
 uses sqlite3conn, sqldb, ai_providers, ai_association_flow, ai_translation_flow,
   llmclient, verse_render_buffer, ai_chatgpt_session, DateUtils;
+
+procedure TAIEffectiveSettingsTests.RankedEffortsRespectScopeModelProviderAndModality;
+const Model = 'gpt-6-luna';
+var Draft: TAIProjectAISettings; C: TAIResolvedConnection;
+begin
+  SeedGlobalConnection;
+  FGlobal.SetValue(aisModel, Model);
+  Draft := ReadProjectAISettings(FConfig);
+  C := ResolveAIConnection(Draft, FGlobal);
+  StageRankedAssociationEffort(Draft, FGlobal, asoGlobal, C, Model, 'none', False);
+  StageRankedAssociationEffort(Draft, FGlobal, asoGlobal, C, Model, 'low', True);
+  StageRankedAssociationEffort(Draft, FGlobal, asoGlobal, C, Model, 'invalid', True);
+  FGlobal.StageCredential('OpenAI', 'rotated-key');
+  C := ResolveAIConnection(Draft, FGlobal);
+  AssertEquals('none', C.AssociationEfforts[False]);
+  AssertEquals('low', C.AssociationEfforts[True]);
+  C := ConnectionForModel(C, 'gpt-6.1-terra');
+  AssertEquals('', C.AssociationEfforts[False]);
+  AssertEquals('', C.AssociationEfforts[True]);
+  C := ResolveDraftAIConnection(Draft, FGlobal, 'Google', Model, '', '');
+  AssertEquals('', C.AssociationEfforts[False]);
+  AssertEquals('', C.AssociationEfforts[True]);
+
+  Draft.Inherit[aisModel] := False;
+  Draft.Values[aisModel] := Model;
+  Draft.Values[aisProvider] := 'OpenAI';
+  C := ResolveAIConnection(Draft, FGlobal);
+  StageRankedAssociationEffort(Draft, FGlobal, asoProject, C, Model, 'medium', True);
+  StageRankedAssociationEffort(Draft, FGlobal, asoFlow, C, Model, 'low', False);
+  AssertFalse(FPersistence.UpdatesPending);
+  StageProjectAISettings(FConfig, Draft);
+  FConfig.WriteBoolean(GetFlowOverrideEnabledConfigKey('association'), True);
+  FConfig.WriteString('ai.flow.association.model', Model);
+  C := ResolveAIConnection(FConfig, FGlobal, AssociationFlow, acsAssociation);
+  AssertEquals('low', C.AssociationEfforts[False]);
+  AssertEquals('medium', C.AssociationEfforts[True]);
+  C := ResolveAIConnection(FConfig, FGlobal, nil, acsTranslation);
+  AssertEquals('', C.AssociationEfforts[False]);
+  AssertEquals('', C.AssociationEfforts[True]);
+  FConfig.WriteBoolean(GetFlowOverrideEnabledConfigKey('association'), False);
+  C := ResolveAIConnection(FConfig, FGlobal, AssociationFlow, acsAssociation);
+  AssertEquals('none', C.AssociationEfforts[False]);
+  AssertEquals('medium', C.AssociationEfforts[True]);
+  C := ResolveAIConnection(FOtherConfig, FGlobal);
+  AssertEquals('none', C.AssociationEfforts[False]);
+  AssertEquals('low', C.AssociationEfforts[True]);
+  FConfig.WriteBoolean(AISettingInheritanceKey(aisModel), True);
+  C := ResolveAIConnection(FConfig, FGlobal);
+  AssertEquals('low', C.AssociationEfforts[True]);
+end;
+
+procedure TAIEffectiveSettingsTests.RankedEffortsIsolatePlanAccountsAndAPIContinuation;
+const Model = 'gpt-6-luna';
+var Draft: TAIProjectAISettings; C: TAIResolvedConnection; List: TStringList;
+begin
+  SeedGlobalConnection;
+  FGlobal.SetValue(aisModel, Model);
+  Draft := ReadProjectAISettings(nil);
+  C := ResolveAIConnection(Draft, FGlobal);
+  StageRankedAssociationEffort(Draft, FGlobal, asoGlobal, C, Model, 'none', True);
+  FGlobal.SetValue(aisProvider, ChatGPTProviderId);
+  List := TStringList.Create;
+  try
+    List.Add(Model);
+    ActivateChatGPTSession('session-A', 'test A', IncHour(LocalTimeToUniversal(Now)), List, List, 'client-A');
+    C := ResolveAIConnection(Draft, FGlobal);
+    AssertEquals('', C.AssociationEfforts[True]);
+    StageRankedAssociationEffort(Draft, FGlobal, asoGlobal, C, Model, 'medium', True);
+    C := ResolveAIConnection(Draft, FGlobal);
+    AssertEquals('medium', C.AssociationEfforts[True]);
+    ActivateChatGPTSession('session-B', 'test B', IncHour(LocalTimeToUniversal(Now)), List, List, 'client-B');
+    C := ResolveAIConnection(Draft, FGlobal);
+    AssertEquals('', C.AssociationEfforts[True]);
+    C := ResolveDraftAIConnection(Draft, FGlobal, 'OpenAI', Model, '', '');
+    AssertTrue(C.OverridesChatGPTPlan);
+    AssertEquals('none', C.AssociationEfforts[True]);
+  finally
+    ClearChatGPTSession;
+    List.Free;
+  end;
+end;
 
 procedure TAIEffectiveSettingsTests.ExplicitProviderControlsManualModelAndProtocol;
 var D: TAIProviderDefinition; Draft: TAIProjectAISettings; C: TAIResolvedConnection;

@@ -112,6 +112,12 @@ type
     function ProviderOverride: string;
   end;
   
+  // A completion batch can still request a new association for an untouched verse.
+  IAIAssociationRequest = interface
+    ['{56E82D38-6CA6-4331-8864-B136E136AB17}']
+    function UsesCompletionPrompt(Verse: TVerse): Boolean;
+  end;
+
   // Interface for flow configuration metadata and prompt building
   // Each flow should implement this to expose its specific configuration needs
   IAIFlowConfig = interface

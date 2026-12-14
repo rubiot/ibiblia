@@ -44,6 +44,7 @@ type
   end;
 
   TLLMMessageArray = specialize TArray<TLLMMessage>;
+  TReasoningEfforts = array of string;
 
   { Base class for LLM clients }
   TBaseLLMClient = class
@@ -53,6 +54,7 @@ type
     FProvider: string;
     FTimeout: Integer;
     FPreferFastResponse: Boolean;
+    FReasoningEffort: string;
     FLastUsage: TLLMUsage;
     // Utility: Perform HTTP POST and return response as string
     function HttpPostJson(const Url, JsonBody: string; const ExtraHeaders: array of string): string; virtual; abstract;
@@ -65,6 +67,8 @@ type
     property Provider: string read FProvider;
     property Timeout: Integer read FTimeout write FTimeout;
     property PreferFastResponse: Boolean read FPreferFastResponse write FPreferFastResponse;
+    // Empty follows PreferFastResponse. Explicit 'default' leaves the provider in control.
+    property ReasoningEffort: string read FReasoningEffort write FReasoningEffort;
     property LastUsage: TLLMUsage read FLastUsage;
   end;
 
@@ -74,7 +78,9 @@ type
     FProtocol: TAIProviderProtocol;
     FNativeJSON: Boolean;
     FFastEffort: string;
+    FEfforts: TReasoningEfforts;
     FChatGPTVersion: Int64;
+    function RequestEffort: string;
     procedure BindProvider(const Definition: TAIProviderDefinition; UseResponses, UseNativeJSON: Boolean);
   protected
     constructor CreateBuiltin(const ProviderID, AModel, AApiKey: string; ATimeout: Integer);
@@ -109,6 +115,8 @@ function CreateBackend(const Model: string; const ApiKey: string; Timeout: Integ
 function GetModelInfo(const Model: string): TLLMModelInfo; overload;
 function GetModelInfo(const Provider, Model: string): TLLMModelInfo; overload;
 function FastResponseEffort(const Provider, Model: string): string;
+function AssociationEfforts(const Provider, Model: string): TReasoningEfforts;
+function SupportsAssociationEffort(const Provider, Model, Effort: string): Boolean;
 procedure ReloadModelRegistry;
 function HasUsage(const Usage: TLLMUsage): Boolean;
 // Returns the list of supported model names defined in this unit
@@ -139,6 +147,7 @@ resourcestring
   SAIInvalidResponse = 'The AI provider returned an invalid response.';
   SAIProviderError = 'The AI provider returned an error.';
   SAINoUsableText = 'The AI provider returned no usable text.';
+  SInvalidReasoningEffort = 'The selected reasoning effort is not available for this model.';
 
 type
   TDefaultModelEntry = record
@@ -390,38 +399,111 @@ begin
   Result := False;
 end;
 
-function FastResponseEffort(const Provider, Model: string): string;
+function ResolveAssociationEfforts(const Provider, Model: string; out Fast: string): TReasoningEfforts;
+const
+  Order: array[0..6] of string = ('none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max');
 var
   Entry: TLLMModelEntry;
   Row, Capabilities, Reasoning: TJSONObject;
   Levels: TJSONData;
-  I: Integer;
+  Local, Level: string;
+
+  function Listed(const Candidate: string): Boolean;
+  var I: Integer;
+  begin
+    Result := False;
+    if not (Levels is TJSONArray) then Exit;
+    for I := 0 to Levels.Count - 1 do
+      if Levels.Items[I].AsString = Candidate then Exit(True);
+  end;
+
+  procedure Add(const Value: string);
+  begin
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := Value;
+  end;
+
 begin
-  Result := 'default';
-  if (Provider <> 'OpenAI') and (Provider <> 'DeepSeek') then Exit;
-  if TryFindRegisteredModel(Provider, Model, Entry) and (Entry.FastEffort <> '') then
-    Exit(Entry.FastEffort);
-  // Only use declared reasoning controls. The catalog's fast mode can buy priority.
+  Result := nil;
+  Fast := 'default';
+  if (Provider <> 'OpenAI') and (Provider <> ChatGPTProviderId) and
+     (Provider <> 'Google') and (Provider <> 'DeepSeek') then
+  begin
+    Add('default');
+    Exit;
+  end;
+  Local := '';
+  if ((Provider = 'OpenAI') or (Provider = 'DeepSeek')) and
+     TryFindRegisteredModel(Provider, Model, Entry) then Local := Entry.FastEffort;
+  // Local controls also work without a catalog. No priority service tier is requested.
+  if Local <> '' then
+  begin
+    Fast := Local;
+    Add(Local);
+    if Local = 'default' then Exit;
+  end;
   Row := ModelsDevModel(Provider, Model);
-  if Row = nil then Exit;
   try
+    if Row = nil then Exit;
     Capabilities := Row.Get('capabilities', TJSONObject(nil));
     if Capabilities = nil then Exit;
     Reasoning := Capabilities.Get('reasoning', TJSONObject(nil));
     if (Reasoning = nil) or not EnabledFlag(Reasoning, 'supported') then Exit;
-    if Provider = 'DeepSeek' then
+    Levels := Reasoning.Find('effort');
+    if (Provider = 'Google') and not (Levels is TJSONArray) then
     begin
-      if EnabledFlag(Reasoning, 'toggle') then Result := 'disabled';
+      // Budget-based Gemini models have no equivalent named effort levels.
+      if EnabledFlag(Reasoning, 'toggle') and (Reasoning.Find('budget') is TJSONObject) then
+      begin
+        Add('disabled');
+        Add('auto');
+      end;
       Exit;
     end;
-    Levels := Reasoning.Find('effort');
-    if Levels is TJSONArray then
-      for I := 0 to Levels.Count - 1 do
-        if (Levels.Items[I].JSONType = jtString) and (Levels.Items[I].AsString = 'none') then
-          Exit('none');
+    if (Provider = 'DeepSeek') and EnabledFlag(Reasoning, 'toggle') and (Local = '') then
+    begin
+      Fast := 'disabled';
+      Add(Fast);
+    end;
+    // The provider order and unknown fields must not affect escalation or requests.
+    for Level in Order do
+    begin
+      if (Level = Local) or not Listed(Level) then Continue;
+      if (Provider = 'DeepSeek') and (Level <> 'low') and (Level <> 'high') and
+         (Level <> 'max') then Continue;
+      if (Provider = 'Google') and ((Level = 'none') or (Level = 'max')) then Continue;
+      if (Provider = 'OpenAI') and (Level = 'none') then Fast := 'none';
+      Add(Level);
+    end;
   finally
     Row.Free;
+    if Length(Result) = 0 then Add('default');
   end;
+end;
+
+function FastResponseEffort(const Provider, Model: string): string;
+begin
+  ResolveAssociationEfforts(Provider, Model, Result);
+end;
+
+function AssociationEfforts(const Provider, Model: string): TReasoningEfforts;
+var Fast: string;
+begin
+  Result := ResolveAssociationEfforts(Provider, Model, Fast);
+end;
+
+function HasEffort(const Levels: TReasoningEfforts; const Effort: string): Boolean;
+var Level: string;
+begin
+  if Effort = 'default' then Exit(True);
+  for Level in Levels do
+    if Level = Effort then Exit(True);
+  Result := False;
+end;
+
+function SupportsAssociationEffort(const Provider, Model, Effort: string): Boolean;
+begin
+  Result := HasEffort(AssociationEfforts(Provider, Model), Effort);
 end;
 
 function HasUsage(const Usage: TLLMUsage): Boolean;
@@ -604,7 +686,7 @@ begin
   FDefinition.BaseURL := NormalizeProviderBaseURL(Definition.BaseURL);
   FProvider := Definition.Id;
   if UsesChatGPTPlan(FProvider) then FChatGPTVersion := ChatGPTSessionVersion;
-  if Definition.IsBuiltin then FFastEffort := FastResponseEffort(FProvider, FModel);
+  if Definition.IsBuiltin then FEfforts := ResolveAssociationEfforts(FProvider, FModel, FFastEffort);
   FProtocol := Definition.Protocol;
   if Definition.IsBuiltin and SameText(Definition.Id,'OpenAI') then
     if UseResponses then FProtocol := appOpenAIResponses else FProtocol := appOpenAIChat;
@@ -846,21 +928,34 @@ begin
   Result := CompleteChatGPTResponse(ChatGPTAccessTokenFor(FModel,FChatGPTVersion),Body,FTimeout);
 end;
 
+function TProviderLLMClient.RequestEffort: string;
+begin
+  Result := '';
+  if not FDefinition.IsBuiltin then Exit;
+  Result := ReasoningEffort;
+  if (Result = '') and PreferFastResponse then Result := FFastEffort;
+  if Result = 'default' then Result := '';
+  // Do not count an answer at a different effort as an approval.
+  if (Result <> '') and not HasEffort(FEfforts, Result) then
+    raise EArgumentException.Create(SInvalidReasoningEffort);
+end;
+
 function TProviderLLMClient.Generate(const Messages: array of TLLMMessage;
   Format: TLLMOutputFormat): TLLMResponse;
-var Request, Obj: TJSONObject; Raw, ErrorField: TJSONData;
-    URL, ModelName, Reply: string; NativeJSON: Boolean;
+var Request, Obj, Config, Thinking: TJSONObject; Raw, ErrorField: TJSONData;
+    URL, ModelName, Reply, Effort: string; NativeJSON: Boolean;
     PlanRequest: TChatGPTUsageGuard;
 begin
   Result := Default(TLLMResponse);
   FLastUsage := Default(TLLMUsage);
+  Effort := RequestEffort;
   if UsesChatGPTPlan(FProvider) then
   begin
     PlanRequest := TChatGPTUsageGuard.Create(FChatGPTVersion);
     try
       FLastUsage.RequestUTC := LocalTimeToUniversal(Now);
       try
-        Obj := SendChatGPTRequest(ChatGPTRequestBody(FModel,MessagesToJSONArray(Messages)));
+        Obj := SendChatGPTRequest(ChatGPTRequestBody(FModel,MessagesToJSONArray(Messages),Effort));
       except
         on E: EChatGPTRequestError do
         begin
@@ -893,6 +988,15 @@ begin
           Request.Add('messages',MessagesToJSONArray(Messages));
           Request.Add('stream',False);
           if NativeJSON then Request.Add('response_format',TJSONObject.Create(['type','json_object']));
+          if Effort <> '' then
+          begin
+            if Effort = 'disabled' then Request.Add('thinking',TJSONObject.Create(['type','disabled']))
+            else
+            begin
+              if FProvider = 'DeepSeek' then Request.Add('thinking',TJSONObject.Create(['type','enabled']));
+              Request.Add('reasoning_effort', Effort);
+            end;
+          end;
         end;
       appOpenAIResponses:
         begin
@@ -901,6 +1005,7 @@ begin
           Request.Add('input',MessagesToJSONArray(Messages));
           Request.Add('store',False);
           if NativeJSON then Request.Add('text',TJSONObject.Create(['format',TJSONObject.Create(['type','json_object'])]));
+          if Effort <> '' then Request.Add('reasoning', TJSONObject.Create(['effort', Effort]));
         end;
       appGemini:
         begin
@@ -908,20 +1013,23 @@ begin
           if ModelName.StartsWith('models/') then Delete(ModelName,1,7);
           URL := FDefinition.BaseURL+'/models/'+HTTPEncode(ModelName)+':generateContent';
           BuildGeminiInput(Request,Messages);
-          if NativeJSON then Request.Add('generationConfig',TJSONObject.Create(['responseMimeType','application/json']));
+          if NativeJSON or (Effort <> '') then
+          begin
+            Config := TJSONObject.Create;
+            Request.Add('generationConfig', Config);
+            if NativeJSON then Config.Add('responseMimeType', 'application/json');
+            if Effort <> '' then
+            begin
+              Thinking := TJSONObject.Create;
+              Config.Add('thinkingConfig', Thinking);
+              case Effort of
+                'disabled': Thinking.Add('thinkingBudget', 0);
+                'auto': Thinking.Add('thinkingBudget', -1);
+                else Thinking.Add('thinkingLevel', Effort);
+              end;
+            end;
+          end;
         end;
-    end;
-    if PreferFastResponse and FDefinition.IsBuiltin then
-    begin
-      if FFastEffort = 'none' then
-      begin
-        if FProtocol = appOpenAIResponses then
-          Request.Add('reasoning', TJSONObject.Create(['effort', 'none']))
-        else
-          Request.Add('reasoning_effort', 'none');
-      end
-      else if FFastEffort = 'disabled' then
-        Request.Add('thinking', TJSONObject.Create(['type', 'disabled']));
     end;
     FLastUsage.RequestUTC := LocalTimeToUniversal(Now);
     Reply := HttpPostJson(URL,Request.AsJSON,[]);

@@ -10622,13 +10622,92 @@ msgctxt "formassociationranking.srcomplete"
 msgid "Complete missing associations"
 msgstr "Completar associações faltantes"
 
-#: formassociationranking.srconfirm
-msgid "Recheck a failed basic case"
-msgstr "Repetir falha básica uma vez"
+#: formassociationranking.srfailure
+msgctxt "formassociationranking.srfailure"
+msgid "If a basic case fails"
+msgstr "Se um teste básico falhar"
 
-#: formassociationranking.srretryhint
-msgid "Repeat only the first failed basic case. A pass on retry marks the model unstable and excludes it from the ranking."
-msgstr "Repete só o primeiro caso básico com falha. Se acertar na repetição, o modelo fica como instável e fora do ranking."
+#: formassociationranking.srstopmodel
+msgctxt "formassociationranking.srstopmodel"
+msgid "Stop testing this mode"
+msgstr "Parar de testar nesta modalidade"
+
+#: formassociationranking.srretrysame
+msgctxt "formassociationranking.srretrysame"
+msgid "Retry once at the same effort"
+msgstr "Repetir uma vez no mesmo nível"
+
+#: formassociationranking.sruptomedium
+msgctxt "formassociationranking.sruptomedium"
+msgid "Increase effort up to medium"
+msgstr "Aumentar até o nível médio"
+
+#: formassociationranking.sruptomax
+msgctxt "formassociationranking.sruptomax"
+msgid "Increase effort up to maximum"
+msgstr "Aumentar até o nível máximo"
+
+#: formassociationranking.sradaptivehint
+msgctxt "formassociationranking.sradaptivehint"
+msgid "Only supported levels are tried. All basic cases must pass at the same effort. Higher effort can increase cost and response time."
+msgstr "Só serão testados níveis compatíveis. O modelo precisa passar em todos os casos básicos no mesmo nível. Um esforço maior pode aumentar o custo e o tempo de resposta."
+
+#: formassociationranking.sreffortminimal
+msgctxt "formassociationranking.sreffortminimal"
+msgid "Minimal"
+msgstr "Mínimo"
+
+#: formassociationranking.sreffortlow
+msgctxt "formassociationranking.sreffortlow"
+msgid "Low"
+msgstr "Baixo"
+
+#: formassociationranking.sreffortmedium
+msgctxt "formassociationranking.sreffortmedium"
+msgid "Medium"
+msgstr "Médio"
+
+#: formassociationranking.srefforthigh
+msgctxt "formassociationranking.srefforthigh"
+msgid "High"
+msgstr "Alto"
+
+#: formassociationranking.sreffortxhigh
+msgctxt "formassociationranking.sreffortxhigh"
+msgid "Very high"
+msgstr "Muito alto"
+
+#: formassociationranking.sreffortmax
+msgctxt "formassociationranking.sreffortmax"
+msgid "Maximum"
+msgstr "Máximo"
+
+#: formassociationranking.sreffortauto
+msgctxt "formassociationranking.sreffortauto"
+msgid "Dynamic"
+msgstr "Dinâmico"
+
+#: formassociationranking.srattempts
+#, object-pascal-format
+msgctxt "formassociationranking.srattempts"
+msgid "%d attempts. The ranking uses only the approved effort. View details to compare attempts."
+msgstr "%d tentativas. O ranking considera só o nível aprovado. Veja os detalhes para comparar."
+
+#: formassociationranking.srfailedat
+#, object-pascal-format
+msgctxt "formassociationranking.srfailedat"
+msgid "Failed through %s"
+msgstr "Reprovado até o nível %s"
+
+#: formassociationranking.srrecheck
+msgctxt "formassociationranking.srrecheck"
+msgid "Try the same case again. A pass on retry marks the model unstable and excludes it from the ranking."
+msgstr "Repete o caso que falhou. Se o modelo acertar na segunda tentativa, será considerado instável e ficará fora do ranking."
+
+#: llmclient.sinvalidreasoningeffort
+msgctxt "llmclient.sinvalidreasoningeffort"
+msgid "The selected reasoning effort is not available for this model."
+msgstr "O nível de raciocínio escolhido não está disponível para este modelo."
 
 #: formassociationranking.srranking
 msgid "Ranking by mode"
@@ -10726,12 +10805,12 @@ msgstr "Fechar"
 
 #: formassociationranking.srbudget
 #, object-pascal-format
-msgid "Up to %d calls · Projected cost without early exits %s · Charges may apply."
-msgstr "Até %d chamadas · Custo previsto sem eliminações %s · Pode haver cobrança."
+msgid "Up to %d calls · Reference cost %s · Higher effort may cost more."
+msgstr "Até %d chamadas · Custo de referência %s · Um esforço maior pode custar mais."
 
 #: formassociationranking.srforecast
-msgid "Estimate for 450 input and 50 output tokens per call, without cache. Uses Models.dev and local prices when available. Actual charges may vary."
-msgstr "Estimativa para 450 tokens de entrada e 50 de saída por chamada, sem cache. Usa tarifas do Models.dev e do catálogo local, quando disponíveis. O valor cobrado pode variar."
+msgid "Based on 450 input and 50 output tokens per call, without cache, at the maximum call count. Reasoning can add tokens. This estimate is not a spending limit."
+msgstr "Estimativa para o máximo de chamadas, com 450 tokens de entrada e 50 de saída por chamada, sem cache. O raciocínio pode consumir tokens extras. O valor não é um limite de gastos."
 
 #: formassociationranking.srmodelsdevrefresh
 msgid "Refresh Models.dev"
@@ -10786,8 +10865,8 @@ msgstr "%s · %s · Caso %d/%d · %d chamadas · %s"
 
 #: formassociationranking.srend
 #, object-pascal-format
-msgid "%s · %d calls · Estimated cost %s"
-msgstr "%s · %d chamadas · Custo estimado %s"
+msgid "%s · %d calls · Estimated total cost %s"
+msgstr "%s · %d chamadas · Custo total estimado %s"
 
 #: formassociationranking.srdone
 msgid "Comparison complete"
@@ -10825,8 +10904,8 @@ msgid "Basic and scored cases"
 msgstr "Casos eliminatórios e classificatórios"
 
 #: formassociationranking.srnote
-msgid "A failed basic case eliminates the model only in this mode. Open the details to inspect each response."
-msgstr "A falha em um caso básico elimina o modelo só nesta modalidade. Abra os detalhes para conferir cada resposta."
+msgid "A failed basic case disqualifies only the tested effort and mode. Open the details to inspect each response."
+msgstr "A falha em um caso básico elimina o modelo só no nível e na modalidade testados. Abra os detalhes para conferir cada resposta."
 
 #: formassociationranking.srreview
 msgid "Compare the synthetic cases before starting. A good score does not guarantee the same quality on your project."
