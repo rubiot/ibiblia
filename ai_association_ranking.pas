@@ -7,10 +7,15 @@ interface
 uses
   Classes, SysUtils, llmclient, ai_association_benchmark;
 
+const
+  // Bump independently when the cases/scoring or the prompts change.
+  CurrentBenchmarkVersion = 1;
+  CurrentPromptVersion = 1;
+
 type
   TEvaluationState = (esPending, esRunning, esApproved, esRejected,
     esUnstable, esInconclusive, esStopped);
-  TRankMetric = (rmModel, rmPoints, rmTime, rmTokens, rmCost);
+  TRankMetric = (rmModel, rmPoints, rmTime, rmTokens, rmCost, rmDate, rmEffort);
   TEvaluationPlan = array[Boolean] of TBenchmarkEntries;
 
   TModelEvaluation = class
@@ -23,7 +28,9 @@ type
     FScored, FMedianCalls: Integer;
     procedure RecordUsage(const Usage: TLLMUsage; Elapsed: QWord);
   public
-    Model, Reason: string;
+    Model, Reason, Effort: string;
+    EvaluatedUTC: TDateTime;
+    BenchmarkVersion, PromptVersion: Integer;
     Complete: Boolean;
     State: TEvaluationState;
     Entries: TBenchmarkEntries;
@@ -34,6 +41,9 @@ type
     TokensKnown, CostKnown: Boolean;
     constructor Create(const ProviderID, ModelID: string; ForCompletion, ConfirmFailure: Boolean;
       const Plan: TBenchmarkEntries);
+    constructor CreateSaved(const ProviderID, ModelID: string; ForCompletion: Boolean;
+      const SavedEntries: TBenchmarkEntries; SavedState: TEvaluationState;
+      SavedPoints: Double; SavedInterruptions: Integer);
     function NextMessages: TLLMMessageArray;
     procedure RecordResponse(const Response: TLLMResponse; const Failure: string; Elapsed: QWord);
     procedure Pause(const Failure: string);
@@ -44,6 +54,7 @@ type
     function RankingSeconds: Double;
     function Points: Double;
     function StatusText: string;
+    property Provider: string read FProvider;
     property CanResume: Boolean read FCanResume;
     property Interruptions: Integer read FInterruptions;
   end;
@@ -127,11 +138,32 @@ begin
   FProvider := ProviderID;
   FChatGPTPlan := UsesChatGPTPlan(ProviderID);
   Model := ModelID;
+  Effort := 'default';
+  BenchmarkVersion := CurrentBenchmarkVersion;
+  PromptVersion := CurrentPromptVersion;
   Complete := ForCompletion;
   FConfirmFailure := ConfirmFailure;
   Entries := Copy(Plan);
   TokensKnown := True;
   CostKnown := not FChatGPTPlan;
+end;
+
+constructor TModelEvaluation.CreateSaved(const ProviderID, ModelID: string;
+  ForCompletion: Boolean; const SavedEntries: TBenchmarkEntries;
+  SavedState: TEvaluationState; SavedPoints: Double; SavedInterruptions: Integer);
+var I: Integer;
+begin
+  Create(ProviderID, ModelID, ForCompletion, False, SavedEntries);
+  State := SavedState;
+  Calls := Length(Entries);
+  FInterruptions := SavedInterruptions;
+  for I := 0 to Calls-1 do
+  begin
+    Inc(TotalMs, Entries[I].Milliseconds);
+    if not Entries[I].Qualifier then Inc(FScored);
+  end;
+  // Preserve the original score, even if the scoring algorithm changes.
+  FPoints := SavedPoints * FScored;
 end;
 
 function TModelEvaluation.NextMessages: TLLMMessageArray;
@@ -327,6 +359,8 @@ procedure SortApproved(var Items: TEvaluations; Metric: TRankMetric; Descending:
       rmTime: Result := CompareValue(A.RankingSeconds, B.RankingSeconds);
       rmTokens: if A.TokensKnown then Result := CompareValue(A.Tokens, B.Tokens);
       rmCost: if A.CostKnown then Result := CompareValue(A.CostUSD, B.CostUSD);
+      rmDate: Result := CompareValue(A.EvaluatedUTC, B.EvaluatedUTC);
+      rmEffort: Result := CompareText(A.Effort, B.Effort);
     end;
     if Descending then Result := -Result;
     if Result = 0 then Result := CompareValue(B.Points, A.Points);

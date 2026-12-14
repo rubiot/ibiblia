@@ -145,9 +145,14 @@ begin
   btnPlanOther.Visible := IsPlan;
   btnPlanTest.Visible := IsPlan;
   btnPlanUsage.Visible := IsPlan;
-  if IsPlan then lblCatalog.Width := btnPlanUsage.Left - 2 * lblCatalog.Left
+  btnHistory.Visible := pcFlows.ActivePage <> tsTranslation;
+  if IsPlan then btnHistory.Left := btnPlanUsage.Left - btnHistory.Width - UIScale(Self,8)
+  else btnHistory.Left := lblConnection.Left + lblConnection.Width - btnHistory.Width;
+  if btnHistory.Visible then lblCatalog.Width := btnHistory.Left - 2 * lblCatalog.Left
+  else if IsPlan then lblCatalog.Width := btnPlanUsage.Left - 2 * lblCatalog.Left
   else lblCatalog.Width := lblConnection.Width;
   Busy := Assigned(FPlanTask);
+  btnHistory.Enabled := not Busy and (CurrentProvider <> '');
   pcFlows.Enabled := not Busy;
   btnOK.Enabled := not Busy;
   cbPlanAccount.Visible := IsPlan and (cbPlanAccount.Items.Count > 0);

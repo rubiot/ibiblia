@@ -79,7 +79,7 @@ type
   protected
     function CreateClient: TBaseLLMClient; virtual;
   public
-    procedure Configure(const Connection: TAIResolvedConnection);
+    procedure Configure(const Connection: TAIResolvedConnection; ForReview: Boolean = False);
     procedure Review(const Connection: TAIResolvedConnection; const Entries: TBenchmarkEntries;
       const Mode, Summary: string);
     destructor Destroy; override;
@@ -328,7 +328,7 @@ begin
     FConnection.ApiKey, FConnection.UseResponses, FConnection.UseNativeJSON);
 end;
 
-procedure TFrmAssociationBenchmark.Configure(const Connection: TAIResolvedConnection);
+procedure TFrmAssociationBenchmark.Configure(const Connection: TAIResolvedConnection; ForReview: Boolean);
 
   procedure SetMetric(Metric: TBenchmarkMetric; LabelControl, Value: TLabel;
     const Title, HintText: string);
@@ -347,7 +347,7 @@ procedure TFrmAssociationBenchmark.Configure(const Connection: TAIResolvedConnec
 begin
   FConnection := Connection;
   // Plan usage requires the ranking dialog's selection and confirmation.
-  FReadOnly := UsesChatGPTPlan(Connection.Provider) or UsesChatGPTPlan(Connection.Definition.Id);
+  FReadOnly := ForReview or UsesChatGPTPlan(Connection.Provider) or UsesChatGPTPlan(Connection.Definition.Id);
   ApplyDialogStyle(Self);
   Caption := SBenchmarkTitle;
   StyleControl(LblModel, uirSectionTitle);
@@ -380,7 +380,7 @@ begin
   FConfigured := True;
   ResizeCases(nil);
   ResizeStats(nil);
-  ModeChanged(nil);
+  if not ForReview then ModeChanged(nil);
 end;
 
 procedure TFrmAssociationBenchmark.Review(const Connection: TAIResolvedConnection;
@@ -389,8 +389,7 @@ var
   I, Selected: Integer;
   Prefix, Value: string;
 begin
-  Configure(Connection);
-  FReadOnly := True;
+  Configure(Connection, True);
   BtnStart.Enabled := False;
   FEntries := Copy(Entries);
   LblVersion.Caption := Mode;

@@ -477,6 +477,8 @@ begin
     SelectProvider(FForm.cbGlobalProvider,D.DisplayName);
     AssertFalse(FForm.leGlobalKey.Visible);
     AssertFalse(FForm.btnEvaluate.Visible);
+    AssertTrue(FForm.btnHistory.Visible and FForm.btnHistory.Enabled);
+    AssertTrue(FForm.btnHistory.Left + FForm.btnHistory.Width < FForm.btnPlanUsage.Left);
     AssertFalse(FForm.btnPlanTest.Enabled);
     AssertTrue(FForm.btnPlanLogin.Visible);
     AssertEquals(0,FForm.cbGlobalModel.Items.Count);
@@ -574,7 +576,9 @@ begin
     SelectProvider(FForm.cbGlobalProvider,'OpenAI');
     AssertEquals(SyntheticGlobalKey,FForm.DraftConnection.ApiKey);
     AssertEquals('gpt-4o-mini',FForm.DraftConnection.Model);
-    AssertEquals(FForm.lblConnection.Width,FForm.lblCatalog.Width);
+    AssertTrue(FForm.lblCatalog.Left + FForm.lblCatalog.Width < FForm.btnHistory.Left);
+    AssertEquals(FForm.lblConnection.Left + FForm.lblConnection.Width,
+      FForm.btnHistory.Left + FForm.btnHistory.Width);
   finally
     ClearChatGPTSession;
     Models.Free;
@@ -855,6 +859,9 @@ var Connection: TAIResolvedConnection;
 begin
   AssertTrue(FForm.btnEvaluate.Visible);
   AssertFalse(FForm.btnEvaluate.Enabled);
+  AssertTrue(FForm.btnHistory.Visible);
+  AssertTrue(FForm.btnHistory.Enabled);
+  AssertTrue(Assigned(FForm.btnHistory.OnClick));
   AssertTrue(Assigned(FForm.btnEvaluate.OnClick));
   AssertTrue(FForm.btnTest.Left + FForm.btnTest.Width < FForm.btnModels.Left);
   AssertTrue(FForm.btnModels.Left + FForm.btnModels.Width < FForm.btnPortal.Left);
@@ -904,6 +911,7 @@ begin
   AssertEquals('synthetic-common', FForm.DraftConnection(True).ApiKey);
   Activate(FForm.tsTranslation);
   AssertFalse(FForm.btnEvaluate.Visible);
+  AssertFalse(FForm.btnHistory.Visible);
   AssertFalse(FForm.btnEvaluate.Enabled);
   Activate(FForm.tsAssociation);
   AssertTrue(FForm.btnEvaluate.Visible);

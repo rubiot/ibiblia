@@ -15,6 +15,7 @@ uses
   ai_model_pricing_test,
   ai_benchmark_qualification_test,
   ai_association_ranking_test,
+  ai_association_history_test,
   association_ranking_test,
   associationmemoryservicetest, concordanceexporttest,
   association_highlight_projection_test, project_persistence_test,

@@ -466,6 +466,15 @@ object FrmLLMOptions: TFrmLLMOptions
     AutoSize = False
     WordWrap = True
   end
+  object btnHistory: TButton
+    Left = 660
+    Top = 730
+    Width = 166
+    Height = 34
+    Anchors = [akRight, akBottom]
+    TabOrder = 12
+    OnClick = btnEvaluateClick
+  end
   object btnModels: TButton
     Left = 152
     Top = 770

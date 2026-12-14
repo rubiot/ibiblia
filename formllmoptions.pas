@@ -49,6 +49,7 @@ type
     btnOK: TButton;
     btnTest: TButton;
     btnEvaluate: TButton;
+    btnHistory: TButton;
     btnPlanLogin, btnPlanOther, btnPlanTest, btnPlanUsage: TButton;
     lblPlanGlobal, lblPlanProject: TLabel;
     lblPlanAccount: TLabel;
@@ -287,6 +288,7 @@ resourcestring
   rsGlobalTest = 'Test defaults';
   rsProjectTest = 'Test common settings';
   rsEvaluateAssociations = 'Evaluate associations...';
+  rsSavedEvaluations = 'Saved results...';
 
 implementation
 
@@ -624,6 +626,7 @@ begin
   btnOK.Caption := rsBtnOK;
   btnCancel.Caption := rsBtnCancel;
   btnEvaluate.Caption := rsEvaluateAssociations;
+  btnHistory.Caption := rsSavedEvaluations;
   for Setting in TAICommonSetting do
     FInheritControls[Setting].Caption := rsUseGlobal;
   chkInheritKey.Caption := rsUseGlobal;
@@ -747,24 +750,61 @@ var
   Connection: TAIResolvedConnection;
   Models: TStringList;
   ChosenModel, PlanClient: string;
+  SavedOnly: Boolean;
+  I: Integer;
 begin
-  if not btnEvaluate.Visible or not btnEvaluate.Enabled then Exit;
+  SavedOnly := Sender = btnHistory;
+  if SavedOnly then
+  begin
+    if not btnHistory.Visible or not btnHistory.Enabled then Exit;
+  end
+  else if not btnEvaluate.Visible or not btnEvaluate.Enabled then Exit;
   Models := TStringList.Create;
   try
     Models.CaseSensitive := True;
     try
-      Connection := RankingConnection(Models);
       PlanClient := '';
-      if UsesChatGPTPlan(Connection.Provider) then
+      if SavedOnly then
       begin
-        PlanClient := ChatGPTSessionClient;
-        CheckAIConnectionSession(Connection);
+        // Browsing history needs no key, session, or model discovery.
+        Connection := Default(TAIResolvedConnection);
+        Connection.Provider := CurrentProvider;
+        FGlobalSettings.TryGetProvider(Connection.Provider, Connection.Definition);
+        if btnEvaluate.Enabled and btnEvaluate.Visible then
+        begin
+          Models.Assign(FCatalogNames);
+          if UsesChatGPTPlan(Connection.Provider) then
+          begin
+            PlanClient := ChatGPTSessionClient;
+            Connection.ChatGPTVersion := ChatGPTSessionVersion;
+            for I := 0 to Models.Count-1 do Models[I] := PlanModelID(Models[I]);
+          end
+          else Connection.Model := Trim(ModelID(ActiveModelControl));
+        end;
+      end
+      else
+      begin
+        Connection := RankingConnection(Models);
+        if UsesChatGPTPlan(Connection.Provider) then
+        begin
+          PlanClient := ChatGPTSessionClient;
+          CheckAIConnectionSession(Connection);
+        end;
       end;
       try
-        if ChooseRankedAssociationModel(Self, Connection, Models, ChosenModel) then
+        if ChooseRankedAssociationModel(Self, Connection, Models, ChosenModel, SavedOnly) then
+        begin
+          if SavedOnly then
+          begin
+            Models.Clear;
+            Connection := RankingConnection(Models);
+            if Models.IndexOf(ChosenModel) < 0 then
+              raise EAICredentialError.Create(rsSettingsError);
+          end;
           ApplyRankedModel(Connection, ChosenModel, PlanClient);
+        end;
       finally
-        if UsesChatGPTPlan(Connection.Provider) and
+        if not SavedOnly and UsesChatGPTPlan(Connection.Provider) and
            (Connection.ChatGPTVersion <> ChatGPTSessionVersion) then
         begin
           FPlanAccountsLoaded := False;

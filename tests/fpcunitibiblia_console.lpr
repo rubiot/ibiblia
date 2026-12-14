@@ -22,6 +22,7 @@ uses
   ai_model_pricing_test,
   ai_benchmark_qualification_test,
   ai_association_ranking_test,
+  ai_association_history_test,
   association_ranking_test,
   ai_processing_manager_test,
   ai_credentials_test,

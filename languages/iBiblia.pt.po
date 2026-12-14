@@ -10517,6 +10517,76 @@ msgstr "Interrompido"
 msgid "Passed only on the second attempt."
 msgstr "O modelo passou só na segunda tentativa."
 
+#: formassociationranking.srhistorytitle
+msgctxt "formassociationranking.srhistorytitle"
+msgid "Saved association results"
+msgstr "Resultados salvos de associação"
+
+#: formassociationranking.srhistoryrules
+msgctxt "formassociationranking.srhistoryrules"
+msgid "Latest completed evaluation for each model and reasoning effort on this computer. Time and cost reflect the original test."
+msgstr "Última avaliação concluída neste computador para cada modelo e nível de esforço. O tempo e o custo são os da época do teste."
+
+#: formassociationranking.srhistoryplanrules
+msgctxt "formassociationranking.srhistoryplanrules"
+msgid "Latest completed evaluation for each model and reasoning effort on this computer. Times reflect the original test."
+msgstr "Última avaliação concluída neste computador para cada modelo e nível de esforço. Os tempos são os da época do teste."
+
+#: formassociationranking.srhistoryempty
+msgctxt "formassociationranking.srhistoryempty"
+msgid "No saved results for this mode. Run a comparison to save results here."
+msgstr "Nenhum resultado salvo nesta modalidade. Execute uma comparação para ver os resultados aqui."
+
+#: formassociationranking.srhistoryready
+msgctxt "formassociationranking.srhistoryready"
+msgid "Viewing saved results uses no API calls or plan credits."
+msgstr "Consultar os resultados salvos não consome créditos da API nem do plano."
+
+#: formassociationranking.srhistoryreaderror
+msgctxt "formassociationranking.srhistoryreaderror"
+msgid "Some saved results could not be read. Other results are still available."
+msgstr "Não foi possível ler alguns resultados salvos. Os demais continuam disponíveis."
+
+#: formassociationranking.srhistorysaveerror
+msgctxt "formassociationranking.srhistorysaveerror"
+msgid "Some results could not be saved on this computer."
+msgstr "Não foi possível salvar alguns resultados neste computador."
+
+#: formassociationranking.srhistoryold
+msgctxt "formassociationranking.srhistoryold"
+msgid "Test or prompt has changed. Run a new comparison before using this result."
+msgstr "Os testes ou o prompt mudaram. Faça uma nova comparação antes de usar este resultado."
+
+#: formassociationranking.srhistoryunavailable
+msgctxt "formassociationranking.srhistoryunavailable"
+msgid "This configuration is not available for the current connection."
+msgstr "Esta configuração não está disponível na conexão atual."
+
+#: formassociationranking.srdate
+msgctxt "formassociationranking.srdate"
+msgid "Tested on"
+msgstr "Data do teste"
+
+#: formassociationranking.sreffort
+msgctxt "formassociationranking.sreffort"
+msgid "Effort"
+msgstr "Esforço"
+
+#: formassociationranking.sreffortdefault
+msgctxt "formassociationranking.sreffortdefault"
+msgid "Default"
+msgstr "Padrão"
+
+#: formassociationranking.sreffortoff
+msgctxt "formassociationranking.sreffortoff"
+msgid "Off"
+msgstr "Desligado"
+
+#: formllmoptions.rssavedevaluations
+msgctxt "formllmoptions.rssavedevaluations"
+msgid "Saved results..."
+msgstr "Resultados salvos..."
+
 #: formassociationranking.srtitle
 msgid "Compare association models"
 msgstr "Comparar modelos de associação"

@@ -106,6 +106,7 @@ function CreateBackend(const Definition: TAIProviderDefinition; const Model, Api
 function CreateBackend(const Provider, Model, ApiKey: string; Timeout: Integer = 60000): TBaseLLMClient; overload;
 function CreateBackend(const Model: string; const ApiKey: string; Timeout: Integer = 60000): TBaseLLMClient; overload; // Legacy support
 function GetModelInfo(const Model: string): TLLMModelInfo;
+function FastResponseEffort(const Provider, Model: string): string;
 procedure ReloadModelRegistry;
 function HasUsage(const Usage: TLLMUsage): Boolean;
 // Returns the list of supported model names defined in this unit
@@ -315,6 +316,15 @@ begin
   ModelRegistryLoaded := False;
   SetLength(ModelRegistry, 0);
   EnsureModelRegistryLoaded;
+end;
+
+function FastResponseEffort(const Provider, Model: string): string;
+begin
+  if (Provider = 'OpenAI') and ((Model = 'gpt-6-luna') or (Model = 'gpt-6.1-terra')) then
+    Exit('none');
+  if (Provider = 'DeepSeek') and (Model = 'deepseek-flash') then
+    Exit('disabled');
+  Result := 'default';
 end;
 
 function TryFindRegisteredModelInfo(const Model: string; out Info: TLLMModelInfo): Boolean;
@@ -738,7 +748,7 @@ end;
 function TProviderLLMClient.Generate(const Messages: array of TLLMMessage;
   Format: TLLMOutputFormat): TLLMResponse;
 var Request, Obj: TJSONObject; Raw, ErrorField: TJSONData;
-    URL, ModelName, Reply: string; NativeJSON: Boolean;
+    URL, ModelName, Reply, Effort: string; NativeJSON: Boolean;
     PlanRequest: TChatGPTUsageGuard;
 begin
   Result := Default(TLLMResponse);
@@ -802,15 +812,15 @@ begin
     end;
     if PreferFastResponse and FDefinition.IsBuiltin then
     begin
-      if (FProvider = 'OpenAI') and
-        ((FModel = 'gpt-6-luna') or (FModel = 'gpt-6.1-terra')) then
+      Effort := FastResponseEffort(FProvider, FModel);
+      if Effort = 'none' then
       begin
         if FProtocol = appOpenAIResponses then
           Request.Add('reasoning', TJSONObject.Create(['effort', 'none']))
         else
           Request.Add('reasoning_effort', 'none');
       end
-      else if (FProvider = 'DeepSeek') and (FModel = 'deepseek-flash') then
+      else if Effort = 'disabled' then
         Request.Add('thinking', TJSONObject.Create(['type', 'disabled']));
     end;
     FLastUsage.RequestUTC := LocalTimeToUniversal(Now);

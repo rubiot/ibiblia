@@ -66,6 +66,7 @@ type
     FSelected: TModelEvaluation;
     FSort: TRankMetric;
     FDescending, FUpdating, FRunning, FStopping: Boolean;
+    FSavedOnly, FSaveFailed: Boolean;
     FSubscription, FPaused, FPauseRequested, FNeedsLogin: Boolean;
     FAccountID: string;
     FPauseKind: TChatGPTFailureKind;
@@ -78,9 +79,12 @@ type
     FRequest: TBenchmarkRequest;
     FChosen: string;
     procedure ClearQueue;
+    procedure ShowSavedResults;
+    function CanUse(Item: TModelEvaluation): Boolean;
     procedure UpdateBudget;
     procedure UpdateResults;
     procedure SelectItem(Item: TModelEvaluation);
+    procedure SelectGridRow(Grid: TStringGrid; Row: Integer);
     procedure StartNext;
     procedure Finish;
     procedure SetRunning(Value: Boolean);
@@ -90,31 +94,46 @@ type
     function ConfirmPlan: Boolean;
     function Consumption: string;
   protected
+    function HistoryDirectory: string; virtual;
     function CreateClient(const Connection: TAIResolvedConnection): TBaseLLMClient; virtual;
     function ConfirmUsage(const Account, Cases: string; MaxCalls: Integer;
       Resuming, Interrupted: Boolean): Boolean; virtual;
     function BeginSignIn(const ClientID: string): IAIOptionsTask; virtual;
   public
     destructor Destroy; override;
-    procedure Configure(const Connection: TAIResolvedConnection; Models: TStrings);
+    procedure Configure(const Connection: TAIResolvedConnection; Models: TStrings;
+      SavedOnly: Boolean = False);
     property Running: Boolean read FRunning;
     property Paused: Boolean read FPaused;
     property ChosenModel: string read FChosen;
   end;
 
 function ChooseRankedAssociationModel(AOwner: TComponent; const Connection: TAIResolvedConnection;
-  Models: TStrings; out ChosenModel: string): Boolean;
+  Models: TStrings; out ChosenModel: string; SavedOnly: Boolean = False): Boolean;
 
 implementation
 
 uses
   Math, ui_style, ai_model_pricing, ai_providers, ai_chatgpt_session,
-  LCLIntf, form_ranking_usage;
+  DateUtils, LCLIntf, form_ranking_usage, ai_association_history;
 
 {$R *.lfm}
 
 resourcestring
   SRTitle = 'Compare association models';
+  SRHistoryTitle = 'Saved association results';
+  SRHistoryRules = 'Latest completed evaluation for each model and reasoning effort on this computer. Time and cost reflect the original test.';
+  SRHistoryPlanRules = 'Latest completed evaluation for each model and reasoning effort on this computer. Times reflect the original test.';
+  SRHistoryEmpty = 'No saved results for this mode. Run a comparison to save results here.';
+  SRHistoryReady = 'Viewing saved results uses no API calls or plan credits.';
+  SRHistoryReadError = 'Some saved results could not be read. Other results are still available.';
+  SRHistorySaveError = 'Some results could not be saved on this computer.';
+  SRHistoryOld = 'Test or prompt has changed. Run a new comparison before using this result.';
+  SRHistoryUnavailable = 'This configuration is not available for the current connection.';
+  SRDate = 'Tested on';
+  SREffort = 'Effort';
+  SREffortDefault = 'Default';
+  SREffortOff = 'Off';
   SRPicked = 'Filter models · Selection %d of %d';
   SRFind = 'Filter models…';
   SRSelect = 'Select visible';
@@ -201,13 +220,14 @@ begin
 end;
 
 procedure TFrmAssociationRanking.Configure(const Connection: TAIResolvedConnection;
-  Models: TStrings);
+  Models: TStrings; SavedOnly: Boolean);
 var I: Integer; NameText: string;
 begin
   FUpdating := True;
+  FSavedOnly := SavedOnly;
   FConnection := Connection;
   FSubscription := UsesChatGPTPlan(Connection.Provider);
-  if FSubscription then
+  if FSubscription and not FSavedOnly then
   begin
     CheckAIConnectionSession(Connection);
     FAccountID := ChatGPTSessionClient;
@@ -223,7 +243,7 @@ begin
   FChecked := TStringList.Create;
   FChecked.UseLocale := False;
   FChecked.CaseSensitive := True;
-  FPlan := BuildEvaluationPlan(False);
+  if not FSavedOnly then FPlan := BuildEvaluationPlan(False);
   FSort := rmPoints;
   FDescending := True;
   ApplyDialogStyle(Self);
@@ -269,7 +289,7 @@ begin
     LblEstimate.Hint := SRPlanContinue;
     Approved.Hint := SRHintPlan;
     BtnManage.Caption := SRPlanManage;
-    BtnManage.Visible := True;
+    BtnManage.Visible := not FSavedOnly;
   end;
   Other.Hint := SRNote;
   LblStatus.Caption := SRReady;
@@ -286,9 +306,96 @@ begin
     FChecked.Add(Connection.Model);
   end;
   FUpdating := False;
+  if FSavedOnly then
+  begin
+    ShowSavedResults;
+    Exit;
+  end;
   FilterChanged(nil);
   ModelList.ItemIndex := ModelList.Items.IndexOf(Connection.Model);
   SetRunning(False);
+  UpdateResults;
+end;
+
+function TFrmAssociationRanking.HistoryDirectory: string;
+begin
+  Result := EvaluationHistoryDirectory;
+end;
+
+function EffortText(const Effort: string): string;
+begin
+  case Effort of
+    'default': Result := SREffortDefault;
+    'none', 'disabled': Result := SREffortOff;
+    else Result := Effort;
+  end;
+end;
+
+function TestedOn(Item: TModelEvaluation): string;
+begin
+  Result := FormatDateTime('ddddd hh:nn', UniversalTimeToLocal(Item.EvaluatedUTC));
+end;
+
+procedure TFrmAssociationRanking.ShowSavedResults;
+var
+  ReadErrors: Boolean;
+  Item: TModelEvaluation;
+  ExtraHeight: Integer;
+
+  procedure Widen(Control: TControl);
+  begin
+    Control.SetBounds(LblProvider.Left, Control.Top,
+      Control.Width + Control.Left - LblProvider.Left, Control.Height);
+  end;
+
+begin
+  Caption := SRHistoryTitle;
+  FQueue := LoadEvaluations(HistoryDirectory, FConnection.Provider, ReadErrors);
+  FUpdating := True;
+  try
+    // Use the entire comparison area for results, without any live test controls.
+    LblChosen.Hide;
+    Filter.Hide;
+    ModelList.Hide;
+    BtnSelect.Hide;
+    BtnClear.Hide;
+    LblModes.Hide;
+    ChkNew.Hide;
+    ChkComplete.Hide;
+    ChkConfirm.Hide;
+    BtnCases.Hide;
+    BtnStart.Hide;
+    TotalProgress.Hide;
+    LblEstimate.Hide;
+    ExtraHeight := LblStatus.Top - LblReason.Top - LblReason.Height - UIScale(Self, 8);
+    LblReason.Top := LblReason.Top + ExtraHeight;
+    Other.Top := Other.Top + ExtraHeight;
+    LblOther.Top := LblOther.Top + ExtraHeight;
+    Approved.Height := Approved.Height + ExtraHeight;
+    Widen(LblRules);
+    Widen(LblPassed);
+    Widen(Approved);
+    Widen(LblOther);
+    Widen(Other);
+    Widen(LblReason);
+    Approved.ColCount := 8;
+    Other.ColCount := 5;
+    if FSubscription then LblRules.Caption := SRHistoryPlanRules
+    else LblRules.Caption := SRHistoryRules;
+    if ReadErrors then
+    begin
+      LblStatus.Caption := SRHistoryReadError;
+      LblStatus.Font.Color := UIWarningColor;
+    end
+    else LblStatus.Caption := SRHistoryReady;
+    for Item in FQueue do
+    begin
+      ViewMode.ItemIndex := Ord(Item.Complete);
+      if not Item.Complete then Break;
+    end;
+  finally
+    FUpdating := False;
+  end;
   UpdateResults;
 end;
 
@@ -393,6 +500,12 @@ var W: Integer;
 begin
   if FUpdating or not Assigned(FModels) then Exit;
   W := Approved.ClientWidth - UIScale(Self, 3);
+  if FSavedOnly then
+  begin
+    Approved.ColWidths[6] := UIScale(Self, 156);
+    Approved.ColWidths[7] := UIScale(Self, 104);
+    W := W - Approved.ColWidths[6] - Approved.ColWidths[7];
+  end;
   Approved.ColWidths[0] := UIScale(Self, 36);
   Approved.ColWidths[2] := UIScale(Self, 72);
   Approved.ColWidths[3] := UIScale(Self, 96);
@@ -401,6 +514,12 @@ begin
   Approved.ColWidths[1] := Max(40, W - Approved.ColWidths[0] - Approved.ColWidths[2] -
     Approved.ColWidths[3] - Approved.ColWidths[4] - Approved.ColWidths[5]);
   W := Other.ClientWidth - UIScale(Self, 3);
+  if FSavedOnly then
+  begin
+    Other.ColWidths[3] := Approved.ColWidths[6];
+    Other.ColWidths[4] := Approved.ColWidths[7];
+    W := W - Other.ColWidths[3] - Other.ColWidths[4];
+  end;
   Other.ColWidths[0] := W div 3;
   Other.ColWidths[1] := UIScale(Self, 132);
   Other.ColWidths[2] := Max(40, W - Other.ColWidths[0] - Other.ColWidths[1]);
@@ -409,11 +528,11 @@ end;
 procedure TFrmAssociationRanking.SortClick(Sender: TObject; IsColumn: Boolean; Index: Integer);
 var Metric: TRankMetric;
 begin
-  if not IsColumn or (Index < 1) or (Index > 5) then Exit;
+  if not IsColumn or (Index < 1) or (Index >= Approved.ColCount) then Exit;
   Metric := TRankMetric(Index-1);
   if FSubscription and (Metric = rmCost) then Exit;
   if FSort = Metric then FDescending := not FDescending
-  else FDescending := Metric = rmPoints;
+  else FDescending := Metric in [rmPoints, rmDate];
   FSort := Metric;
   UpdateResults;
 end;
@@ -430,7 +549,8 @@ begin
   Basic := 0;
   for I := 0 to High(FPlan[Mode]) do
     if FPlan[Mode][I].Qualifier then Inc(Basic);
-  LblRules.Caption := Format(SRRules, [Basic, Length(FPlan[Mode])-Basic]);
+  if not FSavedOnly then
+    LblRules.Caption := Format(SRRules, [Basic, Length(FPlan[Mode])-Basic]);
   FUpdating := True;
   Approved.BeginUpdate;
   Other.BeginUpdate;
@@ -457,6 +577,11 @@ begin
     Approved.Cells[4,0] := SRTokens;
     if FSubscription then Approved.Cells[5,0] := SRBilling
     else Approved.Cells[5,0] := SRCost;
+    if FSavedOnly then
+    begin
+      Approved.Cells[6,0] := SRDate;
+      Approved.Cells[7,0] := SREffort;
+    end;
     Col := Ord(FSort)+1;
     if FDescending then Arrow := ' ↓' else Arrow := ' ↑';
     Approved.Cells[Col,0] := Approved.Cells[Col,0]+Arrow;
@@ -472,6 +597,11 @@ begin
       if FSubscription then Approved.Cells[5,I+1] := SRPlan
       else if Item.CostKnown then Approved.Cells[5,I+1] := FormatFloat('0.000000##',Item.CostUSD)
       else Approved.Cells[5,I+1] := '—';
+      if FSavedOnly then
+      begin
+        Approved.Cells[6,I+1] := TestedOn(Item);
+        Approved.Cells[7,I+1] := EffortText(Item.Effort);
+      end;
       if Item = FSelected then Approved.Row := I+1;
     end;
     Other.RowCount := Max(2, 1+Length(FOther));
@@ -479,6 +609,11 @@ begin
     Other.Cells[0,0] := SRModel;
     Other.Cells[1,0] := SRState;
     Other.Cells[2,0] := SRWhy;
+    if FSavedOnly then
+    begin
+      Other.Cells[3,0] := SRDate;
+      Other.Cells[4,0] := SREffort;
+    end;
     for I := 0 to High(FOther) do
     begin
       Item := FOther[I];
@@ -488,6 +623,11 @@ begin
          (FPauseKind = cfManual)) then
         Other.Cells[2,I+1] := Format(SRProgress, [Item.Calls+1, Length(Item.Entries)])
       else Other.Cells[2,I+1] := Item.Reason;
+      if FSavedOnly then
+      begin
+        Other.Cells[3,I+1] := TestedOn(Item);
+        Other.Cells[4,I+1] := EffortText(Item.Effort);
+      end;
       if Item = FSelected then Other.Row := I+1;
     end;
   finally
@@ -499,6 +639,17 @@ begin
   SelectItem(FSelected);
 end;
 
+function TFrmAssociationRanking.CanUse(Item: TModelEvaluation): Boolean;
+begin
+  Result := Assigned(Item) and (Item.State = esApproved) and not FRunning and not Assigned(FLogin);
+  if Result and FSavedOnly then
+    Result := (FModels.IndexOf(Item.Model) >= 0) and
+      (Item.BenchmarkVersion = CurrentBenchmarkVersion) and
+      (Item.PromptVersion = CurrentPromptVersion) and
+      (Item.Effort = FastResponseEffort(FConnection.Provider, Item.Model)) and
+      (not FSubscription or ChatGPTModelAvailable(Item.Model));
+end;
+
 procedure TFrmAssociationRanking.SelectItem(Item: TModelEvaluation);
 var CostText: string;
 begin
@@ -506,9 +657,10 @@ begin
   Approved.Invalidate;
   Other.Invalidate;
   BtnDetails.Enabled := Assigned(Item) and (Item.Calls > 0) and not FRunning;
-  BtnUse.Enabled := Assigned(Item) and (Item.State = esApproved) and not FRunning and not Assigned(FLogin);
+  BtnUse.Enabled := CanUse(Item);
   LblReason.Font.Color := UIMutedTextColor;
-  if not Assigned(Item) then LblReason.Caption := SRReview
+  if not Assigned(Item) and FSavedOnly then LblReason.Caption := SRHistoryEmpty
+  else if not Assigned(Item) then LblReason.Caption := SRReview
   else
   begin
     if FSubscription then CostText := Format(SRPlanUsed,[Item.Interruptions])
@@ -518,6 +670,14 @@ begin
     begin
       LblReason.Font.Color := UISuccessColor;
       LblReason.Caption := Format(SREligible, [Item.Model, Item.Calls, Item.Points, CostText]);
+      if FSavedOnly and not BtnUse.Enabled then
+      begin
+        LblReason.Font.Color := UIMutedTextColor;
+        if (Item.BenchmarkVersion <> CurrentBenchmarkVersion) or
+          (Item.PromptVersion <> CurrentPromptVersion) then
+          LblReason.Caption := LblReason.Caption + LineEnding + SRHistoryOld
+        else LblReason.Caption := LblReason.Caption + LineEnding + SRHistoryUnavailable;
+      end;
     end
     else
     begin
@@ -529,18 +689,22 @@ begin
   LblReason.Hint := LblReason.Caption;
 end;
 
+procedure TFrmAssociationRanking.SelectGridRow(Grid: TStringGrid; Row: Integer);
+begin
+  if FUpdating or (Row < 1) then Exit;
+  if (Grid = Approved) and (Row <= Length(FPassed)) then SelectItem(FPassed[Row-1])
+  else if (Grid = Other) and (Row <= Length(FOther)) then SelectItem(FOther[Row-1]);
+end;
+
 procedure TFrmAssociationRanking.SelectResult(Sender: TObject; ACol, ARow: Integer; var CanSelect: Boolean);
 begin
-  if FUpdating or (ARow < 1) or not CanSelect then Exit;
-  if (Sender = Approved) and (ARow <= Length(FPassed)) then SelectItem(FPassed[ARow-1])
-  else if (Sender = Other) and (ARow <= Length(FOther)) then SelectItem(FOther[ARow-1]);
+  // Both grids select their first cell while creating handles. Keep the best result selected.
+  if CanSelect and TStringGrid(Sender).Focused then SelectGridRow(TStringGrid(Sender), ARow);
 end;
 
 procedure TFrmAssociationRanking.GridClick(Sender: TObject);
-var CanSelect: Boolean;
 begin
-  CanSelect := True;
-  SelectResult(Sender, 0, TStringGrid(Sender).Row, CanSelect);
+  SelectGridRow(TStringGrid(Sender), TStringGrid(Sender).Row);
 end;
 
 procedure TFrmAssociationRanking.DrawResult(Sender: TObject; ACol, ARow: Integer;
@@ -636,6 +800,7 @@ begin
   Conn := FConnection;
   if Sender = BtnCases then
   begin
+    if FSavedOnly then Exit;
     try
       PrepareEvaluationMessages(FPlan[ViewMode.ItemIndex = 1]);
     except
@@ -648,9 +813,10 @@ begin
   else
   begin
     if not Assigned(FSelected) or (FSelected.Calls = 0) then Exit;
-    Conn := ConnectionForModel(FConnection, FSelected.Model);
+    Conn.Model := FSelected.Model;
     Entries := Copy(FSelected.Entries, 0, FSelected.Calls);
     Summary := FSelected.StatusText;
+    if FSavedOnly then Summary := Summary + ' · ' + TestedOn(FSelected) + ' · ' + EffortText(FSelected.Effort);
     if FSubscription then Summary := Summary + ' · ' + Format(SRPlanDetails,[FSelected.Interruptions]);
     if FSelected.Reason <> '' then Summary := Summary + ' · ' + FSelected.Reason;
   end;
@@ -667,7 +833,7 @@ end;
 
 procedure TFrmAssociationRanking.UseClick(Sender: TObject);
 begin
-  if FRunning or Assigned(FLogin) or not Assigned(FSelected) or (FSelected.State <> esApproved) then Exit;
+  if not CanUse(FSelected) then Exit;
   FChosen := FSelected.Model;
   ModalResult := mrOK;
 end;
@@ -715,7 +881,7 @@ var
   Price: Double;
   Item: TModelEvaluation;
 begin
-  if Assigned(FLogin) then Exit;
+  if FSavedOnly or Assigned(FLogin) then Exit;
   if FPaused then
   begin
     FStopping := True;
@@ -741,6 +907,7 @@ begin
   end;
   ClearQueue;
   FChosen := '';
+  FSaveFailed := False;
   FIndex := 0;
   FCalls := 0;
   FInterruptions := 0;
@@ -760,6 +927,7 @@ begin
       if not Mode and not ChkNew.Checked then Continue;
       Item := TModelEvaluation.Create(FConnection.Provider, FChecked[I], Mode,
         ChkConfirm.Checked, FPlan[Mode]);
+      Item.Effort := FastResponseEffort(FConnection.Provider, Item.Model);
       J := Length(FQueue);
       while (J > 0) and (Prices[J-1] > Price) do
       begin
@@ -885,6 +1053,10 @@ begin
         FCost := FCost + Amount;
       end;
       Item.RecordResponse(FRequest.Response, FRequest.Error, FRequest.Milliseconds);
+      // Save each finished model and mode immediately, even if the queue later stops.
+      if (Item.State in [esApproved, esRejected, esUnstable]) and
+        not SaveEvaluation(HistoryDirectory, FConnection.Provider, Item) then
+        FSaveFailed := True;
     except
       Item.Interrupt(SRError);
     end;
@@ -908,6 +1080,7 @@ begin
   else Summary := SRDone;
   if FSubscription then LblStatus.Caption := Format(SRPlanEnd,[Summary,FCalls,Consumption])
   else LblStatus.Caption := Format(SREnd,[Summary, FCalls, Consumption]);
+  if FSaveFailed then LblStatus.Caption := SRHistorySaveError + '  ' + LblStatus.Caption;
   LblStatus.Hint := LblStatus.Caption;
   SetRunning(False);
   FSelected := nil;
@@ -948,7 +1121,7 @@ begin
 end;
 
 function ChooseRankedAssociationModel(AOwner: TComponent; const Connection: TAIResolvedConnection;
-  Models: TStrings; out ChosenModel: string): Boolean;
+  Models: TStrings; out ChosenModel: string; SavedOnly: Boolean): Boolean;
 var Dialog: TFrmAssociationRanking;
 begin
   ChosenModel := '';
@@ -961,7 +1134,7 @@ begin
       Dialog.PopupMode := pmExplicit;
       Dialog.PopupParent := TCustomForm(AOwner);
     end;
-    Dialog.Configure(Connection, Models);
+    Dialog.Configure(Connection, Models, SavedOnly);
     Result := Dialog.ShowModal = mrOK;
     if Result then ChosenModel := Dialog.ChosenModel;
   finally

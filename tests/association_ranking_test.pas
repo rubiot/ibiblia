@@ -11,6 +11,8 @@ type
   TAssociationRankingFormTests = class(TTestCase)
   private
     FForm: TFrmAssociationRanking;
+    FReviewedAnswer, FReviewedPrompt: string;
+    procedure ReadSavedCase(Data: PtrInt);
     procedure RunUntilStopped;
     procedure ConfigureModels;
     procedure ConfigurePlan;
@@ -24,6 +26,9 @@ type
     procedure RejectedAndInconclusiveNeverBecomeWinners;
     procedure CancelOnlyWaitsForOneRequest;
     procedure ReviewShowsFailedCaseWithoutNewRequests;
+    procedure SavedResultsReopenWithoutNewRequests;
+    procedure SavedPlanCanBeReviewedWhileSignedOut;
+    procedure SaveFailureKeepsLiveResults;
     procedure PortugueseLabelsAndLayout;
     procedure PlanRequiresConsentAndIgnoresAPIModels;
     procedure QuotaPausesSecondModelAndResumesOnlyPendingCases;
@@ -56,10 +61,11 @@ type
 
   TOfflineRanking = class(TFrmAssociationRanking)
   protected
+    function HistoryDirectory: string; override;
     function CreateClient(const Connection: TAIResolvedConnection): TBaseLLMClient; override;
   end;
 
-  TPlanRanking = class(TFrmAssociationRanking)
+  TPlanRanking = class(TOfflineRanking)
   protected
     function CreateClient(const Connection: TAIResolvedConnection): TBaseLLMClient; override;
     function ConfirmUsage(const Account, Cases: string; MaxCalls: Integer;
@@ -86,6 +92,12 @@ var
   FailAt: Integer;
   FailureKind: TChatGPTFailureKind;
   RequestLog: string;
+  TestHistory: string;
+
+function TOfflineRanking.HistoryDirectory: string;
+begin
+  Result := TestHistory;
+end;
 
 function TOfflineClient.HttpPostJson(const Url, JsonBody: string;
   const ExtraHeaders: array of string): string;
@@ -162,8 +174,11 @@ begin
 end;
 
 procedure TAssociationRankingFormTests.SetUp;
+var ID: TGUID;
 begin
   inherited SetUp;
+  AssertEquals(0, CreateGUID(ID));
+  TestHistory := ExtractFilePath(ParamStr(0)) + 'ranking-test-' + GUIDToString(ID);
   Application.Initialize;
   Calls := 0;
   FirstModel := '';
@@ -174,9 +189,23 @@ begin
 end;
 
 procedure TAssociationRankingFormTests.TearDown;
+var Search: TSearchRec;
 begin
   if FForm is TPlanRanking then ClearChatGPTSession;
   FreeAndNil(FForm);
+  if DirectoryExists(TestHistory) then
+  begin
+    if FindFirst(TestHistory + PathDelim + '*.json', faAnyFile, Search) = 0 then
+    try
+      repeat
+        DeleteFile(TestHistory + PathDelim + Search.Name);
+      until FindNext(Search) <> 0;
+    finally
+      FindClose(Search);
+    end;
+    AssertTrue(RemoveDir(TestHistory));
+  end;
+  TestHistory := '';
   Plan := Default(TEvaluationPlan);
   inherited TearDown;
 end;
@@ -303,6 +332,120 @@ begin
   end;
 end;
 
+procedure TAssociationRankingFormTests.ReadSavedCase(Data: PtrInt);
+var I: Integer; Review: TFrmAssociationBenchmark;
+begin
+  for I := 0 to Screen.FormCount - 1 do
+    if (Screen.Forms[I] is TFrmAssociationBenchmark) and
+       (fsModal in Screen.Forms[I].FormState) then
+    begin
+      Review := TFrmAssociationBenchmark(Screen.Forms[I]);
+      FReviewedAnswer := Review.MemoRaw.Text;
+      FReviewedPrompt := Review.MemoPrompt.Text;
+      Review.ModalResult := mrCancel;
+      Exit;
+    end;
+  if Assigned(Screen.ActiveCustomForm) then Screen.ActiveCustomForm.ModalResult := mrCancel;
+end;
+
+procedure TAssociationRankingFormTests.SavedResultsReopenWithoutNewRequests;
+var Connection: TAIResolvedConnection; Models: TStringList; Count: Integer;
+begin
+  FForm.BtnSelect.Click;
+  FForm.BtnStart.Click;
+  RunUntilStopped;
+  Count := Calls;
+  FreeAndNil(FForm);
+  Connection := Default(TAIResolvedConnection);
+  Connection.Provider := 'OpenAI';
+  Models := TStringList.Create;
+  try
+    FForm := TOfflineRanking.Create(nil);
+    FForm.Configure(Connection, Models, True);
+    AssertFalse(FForm.BtnStart.Visible);
+    AssertTrue(FForm.BtnDetails.Enabled);
+    AssertFalse(FForm.BtnUse.Enabled);
+    AssertEquals(3, FForm.Approved.RowCount);
+    AssertEquals('gpt-6.1-terra', FForm.Approved.Cells[1,1]);
+    AssertEquals('4345', FForm.Approved.Cells[4,1]);
+    AssertTrue(FForm.Approved.Cells[6,1] <> '');
+    AssertEquals('Off', FForm.Approved.Cells[7,1]);
+    AssertEquals('fixture-incomplete', FForm.Other.Cells[0,1]);
+    AssertEquals(2, FForm.Other.RowCount);
+    Application.QueueAsyncCall(@ReadSavedCase, 0);
+    try
+      FForm.BtnDetails.Click;
+    finally
+      Application.RemoveAsyncCalls(Self);
+    end;
+    AssertTrue(Pos(Plan[False][0].Sample.ExpectedData, FReviewedAnswer) > 0);
+    AssertTrue(Pos('Peter', FReviewedPrompt) > 0);
+    FForm.SortClick(FForm.Approved, True, 5);
+    AssertEquals('gpt-6-luna', FForm.Approved.Cells[1,1]);
+    FForm.ViewMode.ItemIndex := 1;
+    FForm.ViewChanged(nil);
+    AssertEquals(2, FForm.Approved.RowCount);
+    AssertEquals(3, FForm.Other.RowCount);
+    FForm.UseClick(nil);
+    FForm.StartClick(nil);
+    AssertFalse(FForm.Running);
+    AssertEquals('', FForm.ChosenModel);
+    FreeAndNil(FForm);
+    Models.Add('gpt-6.1-terra');
+    FForm := TOfflineRanking.Create(nil);
+    FForm.Configure(Connection, Models, True);
+    AssertTrue(FForm.BtnUse.Enabled);
+    FForm.BtnUse.Click;
+    AssertEquals('gpt-6.1-terra', FForm.ChosenModel);
+    AssertEquals(Count, Calls);
+  finally
+    Models.Free;
+  end;
+end;
+
+procedure TAssociationRankingFormTests.SavedPlanCanBeReviewedWhileSignedOut;
+var Connection: TAIResolvedConnection; Models: TStringList; Count: Integer;
+begin
+  ConfigurePlan;
+  FForm.BtnStart.Click;
+  RunUntilStopped;
+  Count := Calls;
+  FreeAndNil(FForm);
+  ClearChatGPTSession;
+  Connection := Default(TAIResolvedConnection);
+  Connection.Provider := ChatGPTProviderId;
+  Models := TStringList.Create;
+  try
+    FForm := TOfflineRanking.Create(nil);
+    FForm.Configure(Connection, Models, True);
+    AssertTrue(FForm.BtnDetails.Enabled);
+    AssertFalse(FForm.BtnUse.Enabled);
+    AssertFalse(FForm.BtnManage.Visible);
+    AssertEquals('ChatGPT plan', FForm.Approved.Cells[5,1]);
+    AssertEquals('Default', FForm.Approved.Cells[7,1]);
+    Application.QueueAsyncCall(@ReadSavedCase, 0);
+    try
+      FForm.BtnDetails.Click;
+    finally
+      Application.RemoveAsyncCalls(Self);
+    end;
+    AssertTrue(Pos('Peter', FReviewedPrompt) > 0);
+    AssertEquals(Count, Calls);
+  finally
+    Models.Free;
+  end;
+end;
+
+procedure TAssociationRankingFormTests.SaveFailureKeepsLiveResults;
+begin
+  TestHistory := '';
+  FForm.ChkComplete.Checked := False;
+  FForm.BtnStart.Click;
+  RunUntilStopped;
+  AssertTrue(Pos('could not be saved', FForm.LblStatus.Caption) > 0);
+  AssertTrue(FForm.BtnDetails.Enabled and FForm.BtnUse.Enabled);
+end;
+
 procedure CaptureDialogIfRequested(Dialog: TCustomForm; const Name: string);
 var Bitmap: TBitmap; Picture: TPortableNetworkGraphic; Folder: string;
 begin
@@ -329,7 +472,7 @@ begin
 end;
 
 procedure TAssociationRankingFormTests.PortugueseLabelsAndLayout;
-var LanguagesDir: string;
+var LanguagesDir: string; Models: TStringList; Connection: TAIResolvedConnection;
 begin
   FreeAndNil(FForm);
   LanguagesDir := ExpandFileName(ExtractFilePath(ParamStr(0)) + '..\languages');
@@ -350,6 +493,23 @@ begin
     FForm.GridClick(FForm.Other);
     AssertFalse(FForm.BtnUse.Enabled);
     CaptureIfRequested('motivo');
+    FreeAndNil(FForm);
+    Models := TStringList.Create;
+    try
+      Models.Add('gpt-6.1-terra');
+      Connection := Default(TAIResolvedConnection);
+      Connection.Provider := 'OpenAI';
+      FForm := TOfflineRanking.Create(nil);
+      FForm.Configure(Connection, Models, True);
+      AssertEquals('Esforço', FForm.Approved.Cells[7,0]);
+      AssertEquals('Desligado', FForm.Approved.Cells[7,1]);
+      FForm.Show;
+      Application.ProcessMessages;
+      AssertTrue(FForm.BtnUse.Enabled);
+      CaptureIfRequested('historico');
+    finally
+      Models.Free;
+    end;
   finally
     FreeAndNil(FForm);
     SetDefaultLang('en', LanguagesDir, 'iBiblia', False);
