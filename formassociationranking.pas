@@ -22,6 +22,7 @@ type
     ChkComplete: TCheckBox;
     ChkConfirm: TCheckBox;
     LblRanking: TLabel;
+    BtnModelsDev: TButton;
     ViewMode: TComboBox;
     LblRules: TLabel;
     LblPassed: TLabel;
@@ -50,6 +51,7 @@ type
     procedure GridClick(Sender: TObject);
     procedure DetailsClick(Sender: TObject);
     procedure StartClick(Sender: TObject);
+    procedure ModelsDevClick(Sender: TObject);
     procedure ManageClick(Sender: TObject);
     procedure PauseClick(Sender: TObject);
     procedure UseClick(Sender: TObject);
@@ -71,6 +73,8 @@ type
     FAccountID: string;
     FPauseKind: TChatGPTFailureKind;
     FLogin: IAIOptionsTask;
+    FModelsDevTask: IAIOptionsTask;
+    FLastSummary: string;
     FInterruptions: Integer;
     FIndex, FCalls, FWithCost: Integer;
     FCost: Double;
@@ -91,6 +95,8 @@ type
     procedure PauseQueue(Kind: TChatGPTFailureKind; const Failure: string);
     procedure UpdatePlanControls;
     procedure PollLogin;
+    procedure ModelsDevStatus(const Status: string);
+    procedure PollModelsDev;
     function ConfirmPlan: Boolean;
     function Consumption: string;
   protected
@@ -99,6 +105,7 @@ type
     function ConfirmUsage(const Account, Cases: string; MaxCalls: Integer;
       Resuming, Interrupted: Boolean): Boolean; virtual;
     function BeginSignIn(const ClientID: string): IAIOptionsTask; virtual;
+    function BeginModelsDevRefresh(const Connection: TAIResolvedConnection): IAIOptionsTask; virtual;
   public
     destructor Destroy; override;
     procedure Configure(const Connection: TAIResolvedConnection; Models: TStrings;
@@ -115,7 +122,7 @@ implementation
 
 uses
   Math, ui_style, ai_model_pricing, ai_providers, ai_chatgpt_session,
-  DateUtils, LCLIntf, form_ranking_usage, ai_association_history;
+  DateUtils, LCLIntf, form_ranking_usage, ai_association_history, ai_models_dev;
 
 {$R *.lfm}
 
@@ -166,7 +173,14 @@ resourcestring
   SRStop = 'Stop comparison';
   SRClose = 'Close';
   SRBudget = 'Up to %d calls · Projected cost without early exits %s · Charges may apply.';
-  SRForecast = 'Reference of 450 input and 50 output tokens per call, without cache. This is not a cap. Prices are estimates from iBiblia.pricing.json.';
+  SRForecast = 'Estimate for 450 input and 50 output tokens per call, without cache. Uses Models.dev and local prices when available. Actual charges may vary.';
+  SRModelsDevRefresh = 'Refresh Models.dev';
+  SRModelsDevHint = 'Refresh public model data for this provider. No API key, project text or model selection is sent.';
+  SRModelsDevBundled = 'Using the Models.dev catalog included with iBiblia.';
+  SRModelsDevCached = 'Models.dev catalog last updated on %s.';
+  SRModelsDevLoading = 'Updating the Models.dev catalog…';
+  SRModelsDevDone = 'Models.dev catalog updated.';
+  SRModelsDevFailed = 'Could not update Models.dev. You can continue with the current catalog.';
   SRMissing = 'unavailable';
   SRPartial = '%s (partial)';
   SRReady = 'The current settings will only change if you choose to use a model.';
@@ -263,6 +277,8 @@ begin
   LblProvider.Caption := Connection.Definition.DisplayName;
   if LblProvider.Caption = '' then LblProvider.Caption := Connection.Provider;
   LblRanking.Caption := SRRanking;
+  BtnModelsDev.Visible := not FSavedOnly and ModelsDevSupported(FConnection.Provider);
+  BtnModelsDev.Caption := SRModelsDevRefresh;
   LblModes.Caption := SRModes;
   LblOrder.Caption := SROrder;
   ChkNew.Caption := SRNew;
@@ -293,6 +309,7 @@ begin
   end;
   Other.Hint := SRNote;
   LblStatus.Caption := SRReady;
+  if BtnModelsDev.Visible then ModelsDevStatus('');
   for I := 0 to Models.Count-1 do
   begin
     NameText := Trim(Models[I]);
@@ -479,8 +496,8 @@ begin
         Inc(Known);
         Sum := Sum + N * Amount;
       end;
-  BtnStart.Enabled := (N > 0) and (FChecked.Count > 0);
-  if not BtnStart.Enabled then LblEstimate.Caption := SRNotStarted
+  BtnStart.Enabled := (N > 0) and (FChecked.Count > 0) and not Assigned(FModelsDevTask);
+  if (N = 0) or (FChecked.Count = 0) then LblEstimate.Caption := SRNotStarted
   else if FSubscription then
     LblEstimate.Caption := Format(SRPlanBudget, [N * FChecked.Count])
   else
@@ -863,6 +880,7 @@ begin
   ChkNew.Enabled := Editable;
   ChkComplete.Enabled := Editable;
   ChkConfirm.Enabled := Editable;
+  BtnModelsDev.Enabled := Editable and not Assigned(FModelsDevTask);
   BtnCases.Enabled := not Value;
   if not Editable then BtnStart.Caption := SRStop
   else
@@ -873,6 +891,67 @@ begin
   UpdatePlanControls;
 end;
 
+procedure TFrmAssociationRanking.ModelsDevStatus(const Status: string);
+var UpdatedUTC: TDateTime; Source: string;
+begin
+  if not Assigned(FModelsDevTask) then
+  begin
+    UpdatedUTC := ModelsDevUpdatedUTC(FConnection.Provider);
+    if UpdatedUTC > 0 then
+      Source := Format(SRModelsDevCached, [DateTimeToStr(UniversalTimeToLocal(UpdatedUTC))])
+    else Source := SRModelsDevBundled;
+    BtnModelsDev.Hint := Source + LineEnding + SRModelsDevHint;
+  end;
+  if Status = '' then Exit;
+  LblStatus.Caption := Status;
+  if FLastSummary <> '' then LblStatus.Caption := Status + '  ·  ' + FLastSummary;
+  LblStatus.Hint := LblStatus.Caption;
+end;
+
+function TFrmAssociationRanking.BeginModelsDevRefresh(
+  const Connection: TAIResolvedConnection): IAIOptionsTask;
+begin
+  Result := StartAIOptionsTask(aoModelsDev, Connection);
+end;
+
+procedure TFrmAssociationRanking.ModelsDevClick(Sender: TObject);
+var PublicRequest: TAIResolvedConnection;
+begin
+  if FSavedOnly or FRunning or FPaused or Assigned(FModelsDevTask) or
+    not ModelsDevSupported(FConnection.Provider) then Exit;
+  // Public catalog downloads must never receive the user's connection or credentials.
+  PublicRequest := Default(TAIResolvedConnection);
+  PublicRequest.Provider := FConnection.Provider;
+  try
+    FModelsDevTask := BeginModelsDevRefresh(PublicRequest);
+  except
+    ModelsDevStatus(SRModelsDevFailed);
+    Exit;
+  end;
+  BtnModelsDev.Enabled := False;
+  BtnStart.Enabled := False;
+  ModelsDevStatus(SRModelsDevLoading);
+  Poll.Enabled := True;
+end;
+
+procedure TFrmAssociationRanking.PollModelsDev;
+var Failure: string;
+begin
+  if not FModelsDevTask.Finished then Exit;
+  Poll.Enabled := False;
+  try
+    FModelsDevTask.ReadResult(nil, Failure);
+    if Failure = '' then ReloadModelsDev(FConnection.Provider);
+  except
+    Failure := SRModelsDevFailed;
+  end;
+  FModelsDevTask := nil;
+  BtnModelsDev.Enabled := True;
+  if Failure = '' then ModelsDevStatus(SRModelsDevDone)
+  else ModelsDevStatus(SRModelsDevFailed);
+  UpdateBudget;
+end;
+
 procedure TFrmAssociationRanking.StartClick(Sender: TObject);
 var
   I, J, N: Integer;
@@ -881,7 +960,7 @@ var
   Price: Double;
   Item: TModelEvaluation;
 begin
-  if FSavedOnly or Assigned(FLogin) then Exit;
+  if FSavedOnly or Assigned(FLogin) or Assigned(FModelsDevTask) then Exit;
   if FPaused then
   begin
     FStopping := True;
@@ -907,6 +986,7 @@ begin
   end;
   ClearQueue;
   FChosen := '';
+  FLastSummary := '';
   FSaveFailed := False;
   FIndex := 0;
   FCalls := 0;
@@ -1021,6 +1101,11 @@ var
   Item: TModelEvaluation;
   Amount: Double;
 begin
+  if Assigned(FModelsDevTask) then
+  begin
+    PollModelsDev;
+    Exit;
+  end;
   if Assigned(FLogin) then
   begin
     PollLogin;
@@ -1081,6 +1166,7 @@ begin
   if FSubscription then LblStatus.Caption := Format(SRPlanEnd,[Summary,FCalls,Consumption])
   else LblStatus.Caption := Format(SREnd,[Summary, FCalls, Consumption]);
   if FSaveFailed then LblStatus.Caption := SRHistorySaveError + '  ' + LblStatus.Caption;
+  FLastSummary := LblStatus.Caption;
   LblStatus.Hint := LblStatus.Caption;
   SetRunning(False);
   FSelected := nil;
@@ -1089,6 +1175,12 @@ end;
 
 procedure TFrmAssociationRanking.FormCloseQuery(Sender: TObject; var CanClose: Boolean);
 begin
+  if Assigned(FModelsDevTask) then
+  begin
+    Poll.Enabled := False;
+    FModelsDevTask.Cancel;
+    FModelsDevTask := nil;
+  end;
   if Assigned(FLogin) then
   begin
     CanClose := FLogin.Cancel;
@@ -1110,6 +1202,7 @@ destructor TFrmAssociationRanking.Destroy;
 begin
   FUpdating := True;
   if Assigned(Poll) then Poll.Enabled := False;
+  if Assigned(FModelsDevTask) then FModelsDevTask.Cancel;
   if Assigned(FLogin) then FLogin.Cancel;
   ReleaseBenchmarkRequest(FRequest,FClient);
   FSuccessIcon.Free;

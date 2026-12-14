@@ -20,6 +20,8 @@ type
     procedure ChatFormatFollowsFlowAndModelCapabilities;
     procedure FastResponseUsesOpenAIProtocolForLunaAndTerra;
     procedure FastResponseDisablesThinkingForDeepSeekFlash;
+    procedure CatalogCapabilitiesHonorLocalSettingsAndProvider;
+    procedure CatalogEffortUsesOnlySupportedControls;
     procedure GeminiPreservesRolesAndReadsVisibleParts;
     procedure CustomRoutesKeepTheirConfiguredProtocolAndHost;
     procedure IncompleteRefusedOrEmptyOutputCannotBeApplied;
@@ -34,7 +36,8 @@ type
 implementation
 
 uses jsonparser, ai_provider_http, ai_translation_flow, ai_association_flow,
-  ai_chatgpt_responses, ai_flow_config, ai_chatgpt_session, ai_credential_store;
+  ai_chatgpt_responses, ai_flow_config, ai_chatgpt_session, ai_credential_store,
+  ai_effective_settings, ai_models_dev;
 
 type
   TFixtureClient = class(TProviderLLMClient)
@@ -301,6 +304,82 @@ begin
     Client.Generate(Input,lofJSON);
     AssertNull(Client.Request.Find('thinking'));
   finally Client.Free end;
+end;
+
+procedure TAIGenerationTransportTests.CatalogCapabilitiesHonorLocalSettingsAndProvider;
+var Base, Candidate: TAIResolvedConnection; Choices: TStringList;
+begin
+  Base := Default(TAIResolvedConnection);
+  Base.Provider := 'OpenAI';
+  AssertTrue(TryBuiltinAIProvider(Base.Provider, Base.Definition));
+  Candidate := ConnectionForModel(Base, 'gpt-5.4-mini');
+  AssertTrue(Candidate.UseNativeJSON);
+  AssertTrue(Candidate.UseResponses);
+  // The local registry explicitly disables JSON mode on these models.
+  Candidate := ConnectionForModel(Base, 'gpt-6-astra');
+  AssertFalse(Candidate.UseNativeJSON);
+  AssertFalse(GetModelInfo('OpenAI', 'gpt-6-sol').SupportsStructOutput);
+  AssertTrue(GetModelInfo('Google', 'gemini-3.8-flash').SupportsStructOutput);
+  AssertFalse(GetModelInfo('OpenAI', 'gemini-3.8-flash').SupportsStructOutput);
+  AssertFalse(GetModelInfo('DeepSeek', 'gpt-6-luna').SupportsStructOutput);
+  AssertFalse(GetModelInfo('OpenAI', 'gpt-5.4-mini-alias').SupportsStructOutput);
+  AssertFalse(GetModelInfo(ChatGPTProviderId, 'gpt-6-luna').SupportsStructOutput);
+  AssertFalse(GetModelInfo('custom-fixture', 'gpt-5.4-mini').SupportsStructOutput);
+  Choices := TStringList.Create;
+  try
+    FillSupportedModelNames(Choices, 'OpenAI');
+    AssertEquals(-1, Choices.IndexOf('gpt-5.4-mini'));
+  finally
+    Choices.Free;
+  end;
+  {$IFDEF FPCUNIT}
+  SetModelsDevTestPaths(ExtractFilePath(ParamStr(0)) + 'missing-modelsdev', '');
+  try
+    AssertFalse(GetModelInfo('OpenAI', 'gpt-5.4-mini').SupportsStructOutput);
+    AssertEquals('default', FastResponseEffort('OpenAI', 'gpt-5.4-mini'));
+    AssertEquals('none', FastResponseEffort('OpenAI', 'gpt-6-luna'));
+    AssertEquals('none', FastResponseEffort('OpenAI', 'gpt-6.1-terra'));
+    AssertEquals('disabled', FastResponseEffort('DeepSeek', 'deepseek-flash'));
+  finally
+    SetModelsDevTestPaths('', '');
+  end;
+  {$ENDIF}
+end;
+
+procedure TAIGenerationTransportTests.CatalogEffortUsesOnlySupportedControls;
+var Client: TFixtureClient;
+begin
+  AssertEquals('default', FastResponseEffort('OpenAI', 'gpt-6-astra'));
+  AssertEquals('default', FastResponseEffort('OpenAI', 'gpt-5.4-mini-alias'));
+  AssertEquals('default', FastResponseEffort('Google', 'gemini-3.8-flash'));
+  AssertEquals('default', FastResponseEffort('DeepSeek', 'gpt-6-luna'));
+  AssertEquals('default', FastResponseEffort('custom-fixture', 'gpt-5.4-mini'));
+  AssertEquals('default', FastResponseEffort(ChatGPTProviderId, 'gpt-6-luna'));
+  Client := MakeClient('OpenAI', True, True, 'gpt-5.4-mini');
+  try
+    Client.Reply := RESPONSES_REPLY;
+    Client.PreferFastResponse := True;
+    Client.Generate(Input, lofJSON);
+    AssertEquals('none', Client.Request.Objects['reasoning'].Get('effort', ''));
+    AssertNull(Client.Request.Find('service_tier'));
+    AssertNull(Client.Request.Find('thinking'));
+    Client.PreferFastResponse := False;
+    Client.Generate(Input, lofText);
+    AssertNull(Client.Request.Find('reasoning'));
+  finally
+    Client.Free;
+  end;
+  Client := MakeClient('DeepSeek', False, True, 'deepseek-v4-pro');
+  try
+    Client.Reply := CHAT_REPLY;
+    Client.PreferFastResponse := True;
+    Client.Generate(Input, lofJSON);
+    AssertEquals('disabled', Client.Request.Objects['thinking'].Get('type', ''));
+    AssertNull(Client.Request.Find('reasoning_effort'));
+    AssertNull(Client.Request.Find('service_tier'));
+  finally
+    Client.Free;
+  end;
 end;
 
 procedure TAIGenerationTransportTests.GeminiPreservesRolesAndReadsVisibleParts;

@@ -22,6 +22,10 @@ type
     procedure TearDown; override;
   published
     procedure FilterPreservesHiddenChecksAndNeverCallsProvider;
+    procedure CatalogRefreshIsExplicitAndDoesNotStartTests;
+    procedure CatalogRefreshFailureKeepsComparisonAvailable;
+    procedure CatalogRefreshDetachesAndSkipsUnsupportedProviders;
+    procedure CatalogRefreshWaitsForPausedComparison;
     procedure SeparateWinnersDetailsAndExplicitChoice;
     procedure RejectedAndInconclusiveNeverBecomeWinners;
     procedure CancelOnlyWaitsForOneRequest;
@@ -59,10 +63,25 @@ type
       Format: TLLMOutputFormat): TLLMResponse; override;
   end;
 
+  TCatalogTask = class(TInterfacedObject, IAIOptionsTask)
+    Ready, Cancelled: Boolean;
+    FailureText: string;
+    function Finished: Boolean;
+    function Cancel: Boolean;
+    function RevocationConfirmed: Boolean;
+    function FirstRegistration: Boolean;
+    procedure ReadResult(Models: TStrings; out Failure: string);
+  end;
+
   TOfflineRanking = class(TFrmAssociationRanking)
   protected
     function HistoryDirectory: string; override;
     function CreateClient(const Connection: TAIResolvedConnection): TBaseLLMClient; override;
+    function BeginModelsDevRefresh(const Connection: TAIResolvedConnection): IAIOptionsTask; override;
+  public
+    Refreshes: Integer;
+    RefreshConnection: TAIResolvedConnection;
+    Task: TCatalogTask;
   end;
 
   TPlanRanking = class(TOfflineRanking)
@@ -97,6 +116,40 @@ var
 function TOfflineRanking.HistoryDirectory: string;
 begin
   Result := TestHistory;
+end;
+
+function TCatalogTask.Finished: Boolean;
+begin
+  Result := Ready;
+end;
+
+function TCatalogTask.Cancel: Boolean;
+begin
+  Cancelled := True;
+  Result := True;
+end;
+
+function TCatalogTask.RevocationConfirmed: Boolean;
+begin
+  Result := False;
+end;
+
+function TCatalogTask.FirstRegistration: Boolean;
+begin
+  Result := False;
+end;
+
+procedure TCatalogTask.ReadResult(Models: TStrings; out Failure: string);
+begin
+  Failure := FailureText;
+end;
+
+function TOfflineRanking.BeginModelsDevRefresh(const Connection: TAIResolvedConnection): IAIOptionsTask;
+begin
+  Inc(Refreshes);
+  RefreshConnection := Connection;
+  Task := TCatalogTask.Create;
+  Result := Task;
 end;
 
 function TOfflineClient.HttpPostJson(const Url, JsonBody: string;
@@ -245,6 +298,110 @@ begin
   AssertEquals(0,Calls);
 end;
 
+procedure TAssociationRankingFormTests.CatalogRefreshIsExplicitAndDoesNotStartTests;
+var F: TOfflineRanking;
+begin
+  F := TOfflineRanking(FForm);
+  AssertTrue(F.BtnModelsDev.Visible and F.BtnModelsDev.Enabled);
+  AssertTrue(Pos('Models.dev', F.BtnModelsDev.Hint) > 0);
+  AssertEquals(0, F.Refreshes);
+  F.BtnModelsDev.Click;
+  AssertEquals('OpenAI', F.RefreshConnection.Provider);
+  AssertEquals('', F.RefreshConnection.Model);
+  AssertEquals('', F.RefreshConnection.ApiKey);
+  AssertEquals('', F.RefreshConnection.Definition.BaseURL);
+  AssertTrue(F.Poll.Enabled);
+  F.ModelsDevClick(nil);
+  AssertEquals(1, F.Refreshes);
+  F.PollTimer(nil);
+  F.ChkComplete.Checked := False;
+  AssertFalse(F.BtnStart.Enabled);
+  AssertFalse(F.BtnModelsDev.Enabled);
+  F.StartClick(nil);
+  AssertFalse(F.Running);
+  F.Task.Ready := True;
+  F.LblEstimate.Caption := '';
+  F.PollTimer(nil);
+  AssertFalse(F.Poll.Enabled);
+  AssertEquals(0, Calls);
+  AssertTrue(F.BtnStart.Enabled and F.BtnModelsDev.Enabled);
+  AssertTrue(Pos('updated', F.LblStatus.Caption) > 0);
+  AssertTrue(Pos('10', F.LblEstimate.Caption) > 0);
+  AssertEquals(4, F.ModelList.Count);
+end;
+
+procedure TAssociationRankingFormTests.CatalogRefreshFailureKeepsComparisonAvailable;
+var F: TOfflineRanking; Budget: string;
+begin
+  F := TOfflineRanking(FForm);
+  Budget := F.LblEstimate.Caption;
+  F.BtnModelsDev.Click;
+  F.Task.FailureText := 'network error secret-value';
+  F.Task.Ready := True;
+  F.PollTimer(nil);
+  AssertEquals(0, Calls);
+  AssertEquals(Budget, F.LblEstimate.Caption);
+  AssertTrue(Pos('Could not update', F.LblStatus.Caption) > 0);
+  AssertEquals(0, Pos('secret-value', F.LblStatus.Caption + F.LblStatus.Hint));
+  AssertTrue(F.BtnModelsDev.Enabled);
+  F.BtnStart.Click;
+  AssertTrue(F.Running);
+  AssertFalse(F.BtnModelsDev.Enabled);
+  F.ModelsDevClick(nil);
+  AssertEquals(1, F.Refreshes);
+  RunUntilStopped;
+  AssertEquals(17, Calls);
+  AssertTrue(F.BtnModelsDev.Enabled);
+end;
+
+procedure TAssociationRankingFormTests.CatalogRefreshDetachesAndSkipsUnsupportedProviders;
+var F: TOfflineRanking; Owner: IAIOptionsTask; CanClose: Boolean;
+  Connection: TAIResolvedConnection; Models: TStringList;
+begin
+  F := TOfflineRanking(FForm);
+  F.BtnModelsDev.Click;
+  Owner := F.Task;
+  CanClose := False;
+  F.FormCloseQuery(nil, CanClose);
+  AssertTrue(CanClose and not F.Poll.Enabled);
+  AssertTrue(Assigned(Owner) and F.Task.Cancelled);
+  FreeAndNil(FForm);
+  Connection := Default(TAIResolvedConnection);
+  Connection.Provider := 'custom-fixture';
+  Models := TStringList.Create;
+  try
+    Models.Add('gpt-6-luna');
+    FForm := TOfflineRanking.Create(nil);
+    FForm.Configure(Connection, Models);
+    AssertFalse(FForm.BtnModelsDev.Visible);
+    FForm.ModelsDevClick(nil);
+    AssertEquals(0, TOfflineRanking(FForm).Refreshes);
+  finally
+    Models.Free;
+  end;
+end;
+
+procedure TAssociationRankingFormTests.CatalogRefreshWaitsForPausedComparison;
+var F: TPlanRanking;
+begin
+  ConfigurePlan;
+  F := TPlanRanking(FForm);
+  F.BtnModelsDev.Click;
+  AssertEquals(ChatGPTProviderId, F.RefreshConnection.Provider);
+  AssertEquals(Int64(0), F.RefreshConnection.ChatGPTVersion);
+  AssertEquals('', F.RefreshConnection.Model);
+  F.Task.Ready := True;
+  F.PollTimer(nil);
+  AssertEquals(0, Calls);
+  F.BtnStart.Click;
+  F.BtnPause.Click;
+  RunUntilStopped;
+  AssertTrue(F.Paused);
+  AssertFalse(F.BtnModelsDev.Enabled);
+  F.ModelsDevClick(nil);
+  AssertEquals(1, F.Refreshes);
+end;
+
 procedure TAssociationRankingFormTests.SeparateWinnersDetailsAndExplicitChoice;
 begin
   FForm.BtnSelect.Click;
@@ -363,6 +520,9 @@ begin
     FForm := TOfflineRanking.Create(nil);
     FForm.Configure(Connection, Models, True);
     AssertFalse(FForm.BtnStart.Visible);
+    AssertFalse(FForm.BtnModelsDev.Visible);
+    FForm.ModelsDevClick(nil);
+    AssertEquals(0, TOfflineRanking(FForm).Refreshes);
     AssertTrue(FForm.BtnDetails.Enabled);
     AssertFalse(FForm.BtnUse.Enabled);
     AssertEquals(3, FForm.Approved.RowCount);
@@ -483,6 +643,9 @@ begin
     AssertEquals('Iniciar comparação',FForm.BtnStart.Caption);
     AssertEquals('Nota ↓',FForm.Approved.Cells[2,0]);
     AssertEquals('Associar do zero',FForm.ChkNew.Caption);
+    AssertEquals('Atualizar Models.dev', FForm.BtnModelsDev.Caption);
+    AssertTrue(FForm.LblRanking.Left + FForm.LblRanking.Width < FForm.BtnModelsDev.Left);
+    AssertTrue(FForm.BtnModelsDev.Left + FForm.BtnModelsDev.Width < FForm.ViewMode.Left);
     AssertTrue(FForm.BtnCases.Left+FForm.BtnCases.Width < FForm.BtnDetails.Left);
     CaptureIfRequested('inicial');
     FForm.BtnSelect.Click;

@@ -3,6 +3,10 @@ iBiblia portable release - third-party runtime notices
 The release-manifest.json file identifies the exact source commit, toolchain,
 runtime dependency versions, and hashes shipped in this archive.
 
+Models.dev provider metadata
+https://github.com/anomalyco/models.dev
+Copyright (c) 2025 models.dev. See modelsdev/LICENSE.txt for the MIT license.
+
 PCRE 6.7 with the iBiblia/Lazarus exports
 Source is preserved in the iBiblia repository under pcre-6.7-lazarus/.
 Copyright University of Cambridge and Google Inc.; redistribution conditions

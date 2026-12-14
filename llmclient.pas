@@ -73,6 +73,7 @@ type
     FDefinition: TAIProviderDefinition;
     FProtocol: TAIProviderProtocol;
     FNativeJSON: Boolean;
+    FFastEffort: string;
     FChatGPTVersion: Int64;
     procedure BindProvider(const Definition: TAIProviderDefinition; UseResponses, UseNativeJSON: Boolean);
   protected
@@ -105,7 +106,8 @@ function CreateBackend(const Definition: TAIProviderDefinition; const Model, Api
   UseResponses, UseNativeJSON: Boolean; Timeout: Integer = 60000): TBaseLLMClient; overload;
 function CreateBackend(const Provider, Model, ApiKey: string; Timeout: Integer = 60000): TBaseLLMClient; overload;
 function CreateBackend(const Model: string; const ApiKey: string; Timeout: Integer = 60000): TBaseLLMClient; overload; // Legacy support
-function GetModelInfo(const Model: string): TLLMModelInfo;
+function GetModelInfo(const Model: string): TLLMModelInfo; overload;
+function GetModelInfo(const Provider, Model: string): TLLMModelInfo; overload;
 function FastResponseEffort(const Provider, Model: string): string;
 procedure ReloadModelRegistry;
 function HasUsage(const Usage: TLLMUsage): Boolean;
@@ -127,7 +129,7 @@ implementation
 
 uses
   jsonparser, httpprotocol, tls_runtime, ai_debug, ai_provider_http, DateUtils, Math,
-  ai_chatgpt_session, ai_chatgpt_responses, ai_chatgpt_http;
+  ai_chatgpt_session, ai_chatgpt_responses, ai_chatgpt_http, ai_models_dev;
 
 resourcestring
   SAIProviderUnknown = 'Unknown AI provider.';
@@ -139,14 +141,22 @@ resourcestring
   SAINoUsableText = 'The AI provider returned no usable text.';
 
 type
-  TLLMModelEntry = record
+  TDefaultModelEntry = record
     Name: string;
     Info: TLLMModelInfo;
   end;
+  TLLMModelEntry = record
+    Name: string;
+    Info: TLLMModelInfo;
+    HasJSONOverride: Boolean;
+    FastEffort: string;
+  end;
+  TModelRegistry = array of TLLMModelEntry;
 
 const
   MODEL_REGISTRY_FILE_NAME = 'iBiblia.models.json';
-  DEFAULT_MODEL_INFO: array[0..20] of TLLMModelEntry = (
+  BackendProvider: array[TLLMBackend] of string = ('OpenAI', 'DeepSeek', 'Google');
+  DEFAULT_MODEL_INFO: array[0..20] of TDefaultModelEntry = (
     (Name: 'deepseek-flash'; Info: (Backend: lbDeepSeek; SupportsStructOutput: True)),
     (Name: 'deepseek-v4-flash'; Info: (Backend: lbDeepSeek; SupportsStructOutput: True)),
     (Name: 'deepseek-v4-pro'; Info: (Backend: lbDeepSeek; SupportsStructOutput: True)),
@@ -171,12 +181,17 @@ const
   );
 
 var
-  ModelRegistry: array of TLLMModelEntry;
+  ModelRegistry: TModelRegistry;
   ModelRegistryLoaded: Boolean = False;
+  RegistryLock: TRTLCriticalSection;
 
 function GetModelRegistryFilePath: string;
 begin
-  Result := IncludeTrailingPathDelimiter(ExtractFilePath(ParamStr(0))) + MODEL_REGISTRY_FILE_NAME;
+  Result := ExtractFilePath(ParamStr(0));
+  {$IFDEF FPCUNIT}
+  Result := ExpandFileName(Result + '..' + PathDelim);
+  {$ENDIF}
+  Result := IncludeTrailingPathDelimiter(Result) + MODEL_REGISTRY_FILE_NAME;
 end;
 
 function TryParseBackend(const Provider: string; out Backend: TLLMBackend): Boolean;
@@ -196,15 +211,28 @@ procedure LoadDefaultModelRegistry;
 var
   i: Integer;
 begin
+  ModelRegistry := nil;
   SetLength(ModelRegistry, Length(DEFAULT_MODEL_INFO));
   for i := Low(DEFAULT_MODEL_INFO) to High(DEFAULT_MODEL_INFO) do
-    ModelRegistry[i] := DEFAULT_MODEL_INFO[i];
+  begin
+    ModelRegistry[i].Name := DEFAULT_MODEL_INFO[i].Name;
+    ModelRegistry[i].Info := DEFAULT_MODEL_INFO[i].Info;
+    ModelRegistry[i].HasJSONOverride := True;
+  end;
+end;
+
+function EnabledFlag(const Obj: TJSONObject; const Name: string): Boolean;
+var Field: TJSONData;
+begin
+  Field := Obj.Find(Name);
+  Result := Assigned(Field) and (Field.JSONType = jtBoolean) and Field.AsBoolean;
 end;
 
 function TryLoadModelRegistryFromJson(const Root: TJSONData): Boolean;
 var
   ModelsArray: TJSONArray;
   ModelObj: TJSONObject;
+  Field: TJSONData;
   EntryInfo: TLLMModelInfo;
   EntryName: string;
   ProviderName: string;
@@ -248,7 +276,18 @@ begin
       Continue;
     end;
 
-    EntryInfo.SupportsStructOutput := ModelObj.Get('supports_struct_output', False);
+    ModelRegistry[ValidCount].HasJSONOverride := Assigned(ModelObj.Find('supports_struct_output'));
+    EntryInfo.SupportsStructOutput := EnabledFlag(ModelObj, 'supports_struct_output');
+    Field := ModelObj.Find('fast_effort');
+    if Assigned(Field) then
+    begin
+      // An explicit default or invalid option disables automatic effort selection.
+      ModelRegistry[ValidCount].FastEffort := 'default';
+      if (Field.JSONType = jtString) and
+        (((EntryInfo.Backend = lbOpenAI) and (Field.AsString = 'none')) or
+         ((EntryInfo.Backend = lbDeepSeek) and (Field.AsString = 'disabled'))) then
+        ModelRegistry[ValidCount].FastEffort := Field.AsString;
+    end;
     ModelRegistry[ValidCount].Name := EntryName;
     ModelRegistry[ValidCount].Info := EntryInfo;
     Inc(ValidCount);
@@ -313,32 +352,76 @@ end;
 
 procedure ReloadModelRegistry;
 begin
-  ModelRegistryLoaded := False;
-  SetLength(ModelRegistry, 0);
-  EnsureModelRegistryLoaded;
+  EnterCriticalSection(RegistryLock);
+  try
+    ModelRegistryLoaded := False;
+    ModelRegistry := nil;
+    EnsureModelRegistryLoaded;
+  finally
+    LeaveCriticalSection(RegistryLock);
+  end;
 end;
 
-function FastResponseEffort(const Provider, Model: string): string;
+function RegistrySnapshot: TModelRegistry;
 begin
-  if (Provider = 'OpenAI') and ((Model = 'gpt-6-luna') or (Model = 'gpt-6.1-terra')) then
-    Exit('none');
-  if (Provider = 'DeepSeek') and (Model = 'deepseek-flash') then
-    Exit('disabled');
-  Result := 'default';
+  // Workers retain their immutable array if the options dialog reloads the file.
+  EnterCriticalSection(RegistryLock);
+  try
+    EnsureModelRegistryLoaded;
+    Result := ModelRegistry;
+  finally
+    LeaveCriticalSection(RegistryLock);
+  end;
 end;
 
-function TryFindRegisteredModelInfo(const Model: string; out Info: TLLMModelInfo): Boolean;
+function TryFindRegisteredModel(const Provider, Model: string; out Entry: TLLMModelEntry): Boolean;
 var
   i: Integer;
+  Registry: TModelRegistry;
 begin
-  EnsureModelRegistryLoaded;
-  for i := Low(ModelRegistry) to High(ModelRegistry) do
-    if SameText(ModelRegistry[i].Name, Model) then
+  Registry := RegistrySnapshot;
+  for i := Low(Registry) to High(Registry) do
+    if (Registry[i].Name = Model) and
+      ((Provider = '') or (BackendProvider[Registry[i].Info.Backend] = Provider)) then
     begin
-      Info := ModelRegistry[i].Info;
+      Entry := Registry[i];
       Exit(True);
     end;
   Result := False;
+end;
+
+function FastResponseEffort(const Provider, Model: string): string;
+var
+  Entry: TLLMModelEntry;
+  Row, Capabilities, Reasoning: TJSONObject;
+  Levels: TJSONData;
+  I: Integer;
+begin
+  Result := 'default';
+  if (Provider <> 'OpenAI') and (Provider <> 'DeepSeek') then Exit;
+  if TryFindRegisteredModel(Provider, Model, Entry) and (Entry.FastEffort <> '') then
+    Exit(Entry.FastEffort);
+  // Only use declared reasoning controls. The catalog's fast mode can buy priority.
+  Row := ModelsDevModel(Provider, Model);
+  if Row = nil then Exit;
+  try
+    Capabilities := Row.Get('capabilities', TJSONObject(nil));
+    if Capabilities = nil then Exit;
+    Reasoning := Capabilities.Get('reasoning', TJSONObject(nil));
+    if (Reasoning = nil) or not EnabledFlag(Reasoning, 'supported') then Exit;
+    if Provider = 'DeepSeek' then
+    begin
+      if EnabledFlag(Reasoning, 'toggle') then Result := 'disabled';
+      Exit;
+    end;
+    Levels := Reasoning.Find('effort');
+    if Levels is TJSONArray then
+      for I := 0 to Levels.Count - 1 do
+        if (Levels.Items[I].JSONType = jtString) and (Levels.Items[I].AsString = 'none') then
+          Exit('none');
+  finally
+    Row.Free;
+  end;
 end;
 
 function HasUsage(const Usage: TLLMUsage): Boolean;
@@ -361,6 +444,7 @@ var
   i: Integer;
   backend: TLLMBackend;
   filterFound: Boolean;
+  Registry: TModelRegistry;
 begin
   if not Assigned(List) then Exit;
   // A subscription has its own account-specific catalog, never the API registry.
@@ -369,7 +453,7 @@ begin
     List.Clear;
     Exit;
   end;
-  EnsureModelRegistryLoaded;
+  Registry := RegistrySnapshot;
   filterFound := False;
   if FilterProvider <> '' then
   begin
@@ -381,10 +465,10 @@ begin
   List.BeginUpdate;
   try
     List.Clear;
-    for i := Low(ModelRegistry) to High(ModelRegistry) do
+    for i := Low(Registry) to High(Registry) do
     begin
-      if (not filterFound) or (ModelRegistry[i].Info.Backend = backend) then
-        List.Add(ModelRegistry[i].Name);
+      if (not filterFound) or (Registry[i].Info.Backend = backend) then
+        List.Add(Registry[i].Name);
     end;
   finally
     List.EndUpdate;
@@ -406,23 +490,39 @@ begin
 end;
 
 function GetModelInfo(const Model: string): TLLMModelInfo;
-var
-  res: TLLMModelInfo;
 begin
-  if TryFindRegisteredModelInfo(Model, res) then
-    Exit(res);
-  // Fallback: try to infer backend by common prefixes and disable structured output by default
-  if (Pos('gemini', LowerCase(Model)) = 1) then
+  Result := GetModelInfo('', Model);
+end;
+
+function GetModelInfo(const Provider, Model: string): TLLMModelInfo;
+var
+  Entry: TLLMModelEntry;
+  Row, Capabilities: TJSONObject;
+begin
+  Result := Default(TLLMModelInfo);
+  if TryFindRegisteredModel(Provider, Model, Entry) then
   begin
-    res.Backend := lbGoogle; res.SupportsStructOutput := False; Exit(res);
-  end;
-  if (Pos('deepseek', LowerCase(Model)) = 1) then
+    if Entry.HasJSONOverride then Exit(Entry.Info);
+    Result.Backend := Entry.Info.Backend;
+  end
+  else if Provider <> '' then
   begin
-    res.Backend := lbDeepSeek; res.SupportsStructOutput := False; Exit(res);
+    if not TryParseBackend(Provider, Result.Backend) or
+       (Provider <> BackendProvider[Result.Backend]) then Exit;
+  end
+  // Only legacy connections without a provider use name-based inference.
+  else if Pos('gemini', LowerCase(Model)) = 1 then Result.Backend := lbGoogle
+  else if Pos('deepseek', LowerCase(Model)) = 1 then Result.Backend := lbDeepSeek
+  else Result.Backend := lbOpenAI;
+  Row := ModelsDevModel(BackendProvider[Result.Backend], Model);
+  if Row = nil then Exit;
+  try
+    Capabilities := Row.Get('capabilities', TJSONObject(nil));
+    if Capabilities <> nil then
+      Result.SupportsStructOutput := EnabledFlag(Capabilities, 'structured_output');
+  finally
+    Row.Free;
   end;
-  // Assume OpenAI-compatible by default (gpt-, o1, o3, etc.)
-  Result.Backend := lbOpenAI;
-  Result.SupportsStructOutput := False;
 end;
 
 function CreateBackend(const Provider, Model, ApiKey: string; Timeout: Integer = 60000): TBaseLLMClient;
@@ -504,6 +604,7 @@ begin
   FDefinition.BaseURL := NormalizeProviderBaseURL(Definition.BaseURL);
   FProvider := Definition.Id;
   if UsesChatGPTPlan(FProvider) then FChatGPTVersion := ChatGPTSessionVersion;
+  if Definition.IsBuiltin then FFastEffort := FastResponseEffort(FProvider, FModel);
   FProtocol := Definition.Protocol;
   if Definition.IsBuiltin and SameText(Definition.Id,'OpenAI') then
     if UseResponses then FProtocol := appOpenAIResponses else FProtocol := appOpenAIChat;
@@ -523,7 +624,7 @@ begin
   inherited Create(AModel,AApiKey,ATimeout);
   if not TryBuiltinAIProvider(ProviderID,Definition) then
     raise EArgumentException.Create(SAIProviderUnknown);
-  BindProvider(Definition,False,GetModelInfo(AModel).SupportsStructOutput);
+  BindProvider(Definition,False,GetModelInfo(Definition.Id, AModel).SupportsStructOutput);
 end;
 
 constructor TOpenAIBackend.Create(const AModel, AApiKey: string; ATimeout: Integer);
@@ -748,7 +849,7 @@ end;
 function TProviderLLMClient.Generate(const Messages: array of TLLMMessage;
   Format: TLLMOutputFormat): TLLMResponse;
 var Request, Obj: TJSONObject; Raw, ErrorField: TJSONData;
-    URL, ModelName, Reply, Effort: string; NativeJSON: Boolean;
+    URL, ModelName, Reply: string; NativeJSON: Boolean;
     PlanRequest: TChatGPTUsageGuard;
 begin
   Result := Default(TLLMResponse);
@@ -812,15 +913,14 @@ begin
     end;
     if PreferFastResponse and FDefinition.IsBuiltin then
     begin
-      Effort := FastResponseEffort(FProvider, FModel);
-      if Effort = 'none' then
+      if FFastEffort = 'none' then
       begin
         if FProtocol = appOpenAIResponses then
           Request.Add('reasoning', TJSONObject.Create(['effort', 'none']))
         else
           Request.Add('reasoning_effort', 'none');
       end
-      else if Effort = 'disabled' then
+      else if FFastEffort = 'disabled' then
         Request.Add('thinking', TJSONObject.Create(['type', 'disabled']));
     end;
     FLastUsage.RequestUTC := LocalTimeToUniversal(Now);
@@ -850,4 +950,8 @@ begin
   finally Raw.Free end;
 end;
 
+initialization
+  InitCriticalSection(RegistryLock);
+finalization
+  DoneCriticalSection(RegistryLock);
 end.

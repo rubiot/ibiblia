@@ -113,11 +113,22 @@ object FrmAssociationRanking: TFrmAssociationRanking
   object LblRanking: TLabel
     Left = 300
     Top = 14
-    Width = 344
+    Width = 204
     Height = 28
     Anchors = [akLeft, akTop, akRight]
     AutoSize = False
     ShowAccelChar = False
+  end
+  object BtnModelsDev: TButton
+    Left = 512
+    Top = 8
+    Width = 156
+    Height = 34
+    Anchors = [akRight, akTop]
+    ShowHint = True
+    Visible = False
+    TabOrder = 7
+    OnClick = ModelsDevClick
   end
   object ViewMode: TComboBox
     Left = 676
@@ -125,7 +136,7 @@ object FrmAssociationRanking: TFrmAssociationRanking
     Width = 308
     Height = 27
     Anchors = [akRight, akTop]
-    TabOrder = 7
+    TabOrder = 8
     Style = csDropDownList
     OnChange = ViewChanged
   end
@@ -164,7 +175,7 @@ object FrmAssociationRanking: TFrmAssociationRanking
     Width = 684
     Height = 171
     Anchors = [akLeft, akTop, akRight, akBottom]
-    TabOrder = 8
+    TabOrder = 9
     ColCount = 6
     ColumnClickSorts = False
     OnHeaderClick = SortClick
@@ -197,7 +208,7 @@ object FrmAssociationRanking: TFrmAssociationRanking
     Width = 684
     Height = 120
     Anchors = [akLeft, akRight, akBottom]
-    TabOrder = 9
+    TabOrder = 10
     ColCount = 3
     FixedCols = 0
     RowCount = 2
@@ -240,7 +251,7 @@ object FrmAssociationRanking: TFrmAssociationRanking
     Width = 150
     Height = 34
     Anchors = [akRight, akBottom]
-    TabOrder = 16
+    TabOrder = 17
     Visible = False
     OnClick = PauseClick
   end
@@ -250,7 +261,7 @@ object FrmAssociationRanking: TFrmAssociationRanking
     Width = 154
     Height = 34
     Anchors = [akRight, akBottom]
-    TabOrder = 17
+    TabOrder = 18
     Visible = False
     OnClick = ManageClick
   end
@@ -260,7 +271,7 @@ object FrmAssociationRanking: TFrmAssociationRanking
     Width = 968
     Height = 9
     Anchors = [akLeft, akRight, akBottom]
-    TabOrder = 10
+    TabOrder = 11
   end
   object LblStatus: TLabel
     Left = 16
@@ -278,7 +289,7 @@ object FrmAssociationRanking: TFrmAssociationRanking
     Width = 188
     Height = 34
     Anchors = [akLeft, akBottom]
-    TabOrder = 11
+    TabOrder = 12
     OnClick = StartClick
   end
   object BtnCases: TButton
@@ -287,7 +298,7 @@ object FrmAssociationRanking: TFrmAssociationRanking
     Width = 140
     Height = 34
     Anchors = [akLeft, akBottom]
-    TabOrder = 12
+    TabOrder = 13
     OnClick = DetailsClick
   end
   object BtnDetails: TButton
@@ -296,7 +307,7 @@ object FrmAssociationRanking: TFrmAssociationRanking
     Width = 140
     Height = 34
     Anchors = [akRight, akBottom]
-    TabOrder = 13
+    TabOrder = 14
     OnClick = DetailsClick
   end
   object BtnUse: TButton
@@ -305,7 +316,7 @@ object FrmAssociationRanking: TFrmAssociationRanking
     Width = 216
     Height = 34
     Anchors = [akRight, akBottom]
-    TabOrder = 14
+    TabOrder = 15
     OnClick = UseClick
   end
   object BtnClose: TButton
@@ -314,7 +325,7 @@ object FrmAssociationRanking: TFrmAssociationRanking
     Width = 138
     Height = 34
     Anchors = [akRight, akBottom]
-    TabOrder = 15
+    TabOrder = 16
     Cancel = True
     ModalResult = 2
   end

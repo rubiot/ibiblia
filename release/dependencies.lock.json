@@ -134,6 +134,30 @@
       "destination": "iBiblia.models.json"
     },
     {
+      "source": "iBiblia.pricing.json",
+      "destination": "iBiblia.pricing.json"
+    },
+    {
+      "source": "modelsdev/openai.json",
+      "destination": "modelsdev/openai.json"
+    },
+    {
+      "source": "modelsdev/openai-chatgpt.json",
+      "destination": "modelsdev/openai-chatgpt.json"
+    },
+    {
+      "source": "modelsdev/google.json",
+      "destination": "modelsdev/google.json"
+    },
+    {
+      "source": "modelsdev/deepseek.json",
+      "destination": "modelsdev/deepseek.json"
+    },
+    {
+      "source": "modelsdev/LICENSE.txt",
+      "destination": "modelsdev/LICENSE.txt"
+    },
+    {
       "source": "languages/iBiblia.en.po",
       "destination": "languages/iBiblia.en.po"
     },

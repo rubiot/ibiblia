@@ -10679,8 +10679,37 @@ msgid "Up to %d calls · Projected cost without early exits %s · Charges may ap
 msgstr "Up to %d calls · Projected cost without early exits %s · Charges may apply."
 
 #: formassociationranking.srforecast
-msgid "Reference of 450 input and 50 output tokens per call, without cache. This is not a cap. Prices are estimates from iBiblia.pricing.json."
-msgstr "Reference of 450 input and 50 output tokens per call, without cache. This is not a cap. Prices are estimates from iBiblia.pricing.json."
+msgid "Estimate for 450 input and 50 output tokens per call, without cache. Uses Models.dev and local prices when available. Actual charges may vary."
+msgstr "Estimate for 450 input and 50 output tokens per call, without cache. Uses Models.dev and local prices when available. Actual charges may vary."
+
+#: formassociationranking.srmodelsdevrefresh
+msgid "Refresh Models.dev"
+msgstr "Refresh Models.dev"
+
+#: formassociationranking.srmodelsdevhint
+msgid "Refresh public model data for this provider. No API key, project text or model selection is sent."
+msgstr "Refresh public model data for this provider. No API key, project text or model selection is sent."
+
+#: formassociationranking.srmodelsdevbundled
+msgid "Using the Models.dev catalog included with iBiblia."
+msgstr "Using the Models.dev catalog included with iBiblia."
+
+#: formassociationranking.srmodelsdevcached
+#, object-pascal-format
+msgid "Models.dev catalog last updated on %s."
+msgstr "Models.dev catalog last updated on %s."
+
+#: formassociationranking.srmodelsdevloading
+msgid "Updating the Models.dev catalog…"
+msgstr "Updating the Models.dev catalog…"
+
+#: formassociationranking.srmodelsdevdone
+msgid "Models.dev catalog updated."
+msgstr "Models.dev catalog updated."
+
+#: formassociationranking.srmodelsdevfailed
+msgid "Could not update Models.dev. You can continue with the current catalog."
+msgstr "Could not update Models.dev. You can continue with the current catalog."
 
 #: formassociationranking.srmissing
 msgid "unavailable"

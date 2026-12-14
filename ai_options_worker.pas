@@ -7,7 +7,7 @@ interface
 uses Classes, SysUtils, ai_effective_settings;
 
 type
-  TAIOptionsOperation = (aoListModels, aoTestConnection, aoChatGPTLogin,
+  TAIOptionsOperation = (aoListModels, aoTestConnection, aoModelsDev, aoChatGPTLogin,
     aoChatGPTSwitch, aoChatGPTRefresh, aoChatGPTSelect, aoChatGPTSignOut);
   IAIOptionsTask = interface
     ['{BBA934C8-7FF2-4444-9D17-420711DE2776}']
@@ -24,7 +24,7 @@ function StartAIOptionsTask(Operation: TAIOptionsOperation;
 implementation
 
 uses llmclient, ai_model_discovery, ai_chatgpt_session, ai_chatgpt_login,
-  ai_chatgpt_http, ai_chatgpt_accounts, ai_providers;
+  ai_chatgpt_http, ai_chatgpt_accounts, ai_providers, ai_models_dev;
 
 resourcestring
   rsEmptyReply = 'The provider returned an empty response.';
@@ -112,6 +112,7 @@ begin
   try
     if FOperation >= aoChatGPTLogin then CheckChatGPTSession(FVersion);
     case FOperation of
+      aoModelsDev: Exit;
       aoChatGPTSignOut: ClearChatGPTSession;
       aoChatGPTLogin, aoChatGPTSwitch, aoChatGPTSelect, aoChatGPTRefresh:
         if FClientID <> '' then LoadChatGPTAccount(FClientID)
@@ -191,6 +192,11 @@ begin
     try
       if FOperation >= aoChatGPTLogin then
         ExecutePlan
+      else if FOperation = aoModelsDev then
+      begin
+        if not RefreshModelsDev(FConnection.Provider) then
+          FResult.ErrorMessage := 'Models.dev';
+      end
       else if UsesChatGPTPlan(FConnection.Provider) then
         raise EInvalidOperation.Create(rsEmptyReply)
       else if FOperation = aoListModels then
@@ -234,7 +240,8 @@ begin
   Worker := TOptionsWorker.Create(True);
   try
     Worker.FOperation := Operation;
-    Worker.FConnection := Connection;
+    if Operation = aoModelsDev then Worker.FConnection.Provider := Connection.Provider
+    else Worker.FConnection := Connection;
     Worker.FResult := State;
     Worker.FLifetime := Result;
     Worker.FreeOnTerminate := True;

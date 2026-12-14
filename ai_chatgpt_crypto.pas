@@ -10,6 +10,7 @@ type
   EChatGPTIdentityError = class(Exception);
 
 function ChatGPTRandomURL: string;
+function SHA256Hex(const Data: string): string;
 function ChatGPTChallenge(const Verifier: string): string;
 procedure ValidateChatGPTIDToken(const IDToken, JWKS, ClientID, Nonce: string;
   out Subject, Email: string);
@@ -152,6 +153,15 @@ begin
   raise EChatGPTIdentityError.Create(SCryptoUnavailable);
 end;
 {$ENDIF}
+
+function SHA256Hex(const Data: string): string;
+var Digest: string; I: Integer;
+begin
+  Digest := SHA256(Data);
+  Result := '';
+  for I := 1 to Length(Digest) do Result := Result + IntToHex(Ord(Digest[I]), 2);
+  Result := LowerCase(Result);
+end;
 
 function ChatGPTChallenge(const Verifier: string): string;
 begin

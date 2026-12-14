@@ -13,12 +13,8 @@ function CompleteTokenUsage(const Usage: TLLMUsage; out Total: Int64): Boolean;
 
 implementation
 
-uses Classes, SysUtils, DateUtils, Math, fpjson, jsonparser;
-
-type
-  TModelRates = record
-    Input, Output, Cached, WriteRate, OffPeak: Double;
-  end;
+uses Classes, SysUtils, DateUtils, Math, fpjson, jsonparser, ai_providers,
+  ai_models_dev, ai_models_dev_prices;
 
 var
   Catalog: TJSONObject;
@@ -58,10 +54,10 @@ begin
   Result := (Value >= 0) and not IsInfinite(Value) and not IsNan(Value);
 end;
 
-function ReadRates(const Provider, Model: string; UTC: TDateTime; out Rates: TModelRates): Boolean;
+function ReadLocalRates(Row: TJSONObject; UTC: TDateTime; out Rates: TModelRates): Boolean;
 var
-  Row, Providers: TJSONObject;
   Change: TJSONObject;
+  Factor: Double;
 
   function ReadPrice(const Name: string; out Value: Double): Boolean;
   var Field: TJSONData;
@@ -75,13 +71,6 @@ var
 
 begin
   Result := False;
-  LoadCatalog;
-  if Catalog = nil then Exit;
-  Providers := Catalog.Get('providers', TJSONObject(nil));
-  if Providers = nil then Exit;
-  Row := Providers.Get(Provider, TJSONObject(nil));
-  if Row = nil then Exit;
-  Row := Row.Get(Model, TJSONObject(nil));
   if Row = nil then Exit;
   Change := Row.Get('next', TJSONObject(nil));
   if (Change <> nil) and (FormatDateTime('yyyy-mm-dd', UTC) >= Change.Get('from', '9999-12-31')) then
@@ -89,14 +78,44 @@ begin
   if not ReadPrice('input', Rates.Input) or not ReadPrice('output', Rates.Output) then Exit;
   ReadPrice('cached', Rates.Cached);
   ReadPrice('cache_write', Rates.WriteRate);
-  if not ReadPrice('off_peak_factor', Rates.OffPeak) then Rates.OffPeak := 1;
+  // The legacy table starts at peak rates. Models.dev applies its own UTC rules.
+  if ReadPrice('off_peak_factor', Factor) and
+     ((DayOfTheWeek(UTC) > 5) or not (HourOf(UTC) in [1..3, 6..9])) then
+  begin
+    Rates.Input := Rates.Input * Factor;
+    Rates.Output := Rates.Output * Factor;
+    if Rates.Cached >= 0 then Rates.Cached := Rates.Cached * Factor;
+    if Rates.WriteRate >= 0 then Rates.WriteRate := Rates.WriteRate * Factor;
+  end;
   Result := True;
+end;
+
+function ReadRates(const Provider, Model: string; UTC: TDateTime; PromptTokens: Integer;
+  out Rates: TModelRates): Boolean;
+var
+  Row, Remote: TJSONObject;
+begin
+  if UsesChatGPTPlan(Provider) then Exit(False);
+  LoadCatalog;
+  Row := Catalog;
+  if Assigned(Row) then Row := Row.Get('providers', TJSONObject(nil));
+  if Assigned(Row) then Row := Row.Get(Provider, TJSONObject(nil));
+  if Assigned(Row) then Row := Row.Get(Model, TJSONObject(nil));
+  if Assigned(Row) and Row.Get('override', False) and ReadLocalRates(Row, UTC, Rates) then
+    Exit(True);
+  Remote := ModelsDevModel(Provider, Model);
+  try
+    if ModelsDevTextRates(Remote, UTC, PromptTokens, Rates) then Exit(True);
+  finally
+    Remote.Free;
+  end;
+  Result := ReadLocalRates(Row, UTC, Rates);
 end;
 
 function HasModelPrice(const Provider, Model: string): Boolean;
 var Rates: TModelRates;
 begin
-  Result := ReadRates(Provider, Model, LocalTimeToUniversal(Now), Rates);
+  Result := ReadRates(Provider, Model, LocalTimeToUniversal(Now), 0, Rates);
 end;
 
 function HasBreakdown(const Usage: TLLMUsage): Boolean;
@@ -124,12 +143,6 @@ begin
   Result := True;
 end;
 
-function OffPeak(UTC: TDateTime): Boolean;
-begin
-  // Published DeepSeek UTC schedule, excluding exceptional holidays.
-  Result := (DayOfTheWeek(UTC) > 5) or not (HourOf(UTC) in [1..3, 6..9]);
-end;
-
 function EstimateModelCost(const Provider, Model: string; const Usage: TLLMUsage;
   out USD: Double): Boolean;
 var
@@ -139,6 +152,7 @@ var
   Amount: Double;
 begin
   USD := 0;
+  if UsesChatGPTPlan(Provider) then Exit(False);
   if Usage.CostKnown then
   begin
     if not ValidPrice(Usage.CostUSD) then Exit(False);
@@ -148,7 +162,7 @@ begin
   if not HasBreakdown(Usage) or not CompleteTokenUsage(Usage, Total) then Exit(False);
   UTC := Usage.RequestUTC;
   if UTC = 0 then UTC := LocalTimeToUniversal(Now);
-  if not ReadRates(Provider, Model, UTC, Rates) then Exit(False);
+  if not ReadRates(Provider, Model, UTC, Usage.PromptTokens, Rates) then Exit(False);
   // Cache reads and writes are subsets of the prompt, not additional tokens.
   Regular := Int64(Usage.PromptTokens) - Usage.CachedTokens - Usage.CacheWriteTokens;
   if (Regular < 0) or (Usage.CachedTokens < 0) or (Usage.CacheWriteTokens < 0) or
@@ -156,7 +170,6 @@ begin
      ((Usage.CacheWriteTokens > 0) and (Rates.WriteRate < 0)) then Exit(False);
   Amount := Regular * Rates.Input + Usage.CompletionTokens * Rates.Output +
     Usage.CachedTokens * Rates.Cached + Usage.CacheWriteTokens * Rates.WriteRate;
-  if OffPeak(UTC) then Amount := Amount * Rates.OffPeak;
   USD := Amount / 1000000;
   Result := ValidPrice(USD);
 end;

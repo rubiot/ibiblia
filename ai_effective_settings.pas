@@ -248,8 +248,7 @@ begin
   end;
   Connection.UseResponses := RouteToResponses(Connection.Definition, Connection.Model);
   Connection.UseNativeJSON := Connection.Definition.IsBuiltin and
-    SameText(AIProviderForModel(Connection.Model), Connection.Provider) and
-    GetModelInfo(Connection.Model).SupportsStructOutput;
+    GetModelInfo(Connection.Provider, Connection.Model).SupportsStructOutput;
 end;
 
 function ConnectionForModel(const Connection: TAIResolvedConnection;

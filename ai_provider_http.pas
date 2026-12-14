@@ -16,7 +16,7 @@ type
   end;
 
 function ProviderRequest(const URL, Method, ApiKey, Body: string;
-  IsGoogle: Boolean; Timeout: Integer): string;
+  IsGoogle: Boolean; Timeout: Integer; MaxBytes: Integer = 0): string;
 
 implementation
 
@@ -24,6 +24,11 @@ uses Classes, fphttpclient, ssockets, uriparser, tls_runtime, ai_providers
   {$IFDEF WINDOWS}, Windows, WinHttp{$ENDIF};
 
 type
+  TProviderResponseStream = class(TStringStream)
+    Limit: Integer;
+    function Write(const Buffer; Count: LongInt): LongInt; override;
+  end;
+
   TProviderHTTPClient = class(TIBibliaHTTPSClient)
   protected
     function GetSocketHandler(const UseSSL: Boolean): TSocketHandler; override;
@@ -37,6 +42,13 @@ resourcestring
   SProviderDenied = 'The AI provider rejected the credential or access to this resource (HTTP %d).';
   SProviderLimit = 'The AI provider rate limit or quota was reached (HTTP %d).';
   SInvalidRequest = 'Invalid HTTP request.';
+
+function TProviderResponseStream.Write(const Buffer; Count: LongInt): LongInt;
+begin
+  if (Limit > 0) and (Position + Count > Limit) then
+    raise EStreamError.Create(SInvalidRequest);
+  Result := inherited Write(Buffer, Count);
+end;
 
 constructor EAIProviderHTTPError.CreateStatus(Code: Integer; const Detail: string);
 begin
@@ -138,10 +150,11 @@ end;
 {$ENDIF}
 
 function ProviderRequest(const URL, Method, ApiKey, Body: string;
-  IsGoogle: Boolean; Timeout: Integer): string;
+  IsGoogle: Boolean; Timeout: Integer; MaxBytes: Integer): string;
 var
   HTTP: TProviderHTTPClient;
-  RequestStream, ResponseStream: TStringStream;
+  RequestStream: TStringStream;
+  ResponseStream: TProviderResponseStream;
   QueryStart: Integer;
   AuthName, AuthValue: string;
 begin
@@ -178,7 +191,8 @@ begin
       HTTP.AddHeader('Content-Type','application/json');
       HTTP.RequestBody := RequestStream;
     end;
-    ResponseStream := TStringStream.Create('');
+    ResponseStream := TProviderResponseStream.Create('');
+    ResponseStream.Limit := MaxBytes;
     HTTP.HTTPMethod(Method,URL,ResponseStream,[]);
     CheckStatus(HTTP.ResponseStatusCode);
     Result := ResponseStream.DataString;

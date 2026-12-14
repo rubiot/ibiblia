@@ -10730,8 +10730,37 @@ msgid "Up to %d calls · Projected cost without early exits %s · Charges may ap
 msgstr "Até %d chamadas · Custo previsto sem eliminações %s · Pode haver cobrança."
 
 #: formassociationranking.srforecast
-msgid "Reference of 450 input and 50 output tokens per call, without cache. This is not a cap. Prices are estimates from iBiblia.pricing.json."
-msgstr "Referência de 450 tokens de entrada e 50 de saída por chamada, sem cache. O valor pode variar. Tarifas estimadas a partir de iBiblia.pricing.json."
+msgid "Estimate for 450 input and 50 output tokens per call, without cache. Uses Models.dev and local prices when available. Actual charges may vary."
+msgstr "Estimativa para 450 tokens de entrada e 50 de saída por chamada, sem cache. Usa tarifas do Models.dev e do catálogo local, quando disponíveis. O valor cobrado pode variar."
+
+#: formassociationranking.srmodelsdevrefresh
+msgid "Refresh Models.dev"
+msgstr "Atualizar Models.dev"
+
+#: formassociationranking.srmodelsdevhint
+msgid "Refresh public model data for this provider. No API key, project text or model selection is sent."
+msgstr "Atualiza os dados públicos deste provedor. Nenhuma chave, texto do projeto ou seleção de modelos é enviada."
+
+#: formassociationranking.srmodelsdevbundled
+msgid "Using the Models.dev catalog included with iBiblia."
+msgstr "Em uso o catálogo do Models.dev incluído no iBíblia."
+
+#: formassociationranking.srmodelsdevcached
+#, object-pascal-format
+msgid "Models.dev catalog last updated on %s."
+msgstr "Última atualização do catálogo do Models.dev em %s."
+
+#: formassociationranking.srmodelsdevloading
+msgid "Updating the Models.dev catalog…"
+msgstr "Atualizando o catálogo do Models.dev…"
+
+#: formassociationranking.srmodelsdevdone
+msgid "Models.dev catalog updated."
+msgstr "Catálogo do Models.dev atualizado."
+
+#: formassociationranking.srmodelsdevfailed
+msgid "Could not update Models.dev. You can continue with the current catalog."
+msgstr "Não foi possível atualizar o Models.dev. Você pode continuar com o catálogo atual."
 
 #: formassociationranking.srmissing
 msgid "unavailable"
