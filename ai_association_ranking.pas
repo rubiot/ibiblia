@@ -425,7 +425,7 @@ function TModelEvaluation.MedianSeconds: Double;
 var
   Times: array of Double;
   I, J: Integer;
-  Seconds: Double;
+  Milliseconds: Double;
 begin
   if Calls = 0 then Exit(0);
   // Sorting may compare the same evaluation many times between responses.
@@ -433,16 +433,16 @@ begin
   SetLength(Times, Calls);
   for I := 0 to Calls-1 do
   begin
-    Seconds := Entries[I].Milliseconds / 1000.0;
+    Milliseconds := Entries[I].Milliseconds;
     J := I;
-    while (J > 0) and (Times[J-1] > Seconds) do
+    while (J > 0) and (Times[J-1] > Milliseconds) do
     begin
       Times[J] := Times[J-1];
       Dec(J);
     end;
-    Times[J] := Seconds;
+    Times[J] := Milliseconds;
   end;
-  FMedian := (Times[(Calls-1) div 2] + Times[Calls div 2]) / 2;
+  FMedian := (Times[(Calls-1) div 2] + Times[Calls div 2]) / 2000;
   FMedianCalls := Calls;
   Result := FMedian;
 end;

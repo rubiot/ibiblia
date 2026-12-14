@@ -8,7 +8,9 @@ O iBíblia oferece três fontes em **Opções de IA → Resultados salvos**. Sel
 | Catálogo do iBíblia | Avaliações publicadas no repositório ou incluídas na distribuição | `%LOCALAPPDATA%\iBiblia\association-catalog\official-b1-p1.json` ou `iBiblia.evaluations.json`, ao lado do executável |
 | Catálogo importado | Cópia local de um arquivo selecionado pelo usuário | `%LOCALAPPDATA%\iBiblia\association-catalog\imported.json` |
 
-A primeira distribuição do catálogo contém uma lista vazia. A ausência de uma configuração significa que não há dados publicados sobre ela. Os modelos de provedores personalizados continuam disponíveis em **Minhas avaliações**. A troca de catálogos aceita apenas os provedores integrados OpenAI, ChatGPT, Google e DeepSeek.
+O arquivo distribuído contém medições reais dos casos sintéticos. Uma configuração ausente ainda não tem medições publicadas. Os modelos de provedores personalizados continuam disponíveis em **Minhas avaliações**. A troca de catálogos aceita apenas os provedores integrados OpenAI, ChatGPT, Google e DeepSeek.
+
+Para repetir as rodadas pela linha de comando, consulte o guia do utilitário de manutenção em `tools/catalog/README.md` no repositório.
 
 ## Atualizar o catálogo oficial
 

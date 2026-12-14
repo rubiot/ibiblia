@@ -21,6 +21,8 @@ uses
   association_benchmark_form_test,
   ai_model_pricing_test,
   ai_model_overrides_test,
+  catalog_runner in '../tools/catalog/catalog_runner.pas',
+  catalog_runner_test,
   ai_models_dev_test,
   ai_benchmark_qualification_test,
   ai_association_ranking_test,

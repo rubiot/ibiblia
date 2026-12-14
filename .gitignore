@@ -58,6 +58,7 @@ pcre-6.7-lazarus/dftables
 
 # Visual integration probe resource (screenshots/runtime live in ignored outputs)
 /tests/ui_visual_probe.res
+/tools/catalog/catalog_tool.res
 
 /dist/
 

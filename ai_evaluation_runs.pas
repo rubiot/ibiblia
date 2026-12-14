@@ -24,6 +24,7 @@ type
   end;
   TCatalogRuns = array of TCatalogRun;
 
+function ValidCatalogModelID(const ID: string): Boolean;
 function ValidCatalogRun(const R: TCatalogRun): Boolean;
 function CompareCatalogRun(const A, B: TCatalogRun): Integer;
 function SameCatalogConfiguration(const A, B: TCatalogRun): Boolean;
@@ -68,7 +69,7 @@ begin
     (A.CacheWriteTokens = B.CacheWriteTokens);
 end;
 
-function ValidModelID(const ID: string): Boolean;
+function ValidCatalogModelID(const ID: string): Boolean;
 var C: Char;
 begin
   if (ID = '') or (Length(ID) > 200) or (Copy(LowerCase(ID), 1, 3) = 'sk-') or
@@ -87,7 +88,7 @@ var Definition: TAIProviderDefinition;
 begin
   Result := False;
   if not TryBuiltinAIProvider(R.Provider, Definition) then Exit;
-  if (Definition.Id <> R.Provider) or not ValidModelID(R.Model) then Exit;
+  if (Definition.Id <> R.Provider) or not ValidCatalogModelID(R.Model) then Exit;
   case R.Effort of
     'default','none','disabled','minimal','low','medium','high','xhigh','max','auto': ;
     else Exit;
@@ -144,7 +145,9 @@ begin
   R.EvaluatedUTC := Item.EvaluatedUTC;
   R.State := Item.State;
   R.Calls := Item.Calls;
-  R.MedianMS := Item.MedianSeconds * 1000;
+  // Integer durations have an exact median in half milliseconds. A conversion
+  // through seconds must never make a one-call median exceed the total.
+  R.MedianMS := Round(Item.MedianSeconds * 2000) / 2;
   Score := 0;
   Scored := 0;
   LastBasic := -1;

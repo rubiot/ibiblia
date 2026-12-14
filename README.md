@@ -34,6 +34,8 @@ Extract the complete ZIP into a folder your user can write to and run `iBiblia.e
 
 ## Formats and model catalog
 
+Use **Tools → AI configuration…** to review association recommendations. The [evaluation catalog](docs/association-catalog.md) stores synthetic benchmark measurements separately from model metadata. Maintainers can [repeat and validate the measurements](tools/catalog/README.md) without opening a Bible project.
+
 Bible imports use unlocked theWord `.ont`, `.nt` and `.ot` files, preferably UTF-8. Encrypted modules are unsupported. Dictionary imports require unencrypted, uncompressed `.dct.twm` modules with RTF content. Projects remain `.bib` files. See the manuals for scope, import rules and export options.
 
 For providers that use API keys, select a provider in LLM Options, use **Get API key** to open its key portal and choose a model. The dialog retrieves the account's model list in the background and caches it for 24 hours. **Refresh models** requests a new list. You can also type a model ID. **Test** sends a short generation request using the settings on the current tab.
