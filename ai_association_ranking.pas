@@ -80,6 +80,7 @@ type
   TEvaluations = array of TModelEvaluation;
 
 function BuildEvaluationPlan(IncludeMessages: Boolean = True): TEvaluationPlan;
+function EffortOrder(const Effort: string): Integer;
 function PlannedCalls(const Provider, Model: string; Policy: TBasicFailurePolicy;
   const Plan: TBenchmarkEntries): Integer;
 function AdvanceEffort(var Item: TModelEvaluation; const Plan: TBenchmarkEntries): Boolean;

@@ -10,6 +10,28 @@ O iBíblia oferece três fontes em **Opções de IA → Resultados salvos**. Sel
 
 A primeira distribuição do catálogo contém uma lista vazia. A ausência de uma configuração significa que não há dados publicados sobre ela. Os modelos de provedores personalizados continuam disponíveis em **Minhas avaliações**. A troca de catálogos aceita apenas os provedores integrados OpenAI, ChatGPT, Google e DeepSeek.
 
+## Escolher um modelo pelas recomendações
+
+1. Nas opções de IA, clique em **Recomendações…** ao lado do modelo do computador, do projeto ou da associação. Selecione **Associar do zero** ou **Completar associações faltantes**. A consulta funciona sem consumir créditos.
+2. A origem padrão combina o catálogo do iBíblia e suas avaliações. Para o mesmo modelo, modalidade e esforço, vale o resultado conclusivo mais recente. Em caso de empate na data, prevalece o pessoal. Uma reprovação ou instabilidade mais recente retira a configuração da lista. O catálogo importado só participa ao selecionar **Catálogo importado**. Provedores personalizados usam apenas o histórico pessoal.
+3. Confira os perfis ou clique em **Ver comparação** para ordenar todas as configurações aprovadas, inclusive as que ficaram abaixo do limite de recomendação. **Resultados salvos…** mostra a medição de origem e permite importar um catálogo.
+4. Clique em **Usar este modelo** e confirme com **OK** nas opções. A escolha atualiza o modelo da aba e aplica o esforço à modalidade selecionada. Se nenhum dos aprovados constar na lista de modelos da conexão, a janela permite apenas consulta. Confira a conexão e atualize os modelos nas opções antes de tentar novamente.
+
+### Como são atribuídos os perfis
+
+Só concorrem configurações aprovadas com pelo menos **80/100** e até **5 pontos** de diferença para a melhor nota disponível. Uma mesma combinação de modelo e esforço pode receber vários perfis. Esforços diferentes aparecem separadamente.
+
+| Perfil | Critério entre os concorrentes |
+|---|---|
+| Equilibrado | Até 60 pontos pela nota, 20 pela velocidade e 20 pelo custo |
+| Econômico | Menor custo estimado conhecido por bateria |
+| Rápido | Menor tempo mediano conhecido por chamada |
+| Maior precisão | Maior nota nos casos sintéticos |
+
+O perfil equilibrado soma `60 × nota/100`, `20 × menor tempo/tempo` e `20 × menor custo/custo`. Quando falta uma medida para algum concorrente, a parcela correspondente sai do cálculo para todos. Se houver custo zero confirmado, os gratuitos recebem os 20 pontos dessa parcela e os pagos recebem zero. Os perfis Rápido e Econômico exigem pelo menos uma medição conhecida da respectiva grandeza. O plano ChatGPT dispensa o custo e o perfil Econômico. Em caso de empate, a prioridade é maior nota, mais execuções, menor esforço e avaliação mais recente.
+
+As recomendações usam os preços disponíveis no computador no momento da consulta. Para o histórico pessoal, a estimativa é refeita por chamada. **Resultados salvos → Minhas avaliações** preserva o custo registrado no teste. O resultado sintético não garante a mesma qualidade nos idiomas do projeto.
+
 ## Como comparar sem consumir créditos
 
 1. Em **Resultados salvos**, clique em **Importar catálogo…** e escolha o arquivo JSON. Confira a origem e o número de execuções. Um arquivo pode incluir vários provedores, inclusive o plano ChatGPT.
@@ -21,7 +43,7 @@ O programa valida a estrutura dos arquivos importados. A procedência e a indepe
 
 ## Como gerar ou atualizar um catálogo
 
-1. Em **Avaliar associações…**, selecione as modalidades, os modelos e a política de esforço. **Iniciar comparação** realiza chamadas reais e pode consumir créditos. Veja [como funciona o esforço adaptativo](models-dev.md).
+1. Em **Avaliação avançada…**, selecione as modalidades, os modelos e a política de esforço. **Iniciar comparação** realiza chamadas reais e pode consumir créditos. Veja [como funciona o esforço adaptativo](models-dev.md).
 2. Após a comparação, clique em **Exportar…** para registrar todos os níveis concluídos nessa rodada, inclusive os que falharam nos testes básicos. Como alternativa, abra **Resultados salvos → Minhas avaliações → Exportar resultados…** para incluir os últimos resultados do provedor nas duas modalidades.
 3. Escolha um arquivo novo ou um catálogo já existente e confira o resumo. No segundo caso, a exportação acrescenta as novas execuções e preserva as anteriores, mesmo as de outros provedores. Exportar duas vezes a mesma avaliação não gera outra medição. Dados em conflito na mesma execução impedem a gravação.
 4. Para testar consistência, repita a comparação e exporte após **cada rodada** para o mesmo arquivo. O histórico pessoal guarda só o último resultado por configuração. Não é possível recuperar uma rodada pessoal já substituída.

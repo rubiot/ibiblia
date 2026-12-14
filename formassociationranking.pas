@@ -7,7 +7,8 @@ interface
 uses
   Classes, SysUtils, Forms, Controls, Graphics, ExtCtrls, StdCtrls, CheckLst, Grids,
   ComCtrls, llmclient, ai_effective_settings, ai_association_benchmark,
-  ai_association_ranking, FormAssociationBenchmark, ai_chatgpt_http, ai_options_worker;
+  ai_association_ranking, FormAssociationBenchmark, ai_chatgpt_http, ai_options_worker,
+  ai_recommendation_profiles;
 
 type
   TFrmAssociationRanking = class(TForm)
@@ -125,6 +126,9 @@ type
     destructor Destroy; override;
     procedure Configure(const Connection: TAIResolvedConnection; Models: TStrings;
       SavedOnly: Boolean = False);
+    procedure FocusSavedResult(Origin: TRecommendationOrigin; Complete: Boolean;
+      const Model, Effort: string);
+    function SavedOrigin: TRecommendationOrigin;
     property Running: Boolean read FRunning;
     property Paused: Boolean read FPaused;
     property ChosenModel: string read FChosen;
@@ -136,6 +140,13 @@ resourcestring
   SRNew = 'Associate from scratch';
   SRComplete = 'Complete missing associations';
   SREffort = 'Effort';
+  SRModel = 'Model';
+  SRPoints = 'Score';
+  SRTime = 'Time (s)';
+  SRCost = 'Est. USD';
+  SCPersonal = 'My evaluations';
+  SCBundled = 'iBiblia catalog';
+  SCImported = 'Imported catalog';
 
 function EffortText(const Effort: string): string;
 function ChooseRankedAssociationModel(AOwner: TComponent; const Connection: TAIResolvedConnection;
@@ -147,7 +158,8 @@ implementation
 uses
   Math, ui_style, ai_model_pricing, ai_providers, ai_chatgpt_session,
   DateUtils, LCLIntf, form_ranking_usage, ai_association_history, ai_models_dev,
-  Dialogs, ai_evaluation_runs, ai_evaluation_catalog, ai_evaluation_summary;
+  Dialogs, ai_evaluation_runs, ai_evaluation_catalog, ai_evaluation_summary,
+  ai_recommendation_sources;
 
 {$R *.lfm}
 
@@ -194,11 +206,7 @@ resourcestring
   SRPassed = 'Qualified (%d)';
   SROther = 'Outside the ranking (%d)';
   SROrder = 'Click a column to sort. Time is the mean per call.';
-  SRModel = 'Model';
-  SRPoints = 'Score';
-  SRTime = 'Time (s)';
   SRTokens = 'Tokens';
-  SRCost = 'Est. USD';
   SRState = 'Status';
   SRWhy = 'Reason or progress';
   SRNotStarted = 'Choose the models and modes to compare.';

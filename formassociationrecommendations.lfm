@@ -1,0 +1,176 @@
+object FrmAssociationRecommendations: TFrmAssociationRecommendations
+  Left = 100
+  Top = 60
+  Width = 860
+  Height = 572
+  ClientWidth = 860
+  ClientHeight = 572
+  Constraints.MinWidth = 846
+  Constraints.MinHeight = 584
+  DesignTimePPI = 96
+  Font.Name = 'Segoe UI'
+  Font.Height = -13
+  Position = poOwnerFormCenter
+  object LblProvider: TLabel
+    Left = 16
+    Top = 13
+    Width = 456
+    Height = 28
+    AutoSize = False
+    ShowAccelChar = False
+  end
+  object LblOffline: TLabel
+    Left = 474
+    Top = 18
+    Width = 370
+    Height = 25
+    AutoSize = False
+    Alignment = taRightJustify
+    Anchors = [akTop, akRight]
+  end
+  object LblMode: TLabel
+    Left = 16
+    Top = 49
+    Width = 394
+    Height = 21
+    AutoSize = False
+    FocusControl = ModeList
+  end
+  object LblSource: TLabel
+    Left = 436
+    Top = 49
+    Width = 408
+    Height = 21
+    AutoSize = False
+    FocusControl = SourceList
+  end
+  object ModeList: TComboBox
+    Left = 16
+    Top = 72
+    Width = 404
+    Height = 28
+    Style = csDropDownList
+    TabOrder = 0
+    OnChange = FilterChanged
+  end
+  object SourceList: TComboBox
+    Left = 436
+    Top = 72
+    Width = 408
+    Height = 28
+    Anchors = [akLeft, akTop, akRight]
+    Style = csDropDownList
+    TabOrder = 1
+    OnChange = FilterChanged
+  end
+  object LblRules: TLabel
+    Left = 16
+    Top = 109
+    Width = 828
+    Height = 40
+    Anchors = [akLeft, akTop, akRight]
+    AutoSize = False
+    ShowAccelChar = False
+    WordWrap = True
+  end
+  object LblEmpty: TLabel
+    Left = 40
+    Top = 149
+    Width = 780
+    Height = 272
+    Anchors = [akLeft, akTop, akRight, akBottom]
+    AutoSize = False
+    ShowAccelChar = False
+    WordWrap = True
+    Alignment = taCenter
+    Layout = tlCenter
+  end
+  object Profiles: TListBox
+    Left = 16
+    Top = 149
+    Width = 828
+    Height = 272
+    Anchors = [akLeft, akTop, akRight, akBottom]
+    Style = lbOwnerDrawFixed
+    ItemHeight = 66
+    TabOrder = 2
+    OnDrawItem = DrawProfile
+    OnClick = ProfileClick
+  end
+  object Comparison: TStringGrid
+    Left = 16
+    Top = 149
+    Width = 828
+    Height = 272
+    Anchors = [akLeft, akTop, akRight, akBottom]
+    ColCount = 6
+    FixedCols = 0
+    RowCount = 2
+    Options = [goFixedVertLine, goFixedHorzLine, goHorzLine, goRangeSelect, goRowSelect, goThumbTracking, goSmoothScroll]
+    TabOrder = 3
+    Visible = False
+    OnResize = GridResize
+    OnHeaderClick = SortClick
+    OnCompareCells = CompareCells
+    OnSelectCell = SelectCell
+  end
+  object LblDetail: TLabel
+    Left = 16
+    Top = 434
+    Width = 828
+    Height = 25
+    Anchors = [akLeft, akRight, akBottom]
+    AutoSize = False
+    ShowAccelChar = False
+    ShowHint = True
+  end
+  object LblStatus: TLabel
+    Left = 16
+    Top = 465
+    Width = 828
+    Height = 42
+    Anchors = [akLeft, akRight, akBottom]
+    AutoSize = False
+    ShowAccelChar = False
+    WordWrap = True
+  end
+  object BtnCompare: TButton
+    Left = 16
+    Top = 520
+    Width = 176
+    Height = 36
+    Anchors = [akLeft, akBottom]
+    TabOrder = 4
+    OnClick = CompareClick
+  end
+  object BtnHistory: TButton
+    Left = 202
+    Top = 520
+    Width = 167
+    Height = 36
+    Anchors = [akLeft, akBottom]
+    TabOrder = 5
+    OnClick = HistoryClick
+  end
+  object BtnUse: TButton
+    Left = 533
+    Top = 520
+    Width = 181
+    Height = 36
+    Anchors = [akRight, akBottom]
+    Default = True
+    Enabled = False
+    TabOrder = 6
+    OnClick = UseClick
+  end
+  object BtnClose: TButton
+    Left = 724
+    Top = 520
+    Width = 120
+    Height = 36
+    Anchors = [akRight, akBottom]
+    Cancel = True
+    ModalResult = 2
+    TabOrder = 7
+  end
+end

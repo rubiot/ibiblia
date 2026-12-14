@@ -103,7 +103,7 @@ begin
 end;
 
 procedure TFrmLLMOptions.ShowPlanControls;
-var IsPlan, Busy, Connected: Boolean; I: Integer;
+var IsPlan, Busy, Connected: Boolean; I: Integer; Recommendations: TButton;
 
   procedure KeyOrPlan(Edit: TLabeledEdit; Info: TLabel; Plan: Boolean);
   begin
@@ -153,6 +153,8 @@ begin
   else lblCatalog.Width := lblConnection.Width;
   Busy := Assigned(FPlanTask);
   btnHistory.Enabled := not Busy and (CurrentProvider <> '');
+  Recommendations := ActiveRecommendationsButton;
+  if Assigned(Recommendations) then Recommendations.Enabled := btnHistory.Enabled;
   pcFlows.Enabled := not Busy;
   btnOK.Enabled := not Busy;
   cbPlanAccount.Visible := IsPlan and (cbPlanAccount.Items.Count > 0);

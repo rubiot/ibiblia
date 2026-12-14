@@ -246,8 +246,12 @@ begin
       AssertFalse(FForm.BtnUse.Enabled);
       AssertEquals(4, FForm.Other.RowCount);
       if I = 0 then CaptureIfRequested('catalogo-simulado');
-      FForm.ViewMode.ItemIndex := 1;
-      FForm.ViewChanged(nil);
+      FForm.FocusSavedResult(roPersonal, False, '', '');
+      AssertEquals(Ord(roPersonal), Ord(FForm.SavedOrigin));
+      FForm.FocusSavedResult(roImported, True, 'DEMO-Alfa', 'default');
+      AssertEquals(Ord(roImported), Ord(FForm.SavedOrigin));
+      AssertEquals(1, FForm.ViewMode.ItemIndex);
+      AssertEquals(2, FForm.Approved.Row);
       AssertEquals('DEMO-Beta', FForm.Approved.Cells[1,1]);
       FForm.UseClick(nil);
       AssertEquals('', FForm.ChosenModel);

@@ -222,6 +222,18 @@ begin
   else Result := cbModel;
 end;
 
+function TFrmLLMOptions.ActiveRecommendationsButton: TButton;
+var I: Integer;
+begin
+  if pcFlows.ActivePage = tsGlobal then Exit(btnGlobalRecommendations);
+  Result := nil;
+  if not Assigned(FProject) then Exit;
+  if pcFlows.ActivePage = tsProject then Exit(btnProjectRecommendations);
+  I := ActiveFlowIndex;
+  if (I >= 0) and FFlowTabs[I].chkUseOverride.Checked then
+    Result := FFlowTabs[I].BtnRecommendations;
+end;
+
 function TFrmLLMOptions.FlowProviderId(Index: Integer): string;
 var FlowProvider: string;
 begin
@@ -284,7 +296,8 @@ begin
     Key, Binding, RequireModel, Scope);
 end;
 
-function TFrmLLMOptions.RankingConnection(Models: TStrings): TAIResolvedConnection;
+function TFrmLLMOptions.RankingConnection(Models: TStrings;
+  IncludeManualModel: Boolean): TAIResolvedConnection;
 var Model: string; I: Integer;
 begin
   // Reuse the credential already validated for the visible provider and tab.
@@ -316,8 +329,22 @@ begin
   if Model = '' then Result.Model := ''
   else if Model <> Result.Model then Result := ConnectionForModel(Result, Model);
   Models.Assign(FCatalogNames);
-  if (Result.Model <> '') and (Models.IndexOf(Result.Model) < 0) then
+  if IncludeManualModel and (Result.Model <> '') and (Models.IndexOf(Result.Model) < 0) then
     Models.Insert(0, Result.Model);
+end;
+
+function TFrmLLMOptions.RecommendationConnection(Button: TObject;
+  const Original: TAIResolvedConnection; const ChosenModel: string;
+  Models: TStrings): TAIResolvedConnection;
+begin
+  // The account or its catalog may have changed while the modal was open.
+  if not Assigned(Button) or (Button <> ActiveRecommendationsButton) or
+     not SameCatalog(Original, FCatalogContext) or (Models.IndexOf(ChosenModel) < 0) then
+    raise EAICredentialError.Create(rsSettingsError);
+  Models.Clear;
+  Result := RankingConnection(Models, False);
+  if Models.IndexOf(ChosenModel) < 0 then
+    raise EAICredentialError.Create(rsSettingsError);
 end;
 
 procedure TFrmLLMOptions.ApplyRankedModel(const Connection: TAIResolvedConnection;

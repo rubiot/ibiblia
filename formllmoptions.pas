@@ -30,6 +30,7 @@ type
     gbOverride: TGroupBox;
     CbProvider: TComboBox;
     CbModel: TComboBox;
+    BtnRecommendations: TButton;
     EditApiKey: TLabeledEdit;
     PlanInfo: TLabel;
     PriorAPIModel: string;
@@ -50,6 +51,7 @@ type
     btnTest: TButton;
     btnEvaluate: TButton;
     btnHistory: TButton;
+    btnGlobalRecommendations, btnProjectRecommendations: TButton;
     btnPlanLogin, btnPlanOther, btnPlanTest, btnPlanUsage: TButton;
     lblPlanGlobal, lblPlanProject: TLabel;
     lblPlanAccount: TLabel;
@@ -136,6 +138,7 @@ type
     procedure PollPlanTask;
     procedure StopPlanTask;
     function ActiveModelControl: TComboBox;
+    function ActiveRecommendationsButton: TButton;
     function ProviderId(Combo: TComboBox): string;
     procedure FillProviders(Combo: TComboBox; const Selected: string; InheritedChoice: Boolean);
     procedure ReloadProviderChoices(const GlobalId: string);
@@ -212,7 +215,9 @@ type
     function GetFlowTabByFlowId(const AFlowId: string): TFlowTabControls;
     function GetFlowTabIndexByFlowId(const AFlowId: string): Integer;
   protected
-    function RankingConnection(Models: TStrings): TAIResolvedConnection;
+    function RankingConnection(Models: TStrings; IncludeManualModel: Boolean = True): TAIResolvedConnection;
+    function RecommendationConnection(Button: TObject; const Original: TAIResolvedConnection;
+      const ChosenModel: string; Models: TStrings): TAIResolvedConnection;
     procedure ApplyRankedModel(const Connection: TAIResolvedConnection;
       const ChosenModel: string; const PlanClient: string = '';
       const ChosenEffort: string = ''; ChosenComplete: Boolean = False);
@@ -288,14 +293,16 @@ resourcestring
   rsSettingsError = 'Could not apply AI settings';
   rsGlobalTest = 'Test defaults';
   rsProjectTest = 'Test common settings';
-  rsEvaluateAssociations = 'Evaluate associations...';
+  rsEvaluateAssociations = 'Advanced evaluation…';
+  rsRecommendations = 'Recommendations…';
   rsSavedEvaluations = 'Saved results...';
 
 implementation
 
 uses
   ai_association_flow, ai_translation_flow, FormFlowExamples, form_ai_provider,
-  ai_model_discovery, LCLIntf, FormAssociationRanking, ai_chatgpt_session;
+  ai_model_discovery, LCLIntf, FormAssociationRanking, FormAssociationRecommendations,
+  ai_chatgpt_session;
 
 { TFrmLLMOptions }
 
@@ -628,6 +635,8 @@ begin
   btnCancel.Caption := rsBtnCancel;
   btnEvaluate.Caption := rsEvaluateAssociations;
   btnHistory.Caption := rsSavedEvaluations;
+  btnGlobalRecommendations.Caption := rsRecommendations;
+  btnProjectRecommendations.Caption := rsRecommendations;
   for Setting in TAICommonSetting do
     FInheritControls[Setting].Caption := rsUseGlobal;
   chkInheritKey.Caption := rsUseGlobal;
@@ -645,6 +654,8 @@ begin
     FFlowTabs[I].gbOverride.Caption := rsProviderOverride;
     FFlowTabs[I].CbProvider.Hint := ai_association_flow.SConfigProviderOverrideDescription;
     FFlowTabs[I].CbModel.Hint := ai_association_flow.SConfigModelOverrideDescription;
+    if Assigned(FFlowTabs[I].BtnRecommendations) then
+      FFlowTabs[I].BtnRecommendations.Caption := rsRecommendations;
     FFlowTabs[I].EditApiKey.Hint := ai_association_flow.SConfigApiKeyOverrideDescription;
   end;
 end;
@@ -748,18 +759,20 @@ end;
 
 procedure TFrmLLMOptions.btnEvaluateClick(Sender: TObject);
 var
-  Connection: TAIResolvedConnection;
+  Connection, Original: TAIResolvedConnection;
   Models: TStringList;
   ChosenModel, ChosenEffort, PlanClient: string;
-  SavedOnly, ChosenComplete: Boolean;
+  Recommended, SavedOnly, Accepted, ChosenComplete: Boolean;
   I: Integer;
 begin
-  SavedOnly := Sender = btnHistory;
+  Recommended := (Sender <> nil) and (Sender = ActiveRecommendationsButton);
+  SavedOnly := Recommended or (Sender = btnHistory);
   if SavedOnly then
   begin
     if not btnHistory.Visible or not btnHistory.Enabled then Exit;
+    if Recommended and not TButton(Sender).Enabled then Exit;
   end
-  else if not btnEvaluate.Visible or not btnEvaluate.Enabled then Exit;
+  else if (Sender <> btnEvaluate) or not btnEvaluate.Visible or not btnEvaluate.Enabled then Exit;
   Models := TStringList.Create;
   try
     Models.CaseSensitive := True;
@@ -767,7 +780,8 @@ begin
       PlanClient := '';
       if SavedOnly then
       begin
-        // Browsing history needs no key, session, or model discovery.
+        // Keep credentials in this form when browsing offline results.
+        Original := FCatalogContext;
         Connection := Default(TAIResolvedConnection);
         Connection.Provider := CurrentProvider;
         FGlobalSettings.TryGetProvider(Connection.Provider, Connection.Definition);
@@ -793,10 +807,17 @@ begin
         end;
       end;
       try
-        if ChooseRankedAssociationModel(Self, Connection, Models, ChosenModel,
-          ChosenEffort, ChosenComplete, SavedOnly) then
+        if Recommended then
+          Accepted := ChooseRecommendedAssociationModel(Self, Connection, Models,
+            ChosenModel, ChosenEffort, ChosenComplete)
+        else
+          Accepted := ChooseRankedAssociationModel(Self, Connection, Models, ChosenModel,
+            ChosenEffort, ChosenComplete, SavedOnly);
+        if Accepted then
         begin
-          if SavedOnly then
+          if Recommended then
+            Connection := RecommendationConnection(Sender, Original, ChosenModel, Models)
+          else if SavedOnly then
           begin
             Models.Clear;
             Connection := RankingConnection(Models);
@@ -985,7 +1006,18 @@ begin
     innerWidth := UIScale(Self, 200);
 
   SetWidthIfAssigned(tabControls.CbProvider, innerWidth);
-  SetWidthIfAssigned(tabControls.CbModel, innerWidth);
+  if Assigned(tabControls.BtnRecommendations) and tabControls.BtnRecommendations.Visible then
+  begin
+    with tabControls.BtnRecommendations do
+    begin
+      Width := UIScale(Self, 166);
+      Height := tabControls.CbModel.Height;
+      Left := tabControls.CbModel.Left + innerWidth - Width;
+      Top := tabControls.CbModel.Top;
+    end;
+    tabControls.CbModel.Width := innerWidth - tabControls.BtnRecommendations.Width - UIScale(Self, 12);
+  end
+  else SetWidthIfAssigned(tabControls.CbModel, innerWidth);
   SetWidthIfAssigned(tabControls.EditApiKey, innerWidth);
   SetWidthIfAssigned(tabControls.PlanInfo, innerWidth);
 end;
@@ -1125,6 +1157,18 @@ begin
     Hint := ai_association_flow.SConfigModelOverrideDescription;
     ShowHint := True;
     OnChange := @FlowFieldsChanged;
+  end;
+
+  if TabControls.FlowId = 'association' then
+  begin
+    TabControls.BtnRecommendations := TButton.Create(TabControls.gbOverride);
+    with TabControls.BtnRecommendations do
+    begin
+      Name := 'FlowRecommendations';
+      Parent := TabControls.gbOverride;
+      Height := TabControls.CbModel.Height;
+      OnClick := @btnEvaluateClick;
+    end;
   end;
 
   TabControls.EditApiKey := TLabeledEdit.Create(TabControls.gbOverride);
@@ -1623,6 +1667,11 @@ begin
   if not Assigned(FFlowTabs[TabIdx].gbOverride) then Exit;
 
   FFlowTabs[TabIdx].gbOverride.Enabled := FFlowTabs[TabIdx].chkUseOverride.Checked;
+  if Assigned(FFlowTabs[TabIdx].BtnRecommendations) then
+  begin
+    FFlowTabs[TabIdx].BtnRecommendations.Visible := FFlowTabs[TabIdx].chkUseOverride.Checked;
+    ResizeFlowTabControls(TabIdx);
+  end;
 end;
 
 procedure TFrmLLMOptions.OnManageExamplesClick(Sender: TObject);

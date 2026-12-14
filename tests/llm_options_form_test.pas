@@ -21,6 +21,7 @@ type
     FOriginalTokenizer: Integer;
     FPreviewText: string;
     procedure ReadAndClosePrompt(Data: PtrInt);
+    procedure ReadAndCloseRecommendations(Data: PtrInt);
     function InstructionsMemo(Tab: TTabSheet): TMemo;
     function PromptPreview(Tab: TTabSheet): string;
     function TempPath(const Name: string): string;
@@ -54,6 +55,8 @@ type
     procedure BenchmarkUsesUnsavedMachineDefaults;
     procedure BenchmarkFollowsActiveTabAndScopedCredentials;
     procedure BenchmarkRejectsReusingScopedKeyForAnotherProvider;
+    procedure RecommendationsFollowProviderAndActiveScope;
+    procedure RecommendationsRecheckCatalogAndCredentials;
     procedure RankingUsesCatalogWithoutAnInitialModelAndAddsManualIds;
     procedure RankingReusesTheValidatedConnectionUntilOptionsClose;
     procedure RankedModelChangesOnlyTheCurrentDraft;
@@ -81,7 +84,7 @@ uses
   ai_global_settings, ai_settings_types, ai_effective_settings, ai_association_flow,
   ai_translation_flow, ai_flows, ai_flow_config, llmclient, verse_render_buffer,
   ai_providers, form_ai_provider, DateUtils, ai_chatgpt_session, ai_chatgpt_login,
-  ai_chatgpt_accounts, FormAssociationRanking, ONTTokenizer;
+  ai_chatgpt_accounts, FormAssociationRanking, FormAssociationRecommendations, ONTTokenizer;
 
 type
   TRankingOptionsAccess = class(TFrmLLMOptions);
@@ -204,10 +207,17 @@ begin
 end;
 
 procedure TLLMOptionsFormTests.CaptureIfRequested(const Name: string);
-var Bitmap: TBitmap; Picture: TPortableNetworkGraphic;
+var Bitmap: TBitmap; Picture: TPortableNetworkGraphic; PreviousShow: TNotifyEvent;
 begin
   if GetEnvironmentVariable('IBIBLIA_LLM_UI_CAPTURE') = '' then Exit;
-  FForm.Show;
+  // Capturing a fixture must not start automatic model discovery.
+  PreviousShow := FForm.OnShow;
+  FForm.OnShow := nil;
+  try
+    FForm.Show;
+  finally
+    FForm.OnShow := PreviousShow;
+  end;
   FForm.Repaint;
   Application.ProcessMessages;
   Bitmap := FForm.GetFormImage;
@@ -484,6 +494,7 @@ begin
     AssertFalse(FForm.leGlobalKey.Visible);
     AssertFalse(FForm.btnEvaluate.Visible);
     AssertTrue(FForm.btnHistory.Visible and FForm.btnHistory.Enabled);
+    AssertTrue(FForm.btnGlobalRecommendations.Visible and FForm.btnGlobalRecommendations.Enabled);
     AssertTrue(FForm.btnHistory.Left + FForm.btnHistory.Width < FForm.btnPlanUsage.Left);
     AssertFalse(FForm.btnPlanTest.Enabled);
     AssertTrue(FForm.btnPlanLogin.Visible);
@@ -606,6 +617,10 @@ begin
     SelectProvider(FForm.cbGlobalProvider,D.DisplayName);
     C := Options.RankingConnection(Models);
     SetUpPlanCatalog('registration-two');
+    try
+      Options.RecommendationConnection(FForm.btnGlobalRecommendations, C, 'subscription-first', Models);
+      Fail('A recommendation must stay with its original account');
+    except on E: EAICredentialError do AssertTrue(E.Message <> '') end;
     try
       Options.RankingConnection(Models);
       Fail('A stale account catalog must not start a comparison');
@@ -811,6 +826,7 @@ begin
   FProject.SetInfo('ai.flow.translation.model', 'different-unlisted-id');
   FProject.SetInfo('ai.flow.translation.provider', AI_INHERIT_PROJECT_PROVIDER);
   FForm.SetProject(FProject, FSettingsFile, FStore);
+  AssertTrue(FForm.btnProjectRecommendations.Visible and FForm.btnProjectRecommendations.Enabled);
   FForm.pcFlows.ActivePage := FForm.tsTranslation;
   FForm.pcFlows.OnChange(FForm.pcFlows);
   C := FForm.DraftConnection;
@@ -991,6 +1007,123 @@ begin
   SelectProvider(Provider, 'OpenAI');
   Model.Text := 'gpt-6-luna';
   CheckRejected;
+end;
+
+procedure TLLMOptionsFormTests.ReadAndCloseRecommendations(Data: PtrInt);
+var I: Integer; Dialog: TForm;
+begin
+  for I := 0 to Screen.FormCount - 1 do
+  begin
+    Dialog := Screen.Forms[I];
+    if not (fsModal in Dialog.FormState) then Continue;
+    try
+      if (Dialog is TFrmAssociationRecommendations) and
+         not TFrmAssociationRecommendations(Dialog).BtnUse.Enabled then
+        FPreviewText := TFrmAssociationRecommendations(Dialog).LblProvider.Caption;
+    finally
+      Dialog.ModalResult := mrCancel;
+    end;
+    Exit;
+  end;
+end;
+
+procedure TLLMOptionsFormTests.RecommendationsFollowProviderAndActiveScope;
+var
+  Settings: TAIGlobalSettings;
+  UseOverride: TCheckBox;
+  FlowButton: TButton;
+  FlowModel: TComboBox;
+
+  procedure CheckPreview(Button: TButton; Combo: TComboBox);
+  begin
+    AssertTrue(Button.Name + ' must follow the selected provider', Button.Visible and Button.Enabled);
+    AssertTrue(Button.Name + ' must open the chooser', Assigned(Button.OnClick));
+    AssertTrue(Button.Name + ' must not overlap its model', Combo.Left + Combo.Width < Button.Left);
+    AssertEquals(rsRecommendations, Button.Caption);
+    FPreviewText := '';
+    Forms.Application.QueueAsyncCall(@ReadAndCloseRecommendations, 0);
+    try
+      Button.Click;
+    finally
+      Forms.Application.RemoveAsyncCalls(Self);
+    end;
+    AssertTrue('Expected an offline preview without credentials', Pos('OpenAI', FPreviewText) > 0);
+  end;
+
+begin
+  AssertFalse(FForm.btnEvaluate.Enabled);
+  AssertEquals(rsEvaluateAssociations, FForm.btnEvaluate.Caption);
+  CheckPreview(FForm.btnGlobalRecommendations, FForm.cbGlobalModel);
+  AssertFalse(FileExists(FSettingsFile));
+  // Projects inherit persisted settings. The initial global provider is a UI default.
+  Settings := TAIGlobalSettings.Create(FSettingsFile, FStore);
+  try
+    Settings.SetValue(aisProvider, 'OpenAI');
+    Settings.Save;
+  finally
+    Settings.Free;
+  end;
+  CreateTemporaryProject;
+  FForm.SetProject(FProject, FSettingsFile, FStore);
+  FForm.pcFlows.ActivePage := FForm.tsProject;
+  FForm.pcFlows.OnChange(FForm.pcFlows);
+  CheckPreview(FForm.btnProjectRecommendations, FForm.cbModel);
+  AssertTrue(FForm.chkInheritModel.Checked);
+  AssertFalse(Assigned(FindFlowControl(FForm.tsTranslation, 'FlowRecommendations')));
+  FForm.pcFlows.ActivePage := FForm.tsAssociation;
+  FForm.pcFlows.OnChange(FForm.pcFlows);
+  UseOverride := FindFlowControl(FForm.tsAssociation, 'UseFlowConnection') as TCheckBox;
+  FlowButton := FindFlowControl(FForm.tsAssociation, 'FlowRecommendations') as TButton;
+  FlowModel := FindFlowControl(FForm.tsAssociation, 'FlowModel') as TComboBox;
+  AssertFalse(FlowButton.Visible);
+  UseOverride.Checked := True;
+  CheckPreview(FlowButton, FlowModel);
+  AssertFalse(FProject.Modificado);
+  CaptureIfRequested('association');
+  UseOverride.Checked := False;
+  AssertFalse(FlowButton.Visible);
+end;
+
+procedure TLLMOptionsFormTests.RecommendationsRecheckCatalogAndCredentials;
+const Model = 'gpt-6-luna';
+var
+  Options: TRankingOptionsAccess;
+  C: TAIResolvedConnection;
+  Models: TStringList;
+
+  procedure Reject(Button: TButton; const Candidate: string);
+  begin
+    try
+      Options.RecommendationConnection(Button, C, Candidate, Models);
+      Fail('A recommendation must match the original scope, connection and catalog');
+    except on E: EAICredentialError do AssertTrue(E.Message <> '') end;
+  end;
+
+begin
+  Options := TRankingOptionsAccess(FForm);
+  Models := TStringList.Create;
+  try
+    Models.CaseSensitive := True;
+    FForm.leGlobalKey.Text := SyntheticGlobalKey;
+    FForm.cbGlobalModel.Text := 'manual-deployment';
+    C := Options.RankingConnection(Models);
+    Reject(FForm.btnGlobalRecommendations, 'manual-deployment');
+    AssertEquals(-1, Models.IndexOf('manual-deployment'));
+    Reject(FForm.btnGlobalRecommendations, 'deepseek-flash');
+    Reject(FForm.btnProjectRecommendations, Model);
+    FForm.leGlobalKey.Text := 'synthetic-replacement';
+    Reject(FForm.btnGlobalRecommendations, Model);
+    AssertEquals('manual-deployment', FForm.cbGlobalModel.Text);
+    C := Options.RankingConnection(Models, False);
+    C := Options.RecommendationConnection(FForm.btnGlobalRecommendations, C, Model, Models);
+    Options.ApplyRankedModel(C, Model, '', 'low', True);
+    AssertEquals(Model, FForm.DraftConnection.Model);
+    AssertEquals('low', FForm.DraftConnection.AssociationEfforts[True]);
+    AssertEquals('', FForm.DraftConnection.AssociationEfforts[False]);
+    AssertFalse(FileExists(FSettingsFile));
+  finally
+    Models.Free;
+  end;
 end;
 
 procedure TLLMOptionsFormTests.RankingReusesTheValidatedConnectionUntilOptionsClose;

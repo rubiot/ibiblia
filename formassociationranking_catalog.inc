@@ -1,7 +1,4 @@
 resourcestring
-  SCPersonal = 'My evaluations';
-  SCBundled = 'iBiblia catalog';
-  SCImported = 'Imported catalog';
   SCSourceHint = 'Select the source of the results. Each source is stored separately.';
   SCImport = 'Import catalog…';
   SCExport = 'Export results…';
@@ -43,25 +40,49 @@ const
   BundledSource = 1;
   ImportedSource = 2;
 
+function TFrmAssociationRanking.SavedOrigin: TRecommendationOrigin;
+begin
+  case ResultSource.ItemIndex of
+    BundledSource: Result := roBundled;
+    ImportedSource: Result := roImported;
+  else
+    Result := roPersonal;
+  end;
+end;
+
+procedure TFrmAssociationRanking.FocusSavedResult(Origin: TRecommendationOrigin;
+  Complete: Boolean; const Model, Effort: string);
+const SourceIndex: array[TRecommendationOrigin] of Integer =
+  (BundledSource, PersonalSource, ImportedSource);
+var Item: TModelEvaluation;
+begin
+  if not FSavedOnly then Exit;
+  if ResultSource.Visible and (SavedOrigin <> Origin) then
+  begin
+    ResultSource.ItemIndex := SourceIndex[Origin];
+    SourceChanged(nil);
+  end;
+  ViewMode.ItemIndex := Ord(Complete);
+  FSelected := nil;
+  for Item in FQueue do
+    if (Item.Complete = Complete) and (Item.Model = Model) and (Item.Effort = Effort) and
+       (Item.State = esApproved) and (Item.BenchmarkVersion = CurrentBenchmarkVersion) and
+       (Item.PromptVersion = CurrentPromptVersion) then
+    begin
+      FSelected := Item;
+      Break;
+    end;
+  UpdateResults;
+end;
+
 function TFrmAssociationRanking.IsCatalog: Boolean;
 begin
   Result := FSavedOnly and (ResultSource.ItemIndex in [BundledSource, ImportedSource]);
 end;
 
 function TFrmAssociationRanking.CatalogPath(Bundled: Boolean): string;
-var Folder: string;
 begin
-  if Bundled then
-  begin
-    Folder := ExtractFilePath(ParamStr(0));
-    {$IFDEF FPCUNIT}
-    Folder := ExpandFileName(Folder + '..' + PathDelim);
-    {$ENDIF}
-    Result := Folder + CatalogFileName;
-  end
-  else
-    Result := ExtractFilePath(ExcludeTrailingPathDelimiter(EvaluationHistoryDirectory)) +
-      'association-catalog' + PathDelim + 'imported.json';
+  Result := EvaluationCatalogPath(Bundled);
 end;
 
 procedure TFrmAssociationRanking.CatalogStatus(const MessageText: string; Warning: Boolean);

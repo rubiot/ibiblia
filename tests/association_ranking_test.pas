@@ -58,7 +58,7 @@ uses
   Forms, Controls, Graphics, LCLTranslator, ai_effective_settings, llmclient,
   ai_association_ranking, ai_association_benchmark, FormAssociationBenchmark,
   DateUtils, ai_providers, ai_chatgpt_session, ai_chatgpt_http, ai_options_worker,
-  form_ranking_usage, ai_evaluation_runs, ai_evaluation_catalog;
+  form_ranking_usage, ai_evaluation_runs, ai_evaluation_catalog, ai_recommendation_profiles;
 
 type
   TOfflineClient = class(TBaseLLMClient)

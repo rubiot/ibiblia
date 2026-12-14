@@ -4,7 +4,7 @@ O iBíblia usa a lista de modelos do provedor e da conta selecionada. O [Models.
 
 ## Atualização
 
-Em **Opções de IA → Avaliar associações → Atualizar Models.dev**, o iBíblia consulta o índice público e verifica o arquivo do provedor selecionado. A atualização ocorre em segundo plano e não exige uma chamada de avaliação. O pedido público não inclui chaves, identificadores da conta, modelos selecionados ou conteúdo do projeto. A consulta aos resultados salvos continua disponível offline.
+Em **Opções de IA → Avaliação avançada… → Atualizar Models.dev**, o iBíblia consulta o índice público e verifica o arquivo do provedor selecionado. A atualização ocorre em segundo plano e não exige uma chamada de avaliação. O pedido público não inclui chaves, identificadores da conta, modelos selecionados ou conteúdo do projeto. A consulta aos resultados salvos continua disponível offline.
 
 Os arquivos distribuídos na pasta `modelsdev` são cópias da API experimental v2.0 de 14/12/2026. O identificador para o plano ChatGPT é `openai-chatgpt`, separado de `openai`. O botão consulta o [índice](https://models.dev/experimental/v2.0/index.json) com a opção `include=openai-chatgpt` somente para esse plano. Confere o tamanho e o prefixo SHA-256 antes de aceitar o arquivo. Se já existir uma cópia idêntica, não baixa o arquivo de novo.
 

@@ -18,6 +18,8 @@ uses
   ai_association_ranking_test,
   ai_association_history_test,
   ai_evaluation_catalog_test, ai_evaluation_summary_test,
+  ai_recommendation_profiles_test, ai_recommendation_sources_test,
+  association_recommendations_test,
   association_ranking_test,
   associationmemoryservicetest, concordanceexporttest,
   association_highlight_projection_test, project_persistence_test,

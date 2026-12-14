@@ -10072,8 +10072,13 @@ msgid "%d new associations proposed. Existing associations preserved (%d)."
 msgstr "%d new associations proposed. Existing associations preserved (%d)."
 
 #: formllmoptions.rsevaluateassociations
-msgid "Evaluate associations..."
-msgstr "Evaluate associations..."
+msgid "Advanced evaluation…"
+msgstr "Advanced evaluation…"
+
+#: formllmoptions.rsrecommendations
+msgctxt "formllmoptions.rsrecommendations"
+msgid "Recommendations…"
+msgstr "Recommendations…"
 
 #: ai_association_benchmark.sbenchmarkdirect
 msgid "Direct correspondence"
@@ -10681,6 +10686,171 @@ msgstr "Failed in one or more runs"
 msgctxt "formassociationranking.screjected"
 msgid "No run passed the basic cases"
 msgstr "No run passed the basic cases"
+
+#: formassociationrecommendations.srectitle
+msgctxt "formassociationrecommendations.srectitle"
+msgid "Association recommendations"
+msgstr "Association recommendations"
+
+#: formassociationrecommendations.srecheading
+#, object-pascal-format
+msgctxt "formassociationrecommendations.srecheading"
+msgid "Models for %s"
+msgstr "Models for %s"
+
+#: formassociationrecommendations.srecmode
+msgctxt "formassociationrecommendations.srecmode"
+msgid "Association mode"
+msgstr "Association mode"
+
+#: formassociationrecommendations.srecsource
+msgctxt "formassociationrecommendations.srecsource"
+msgid "Source"
+msgstr "Source"
+
+#: formassociationrecommendations.sreccombined
+msgctxt "formassociationrecommendations.sreccombined"
+msgid "iBiblia and my evaluations"
+msgstr "iBiblia and my evaluations"
+
+#: formassociationrecommendations.srecoffline
+msgctxt "formassociationrecommendations.srecoffline"
+msgid "Offline comparison · No credits used"
+msgstr "Offline comparison · No credits used"
+
+#: formassociationrecommendations.srecbalanced
+msgctxt "formassociationrecommendations.srecbalanced"
+msgid "Balanced"
+msgstr "Balanced"
+
+#: formassociationrecommendations.srececonomy
+msgctxt "formassociationrecommendations.srececonomy"
+msgid "Economical"
+msgstr "Economical"
+
+#: formassociationrecommendations.srecfast
+msgctxt "formassociationrecommendations.srecfast"
+msgid "Fast"
+msgstr "Fast"
+
+#: formassociationrecommendations.srecquality
+msgctxt "formassociationrecommendations.srecquality"
+msgid "Highest accuracy"
+msgstr "Highest accuracy"
+
+#: formassociationrecommendations.srecuse
+msgctxt "formassociationrecommendations.srecuse"
+msgid "Use this model"
+msgstr "Use this model"
+
+#: formassociationrecommendations.sreccompare
+msgctxt "formassociationrecommendations.sreccompare"
+msgid "View comparison"
+msgstr "View comparison"
+
+#: formassociationrecommendations.srecback
+msgctxt "formassociationrecommendations.srecback"
+msgid "Recommendations"
+msgstr "Recommendations"
+
+#: formassociationrecommendations.srechistory
+msgctxt "formassociationrecommendations.srechistory"
+msgid "Saved results…"
+msgstr "Saved results…"
+
+#: formassociationrecommendations.srecprofiles
+#, object-pascal-format
+msgctxt "formassociationrecommendations.srecprofiles"
+msgid "Recommendations require a score of at least %d/100 and a gap of at most %d points from the best result."
+msgstr "Recommendations require a score of at least %d/100 and a gap of at most %d points from the best result."
+
+#: formassociationrecommendations.srecgrid
+msgctxt "formassociationrecommendations.srecgrid"
+msgid "All qualified configurations. Click a heading to sort. Times are medians per call."
+msgstr "All qualified configurations. Click a heading to sort. Times are medians per call."
+
+#: formassociationrecommendations.srecpricing
+msgctxt "formassociationrecommendations.srecpricing"
+msgid "Estimated cost per test at current prices."
+msgstr "Estimated cost per test at current prices."
+
+#: formassociationrecommendations.srecseconds
+#, object-pascal-format
+msgctxt "formassociationrecommendations.srecseconds"
+msgid "%s s per call"
+msgstr "%s s per call"
+
+#: formassociationrecommendations.srecusd
+#, object-pascal-format
+msgctxt "formassociationrecommendations.srecusd"
+msgid "US$ %s per test"
+msgstr "US$ %s per test"
+
+#: formassociationrecommendations.srecdate
+#, object-pascal-format
+msgctxt "formassociationrecommendations.srecdate"
+msgid "Tests · %d    Last run · %s"
+msgstr "Tests · %d    Last run · %s"
+
+#: formassociationrecommendations.srecsave
+msgctxt "formassociationrecommendations.srecsave"
+msgid "Use this model to apply its effort to the selected mode. Confirm with OK in the options to save."
+msgstr "Use this model to apply its effort to the selected mode. Confirm with OK in the options to save."
+
+#: formassociationrecommendations.srecpreview
+msgctxt "formassociationrecommendations.srecpreview"
+msgid "Preview only. None of the qualified models are on the current model list."
+msgstr "Preview only. None of the qualified models are on the current model list."
+
+#: formassociationrecommendations.srecblocked
+msgctxt "formassociationrecommendations.srecblocked"
+msgid "This configuration is unavailable. Check the connection and model list in the options."
+msgstr "This configuration is unavailable. Check the connection and model list in the options."
+
+#: formassociationrecommendations.srecreaderror
+msgctxt "formassociationrecommendations.srecreaderror"
+msgid "Some results could not be read. Check Saved results before choosing."
+msgstr "Some results could not be read. Check Saved results before choosing."
+
+#: formassociationrecommendations.srecimported
+msgctxt "formassociationrecommendations.srecimported"
+msgid "iBiblia has not verified the source of this file. Check the results before using them."
+msgstr "iBiblia has not verified the source of this file. Check the results before using them."
+
+#: formassociationrecommendations.srecempty
+msgctxt "formassociationrecommendations.srecempty"
+msgid "No evaluations for this provider and mode yet."
+msgstr "No evaluations for this provider and mode yet."
+
+#: formassociationrecommendations.srecimport
+msgctxt "formassociationrecommendations.srecimport"
+msgid "To open a local file, choose Saved results and then Import catalog."
+msgstr "To open a local file, choose Saved results and then Import catalog."
+
+#: formassociationrecommendations.srecevaluate
+msgctxt "formassociationrecommendations.srecevaluate"
+msgid "You can test models in Advanced evaluation in the AI options."
+msgstr "You can test models in Advanced evaluation in the AI options."
+
+#: formassociationrecommendations.srecineligible
+msgctxt "formassociationrecommendations.srecineligible"
+msgid "No configuration qualified with the current test and prompt. See Saved results for details."
+msgstr "No configuration qualified with the current test and prompt. See Saved results for details."
+
+#: formassociationrecommendations.srecweak
+msgctxt "formassociationrecommendations.srecweak"
+msgid "No qualified model reached the minimum score. View the comparison to review the results."
+msgstr "No qualified model reached the minimum score. View the comparison to review the results."
+
+#: formassociationrecommendations.srecpersonal
+msgctxt "formassociationrecommendations.srecpersonal"
+msgid "Personal"
+msgstr "Personal"
+
+#: formassociationrecommendations.sreclocalfile
+msgctxt "formassociationrecommendations.sreclocalfile"
+msgid "Imported"
+msgstr "Imported"
 
 #: formassociationranking.srhistorytitle
 msgctxt "formassociationranking.srhistorytitle"
