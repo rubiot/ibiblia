@@ -3386,7 +3386,7 @@ msgid "&Last verse"
 msgstr ""
 
 #: formprincipal.sllmoptionsmenu
-msgid "AI &configuration for this project..."
+msgid "AI &configuration..."
 msgstr ""
 
 #: formprincipal.sllmusagestatus

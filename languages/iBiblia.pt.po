@@ -3831,8 +3831,8 @@ msgid "&Last verse"
 msgstr "&Último versículo"
 
 #: formprincipal.sllmoptionsmenu
-msgid "AI &configuration for this project..."
-msgstr "Configuração de &IA deste projeto..."
+msgid "AI &configuration..."
+msgstr "Configurações de &IA..."
 
 #: formprincipal.sllmusagestatus
 #, object-pascal-format

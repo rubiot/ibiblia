@@ -1192,10 +1192,6 @@ begin
   MenuItem20.Add(FViewMenuSeparator);
   MenuItem20.Add(MenuItemResetLayout);
 
-  if Assigned(MenuItemLlmOptions.Parent) then
-    MenuItemLlmOptions.Parent.Remove(MenuItemLlmOptions);
-  MenuItem1.Insert(MenuItem19.MenuIndex + 1, MenuItemLlmOptions);
-
   FToolsMenu := TMenuItem.Create(MainMenu1);
   MainMenu1.Items.Insert(MenuItem17.MenuIndex, FToolsMenu);
   FTheWordSyncMenu := TMenuItem.Create(MainMenu1);
@@ -1217,6 +1213,7 @@ begin
   FToolsOuterSeparator := TMenuItem.Create(MainMenu1);
   FToolsOuterSeparator.Caption := '-';
   FToolsMenu.Add(FToolsOuterSeparator);
+  FToolsMenu.Add(MenuItemLlmOptions);
   FToolsMenu.Add(FPreferencesMenuItem);
 
   while MenuItem17.Count > 0 do

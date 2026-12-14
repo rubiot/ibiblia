@@ -25,7 +25,7 @@
   <CompilerOptions>
     <Version Value="11"/>
     <Target><Filename Value="../.codex-visual-work/probe-bin/ui_visual_probe"/></Target>
-    <SearchPaths><IncludeFiles Value="$(ProjOutDir)"/><OtherUnitFiles Value=".."/><UnitOutputDirectory Value="../.codex-visual-work/probe-lib/$(TargetCPU)-$(TargetOS)"/></SearchPaths>
+    <SearchPaths><IncludeFiles Value="$(ProjOutDir)"/><OtherUnitFiles Value="../vendor/fpc-openssl;.."/><UnitOutputDirectory Value="../.codex-visual-work/probe-lib/$(TargetCPU)-$(TargetOS)"/></SearchPaths>
     <CodeGeneration><Optimizations><OptimizationLevel Value="3"/></Optimizations></CodeGeneration>
     <Linking><Debugging><DebugInfoType Value="dsDwarf3"/></Debugging><Options><Win32><GraphicApplication Value="False"/></Win32></Options></Linking>
   </CompilerOptions>

@@ -20,7 +20,9 @@ uses
 type
   TModalProbe = class
     Name: string;
+    AIOptionsChecked: Boolean;
     procedure Capture(Data: PtrInt);
+    procedure CheckAIOptions(Data: PtrInt);
   end;
 
   TIconFamilyModalProbe = class(TModalProbe)
@@ -317,6 +319,46 @@ begin
   ActiveForm := TForm(Screen.ActiveCustomForm);
   CapturePages(ActiveForm, Name);
   ActiveForm.ModalResult := mrCancel;
+end;
+
+procedure TModalProbe.CheckAIOptions(Data: PtrInt);
+begin
+  Require(Screen.ActiveCustomForm is TFrmLLMOptions, 'Tools opens AI settings');
+  with TFrmLLMOptions(Screen.ActiveCustomForm) do
+  begin
+    Require(tsGlobal.TabVisible and
+      (tsProject.TabVisible = Assigned(CurrentProject)) and
+      (tsAssociation.TabVisible = Assigned(CurrentProject)) and
+      (tsTranslation.TabVisible = Assigned(CurrentProject)),
+      'AI settings tabs match the current project state');
+    AIOptionsChecked := True;
+    ModalResult := mrCancel;
+  end;
+end;
+
+procedure CheckAIMenu;
+var
+  Probe: TModalProbe;
+  Item: TMenuItem;
+begin
+  Item := MainForm.MenuItemLlmOptions;
+  Require(Assigned(Item.Parent) and (Item.Parent.Caption = SToolsMenu) and
+    Item.Parent.Enabled and Item.Enabled and Item.Visible,
+    'AI settings available under Tools, project open = ' +
+    BoolToStr(Assigned(CurrentProject), True));
+  if ProbeLanguage = 'pt' then
+    Require(Item.Caption = 'Configurações de &IA...', 'Portuguese AI settings caption')
+  else
+    Require(Item.Caption = 'AI &configuration...', 'English AI settings caption');
+  Probe := TModalProbe.Create;
+  try
+    Application.QueueAsyncCall(@Probe.CheckAIOptions, 0);
+    Item.Click;
+    Require(Probe.AIOptionsChecked, 'AI settings menu item opened the dialog');
+  finally
+    Application.RemoveAsyncCalls(Probe);
+    Probe.Free;
+  end;
 end;
 
 procedure TIconFamilyModalProbe.SelectAndCapture(Data: PtrInt);
@@ -773,6 +815,7 @@ begin
   MainForm.Left := -20000;
   MainForm.Top := -20000;
   MainForm.Show;
+  CheckAIMenu;
   MenuItem := TMenuItem.Create(nil);
   try
     MenuItem.Caption := FixturePath;
@@ -781,6 +824,7 @@ begin
     MenuItem.Free;
   end;
   Require(Assigned(CurrentProject), 'Synthetic project opened');
+  CheckAIMenu;
   CurrentProject.GoToReference('40,1,1');
   MainForm.TreeView1.Items.GetFirstNode.Expand(False);
   MainForm.TreeView1.Items.GetFirstNode.GetFirstChild.Expand(False);
