@@ -119,7 +119,7 @@ function AssociationEfforts(const Provider, Model: string): TReasoningEfforts;
 function SupportsAssociationEffort(const Provider, Model, Effort: string): Boolean;
 procedure ReloadModelRegistry;
 function HasUsage(const Usage: TLLMUsage): Boolean;
-// Returns the list of supported model names defined in this unit
+// Offline suggestions only. The account's model list is discovered separately.
 procedure FillSupportedModelNames(List: TStrings; const FilterProvider: string = '');
 // Returns the list of supported provider names
 procedure FillSupportedProviders(List: TStrings);
@@ -136,7 +136,7 @@ procedure EnsureSSLInitialized;
 implementation
 
 uses
-  jsonparser, httpprotocol, tls_runtime, ai_debug, ai_provider_http, DateUtils, Math,
+  jsonparser, httpprotocol, tls_runtime, ai_model_overrides, ai_provider_http, DateUtils, Math,
   ai_chatgpt_session, ai_chatgpt_responses, ai_chatgpt_http, ai_models_dev;
 
 resourcestring
@@ -149,59 +149,8 @@ resourcestring
   SAINoUsableText = 'The AI provider returned no usable text.';
   SInvalidReasoningEffort = 'The selected reasoning effort is not available for this model.';
 
-type
-  TDefaultModelEntry = record
-    Name: string;
-    Info: TLLMModelInfo;
-  end;
-  TLLMModelEntry = record
-    Name: string;
-    Info: TLLMModelInfo;
-    HasJSONOverride: Boolean;
-    FastEffort: string;
-  end;
-  TModelRegistry = array of TLLMModelEntry;
-
 const
-  MODEL_REGISTRY_FILE_NAME = 'iBiblia.models.json';
   BackendProvider: array[TLLMBackend] of string = ('OpenAI', 'DeepSeek', 'Google');
-  DEFAULT_MODEL_INFO: array[0..20] of TDefaultModelEntry = (
-    (Name: 'deepseek-flash'; Info: (Backend: lbDeepSeek; SupportsStructOutput: True)),
-    (Name: 'deepseek-v4-flash'; Info: (Backend: lbDeepSeek; SupportsStructOutput: True)),
-    (Name: 'deepseek-v4-pro'; Info: (Backend: lbDeepSeek; SupportsStructOutput: True)),
-    (Name: 'gemini-3.1-flash-lite-preview'; Info: (Backend: lbGoogle; SupportsStructOutput: True)),
-    (Name: 'gpt-6-astra';       Info: (Backend: lbOpenAI; SupportsStructOutput: False)),
-    (Name: 'gpt-6.1-sol';       Info: (Backend: lbOpenAI; SupportsStructOutput: False)),
-    (Name: 'gpt-6.1-terra';     Info: (Backend: lbOpenAI; SupportsStructOutput: True)),
-    (Name: 'gpt-6-luna';        Info: (Backend: lbOpenAI; SupportsStructOutput: True)),
-    (Name: 'gpt-6-sol';         Info: (Backend: lbOpenAI; SupportsStructOutput: False)),
-    (Name: 'gpt-4o-mini';       Info: (Backend: lbOpenAI;   SupportsStructOutput: True)),
-    (Name: 'o1';                Info: (Backend: lbOpenAI;   SupportsStructOutput: True)),
-    (Name: 'o1-mini';           Info: (Backend: lbOpenAI;   SupportsStructOutput: False)),
-    (Name: 'o3-mini';           Info: (Backend: lbOpenAI;   SupportsStructOutput: True)),
-    (Name: 'deepseek-chat';     Info: (Backend: lbDeepSeek; SupportsStructOutput: False)),
-    (Name: 'deepseek-coder';    Info: (Backend: lbDeepSeek; SupportsStructOutput: False)),
-    (Name: 'deepseek';          Info: (Backend: lbDeepSeek; SupportsStructOutput: True)),
-    (Name: 'deepseek-reasoner'; Info: (Backend: lbDeepSeek; SupportsStructOutput: True)),
-    (Name: 'gemini-1.5-flash';  Info: (Backend: lbGoogle;   SupportsStructOutput: True)),
-    (Name: 'gemini';            Info: (Backend: lbGoogle;   SupportsStructOutput: True)),
-    (Name: 'gemini-1.5';        Info: (Backend: lbGoogle;   SupportsStructOutput: True)),
-    (Name: 'gemini-2';          Info: (Backend: lbGoogle;   SupportsStructOutput: True))
-  );
-
-var
-  ModelRegistry: TModelRegistry;
-  ModelRegistryLoaded: Boolean = False;
-  RegistryLock: TRTLCriticalSection;
-
-function GetModelRegistryFilePath: string;
-begin
-  Result := ExtractFilePath(ParamStr(0));
-  {$IFDEF FPCUNIT}
-  Result := ExpandFileName(Result + '..' + PathDelim);
-  {$ENDIF}
-  Result := IncludeTrailingPathDelimiter(Result) + MODEL_REGISTRY_FILE_NAME;
-end;
 
 function TryParseBackend(const Provider: string; out Backend: TLLMBackend): Boolean;
 begin
@@ -216,20 +165,6 @@ begin
     Result := False;
 end;
 
-procedure LoadDefaultModelRegistry;
-var
-  i: Integer;
-begin
-  ModelRegistry := nil;
-  SetLength(ModelRegistry, Length(DEFAULT_MODEL_INFO));
-  for i := Low(DEFAULT_MODEL_INFO) to High(DEFAULT_MODEL_INFO) do
-  begin
-    ModelRegistry[i].Name := DEFAULT_MODEL_INFO[i].Name;
-    ModelRegistry[i].Info := DEFAULT_MODEL_INFO[i].Info;
-    ModelRegistry[i].HasJSONOverride := True;
-  end;
-end;
-
 function EnabledFlag(const Obj: TJSONObject; const Name: string): Boolean;
 var Field: TJSONData;
 begin
@@ -237,173 +172,16 @@ begin
   Result := Assigned(Field) and (Field.JSONType = jtBoolean) and Field.AsBoolean;
 end;
 
-function TryLoadModelRegistryFromJson(const Root: TJSONData): Boolean;
-var
-  ModelsArray: TJSONArray;
-  ModelObj: TJSONObject;
-  Field: TJSONData;
-  EntryInfo: TLLMModelInfo;
-  EntryName: string;
-  ProviderName: string;
-  i: Integer;
-  ValidCount: Integer;
-begin
-  Result := False;
-
-  if Root.JSONType = jtArray then
-    ModelsArray := TJSONArray(Root)
-  else if (Root.JSONType = jtObject) and (TJSONObject(Root).Find('models') <> nil) then
-    ModelsArray := TJSONObject(Root).Arrays['models']
-  else
-  begin
-    AIDebugLog('TryLoadModelRegistryFromJson - invalid root structure, expected array or object.models');
-    Exit;
-  end;
-
-  SetLength(ModelRegistry, ModelsArray.Count);
-  ValidCount := 0;
-  for i := 0 to ModelsArray.Count - 1 do
-  begin
-    if ModelsArray.Items[i].JSONType <> jtObject then
-    begin
-      AIDebugLogFmt('TryLoadModelRegistryFromJson - ignoring non-object entry at index %d', [i]);
-      Continue;
-    end;
-
-    ModelObj := ModelsArray.Objects[i];
-    EntryName := Trim(ModelObj.Get('name', ''));
-    ProviderName := Trim(ModelObj.Get('provider', ''));
-    if (EntryName = '') or (ProviderName = '') then
-    begin
-      AIDebugLogFmt('TryLoadModelRegistryFromJson - ignoring entry at index %d because name/provider is empty', [i]);
-      Continue;
-    end;
-
-    if not TryParseBackend(ProviderName, EntryInfo.Backend) then
-    begin
-      AIDebugLogFmt('TryLoadModelRegistryFromJson - ignoring model "%s" with unsupported provider "%s"', [EntryName, ProviderName]);
-      Continue;
-    end;
-
-    ModelRegistry[ValidCount].HasJSONOverride := Assigned(ModelObj.Find('supports_struct_output'));
-    EntryInfo.SupportsStructOutput := EnabledFlag(ModelObj, 'supports_struct_output');
-    Field := ModelObj.Find('fast_effort');
-    if Assigned(Field) then
-    begin
-      // An explicit default or invalid option disables automatic effort selection.
-      ModelRegistry[ValidCount].FastEffort := 'default';
-      if (Field.JSONType = jtString) and
-        (((EntryInfo.Backend = lbOpenAI) and (Field.AsString = 'none')) or
-         ((EntryInfo.Backend = lbDeepSeek) and (Field.AsString = 'disabled'))) then
-        ModelRegistry[ValidCount].FastEffort := Field.AsString;
-    end;
-    ModelRegistry[ValidCount].Name := EntryName;
-    ModelRegistry[ValidCount].Info := EntryInfo;
-    Inc(ValidCount);
-  end;
-
-  SetLength(ModelRegistry, ValidCount);
-  Result := ValidCount > 0;
-end;
-
-function TryLoadModelRegistryFromFile(const FilePath: string): Boolean;
-var
-  JsonText: TStringList;
-  Root: TJSONData;
-begin
-  Result := False;
-  if not FileExists(FilePath) then
-    Exit;
-
-  JsonText := TStringList.Create;
-  try
-    JsonText.LoadFromFile(FilePath);
-    Root := GetJSON(JsonText.Text);
-    try
-      Result := TryLoadModelRegistryFromJson(Root);
-    finally
-      Root.Free;
-    end;
-  finally
-    JsonText.Free;
-  end;
-end;
-
-procedure EnsureModelRegistryLoaded;
-var
-  RegistryPath: string;
-begin
-  if ModelRegistryLoaded then
-    Exit;
-
-  RegistryPath := GetModelRegistryFilePath;
-  try
-    if TryLoadModelRegistryFromFile(RegistryPath) then
-      AIDebugLogFmt('EnsureModelRegistryLoaded - loaded model registry from %s', [RegistryPath])
-    else
-    begin
-      LoadDefaultModelRegistry;
-      if FileExists(RegistryPath) then
-        AIDebugLogFmt('EnsureModelRegistryLoaded - falling back to built-in model registry after reading %s', [RegistryPath])
-      else
-        AIDebugLogFmt('EnsureModelRegistryLoaded - model registry file not found, using built-in defaults (%s)', [RegistryPath]);
-    end;
-  except
-    on E: Exception do
-    begin
-      LoadDefaultModelRegistry;
-      AIDebugLogFmt('EnsureModelRegistryLoaded - failed to load %s: %s. Using built-in defaults.', [RegistryPath, E.Message]);
-    end;
-  end;
-
-  ModelRegistryLoaded := True;
-end;
-
 procedure ReloadModelRegistry;
 begin
-  EnterCriticalSection(RegistryLock);
-  try
-    ModelRegistryLoaded := False;
-    ModelRegistry := nil;
-    EnsureModelRegistryLoaded;
-  finally
-    LeaveCriticalSection(RegistryLock);
-  end;
-end;
-
-function RegistrySnapshot: TModelRegistry;
-begin
-  // Workers retain their immutable array if the options dialog reloads the file.
-  EnterCriticalSection(RegistryLock);
-  try
-    EnsureModelRegistryLoaded;
-    Result := ModelRegistry;
-  finally
-    LeaveCriticalSection(RegistryLock);
-  end;
-end;
-
-function TryFindRegisteredModel(const Provider, Model: string; out Entry: TLLMModelEntry): Boolean;
-var
-  i: Integer;
-  Registry: TModelRegistry;
-begin
-  Registry := RegistrySnapshot;
-  for i := Low(Registry) to High(Registry) do
-    if (Registry[i].Name = Model) and
-      ((Provider = '') or (BackendProvider[Registry[i].Info.Backend] = Provider)) then
-    begin
-      Entry := Registry[i];
-      Exit(True);
-    end;
-  Result := False;
+  ReloadModelOverrides;
 end;
 
 function ResolveAssociationEfforts(const Provider, Model: string; out Fast: string): TReasoningEfforts;
 const
   Order: array[0..6] of string = ('none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max');
 var
-  Entry: TLLMModelEntry;
+  Entry: TModelOverride;
   Row, Capabilities, Reasoning: TJSONObject;
   Levels: TJSONData;
   Local, Level: string;
@@ -434,7 +212,7 @@ begin
   end;
   Local := '';
   if ((Provider = 'OpenAI') or (Provider = 'DeepSeek')) and
-     TryFindRegisteredModel(Provider, Model, Entry) then Local := Entry.FastEffort;
+     TryModelOverride(Provider, Model, Entry) then Local := Entry.FastEffort;
   // Local controls also work without a catalog. No priority service tier is requested.
   if Local <> '' then
   begin
@@ -521,40 +299,9 @@ begin
   FTimeout := ATimeout;
 end;
 
-procedure FillSupportedModelNames(List: TStrings; const FilterProvider: string = '');
-var
-  i: Integer;
-  backend: TLLMBackend;
-  filterFound: Boolean;
-  Registry: TModelRegistry;
+procedure FillSupportedModelNames(List: TStrings; const FilterProvider: string);
 begin
-  if not Assigned(List) then Exit;
-  // A subscription has its own account-specific catalog, never the API registry.
-  if UsesChatGPTPlan(FilterProvider) then
-  begin
-    List.Clear;
-    Exit;
-  end;
-  Registry := RegistrySnapshot;
-  filterFound := False;
-  if FilterProvider <> '' then
-  begin
-    if SameText(FilterProvider, 'OpenAI') then begin backend := lbOpenAI; filterFound := True; end
-    else if SameText(FilterProvider, 'DeepSeek') then begin backend := lbDeepSeek; filterFound := True; end
-    else if SameText(FilterProvider, 'Google') then begin backend := lbGoogle; filterFound := True; end;
-  end;
-
-  List.BeginUpdate;
-  try
-    List.Clear;
-    for i := Low(Registry) to High(Registry) do
-    begin
-      if (not filterFound) or (Registry[i].Info.Backend = backend) then
-        List.Add(Registry[i].Name);
-    end;
-  finally
-    List.EndUpdate;
-  end;
+  FillSuggestedModels(List, FilterProvider);
 end;
 
 procedure FillSupportedProviders(List: TStrings);
@@ -578,14 +325,18 @@ end;
 
 function GetModelInfo(const Provider, Model: string): TLLMModelInfo;
 var
-  Entry: TLLMModelEntry;
+  Entry: TModelOverride;
   Row, Capabilities: TJSONObject;
 begin
   Result := Default(TLLMModelInfo);
-  if TryFindRegisteredModel(Provider, Model, Entry) then
+  if TryModelOverride(Provider, Model, Entry) then
   begin
-    if Entry.HasJSONOverride then Exit(Entry.Info);
-    Result.Backend := Entry.Info.Backend;
+    TryParseBackend(Entry.Provider, Result.Backend);
+    if Entry.HasJSONOverride then
+    begin
+      Result.SupportsStructOutput := Entry.SupportsStructOutput;
+      Exit;
+    end;
   end
   else if Provider <> '' then
   begin
@@ -1058,8 +809,4 @@ begin
   finally Raw.Free end;
 end;
 
-initialization
-  InitCriticalSection(RegistryLock);
-finalization
-  DoneCriticalSection(RegistryLock);
 end.

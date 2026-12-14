@@ -18,6 +18,10 @@ type
     procedure AppliesDeepSeekUtcSchedule;
     procedure UsesRateAtTimeOfRequest;
     procedure PricesAdditionalModelsAndRetainsLocalFallback;
+    procedure SupplementalPricesCoverAllSevenMissingModels;
+    procedure ConsolidatedPricesRespectSourcePriorityAndReload;
+    procedure InvalidLocalRatesCannotMakeAModelFree;
+    procedure ConsolidatedPricesRetainScheduledAndCacheRates;
     procedure UsesInputContextAndScheduledCacheWrites;
     procedure PlanNeverUsesAPIPrices;
     procedure RejectsUnrecognizedOrInvalidPriceRules;
@@ -25,7 +29,37 @@ type
 
 implementation
 
-uses fpjson, jsonparser, ai_models_dev_prices, ai_providers;
+uses Classes, fpjson, jsonparser, ai_models_dev, ai_models_dev_prices, ai_providers,
+  ai_model_overrides;
+
+function NewOverridesFolder: string;
+var ID: TGUID;
+begin
+  if CreateGUID(ID) <> 0 then raise Exception.Create('Cannot create price test id');
+  Result := ExtractFilePath(ParamStr(0)) + 'price-test-' + GUIDToString(ID);
+  if not CreateDir(Result) then raise Exception.Create('Cannot create price test folder');
+end;
+
+procedure UsePrices(const Folder, Model, PriceJSON: string);
+var Lines: TStringList;
+begin
+  Lines := TStringList.Create;
+  try
+    Lines.Add('{"schema":1,"providers":{"OpenAI":{"' + Model +
+      '":{"pricing":' + PriceJSON + '}}}}');
+    Lines.SaveToFile(Folder + PathDelim + 'iBiblia.overrides.json');
+  finally
+    Lines.Free;
+  end;
+  SetModelOverridesTestDirectory(Folder);
+end;
+
+procedure ClearPrices(const Folder: string);
+begin
+  SetModelOverridesTestDirectory('');
+  DeleteFile(Folder + PathDelim + 'iBiblia.overrides.json');
+  RemoveDir(Folder);
+end;
 
 function Counts(Prompt, Completion: Integer): TLLMUsage;
 begin
@@ -166,9 +200,124 @@ begin
   Usage.RequestUTC := EncodeDate(2026, 12, 11) + EncodeTime(4, 0, 0, 0);
   AssertTrue(EstimateModelCost('DeepSeek', 'deepseek-v4-flash-vision-exp', Usage, USD));
   AssertEquals(0.00021, USD, 1e-12);
-  // Legacy API ID only in the local fallback table.
+  // Legacy API ID only in local overrides.
   AssertTrue(EstimateModelCost('OpenAI', 'gpt-5', Usage, USD));
   AssertEquals(0.00225, USD, 1e-12);
+end;
+
+procedure TAIModelPricingTests.SupplementalPricesCoverAllSevenMissingModels;
+const
+  IDs: array[0..6] of string = ('gpt-5', 'gpt-5-mini', 'gpt-5-nano', 'gpt-4.1-nano',
+    'o1', 'o1-mini', 'o3-mini');
+  Expected: array[0..6] of Double = (0.0021375, 0.0004275, 0.0000855, 0.0001325,
+    0.02025, 0.001485, 0.001485);
+var Usage: TLLMUsage; I: Integer; USD: Double; Folder: string;
+begin
+  Folder := NewOverridesFolder;
+  try
+    SetModelsDevTestPaths(Folder, '');
+    Usage := Counts(1000, 100);
+    Usage.CachedTokens := 100;
+    for I := Low(IDs) to High(IDs) do
+    begin
+      AssertTrue(IDs[I], EstimateModelCost('OpenAI', IDs[I], Usage, USD));
+      AssertEquals(IDs[I], Expected[I], USD, 1e-12);
+      AssertFalse(HasModelPrice('Google', IDs[I]));
+    end;
+    AssertFalse(HasModelPrice('OpenAI', 'gpt-6-luna'));
+  finally
+    SetModelsDevTestPaths('', '');
+    RemoveDir(Folder);
+  end;
+end;
+
+procedure TAIModelPricingTests.ConsolidatedPricesRespectSourcePriorityAndReload;
+const Model = 'gpt-6-luna';
+var Usage: TLLMUsage; USD: Double; Folder: string;
+begin
+  Folder := NewOverridesFolder;
+  try
+    Usage := Counts(1000, 100);
+    SetModelOverridesTestDirectory(Folder);
+    AssertFalse(HasModelPrice('OpenAI', 'gpt-5'));
+    AssertTrue(EstimateModelCost('OpenAI', Model, Usage, USD));
+    AssertEquals(0.00015, USD, 1e-12);
+    UsePrices(Folder, Model, '{"input":2,"output":5}');
+    AssertTrue(EstimateModelCost('OpenAI', Model, Usage, USD));
+    AssertEquals(0.00015, USD, 1e-12);
+    UsePrices(Folder, Model, '{"input":2,"output":5,"override":true}');
+    AssertTrue(EstimateModelCost('OpenAI', Model, Usage, USD));
+    AssertEquals(0.0025, USD, 1e-12);
+    Usage.CostKnown := True;
+    Usage.CostUSD := 0.003;
+    AssertTrue(EstimateModelCost('OpenAI', Model, Usage, USD));
+    AssertEquals(0.003, USD, 1e-12);
+    Usage.CostKnown := False;
+    UsePrices(Folder, Model, '{"input":"0","output":0,"override":true}');
+    AssertTrue(EstimateModelCost('OpenAI', Model, Usage, USD));
+    AssertEquals(0.00015, USD, 1e-12);
+    UsePrices(Folder, Model, '{"input":0,"output":0,"override":"true"}');
+    AssertTrue(EstimateModelCost('OpenAI', Model, Usage, USD));
+    AssertEquals(0.00015, USD, 1e-12);
+  finally
+    ClearPrices(Folder);
+  end;
+end;
+
+procedure TAIModelPricingTests.InvalidLocalRatesCannotMakeAModelFree;
+const Model = 'price-fixture';
+var Folder: string; USD: Double;
+
+  procedure Reject(const PriceJSON: string);
+  begin
+    UsePrices(Folder, Model, PriceJSON);
+    AssertFalse(PriceJSON, HasModelPrice('OpenAI', Model));
+    AssertFalse(PriceJSON, EstimateModelCost('OpenAI', Model, Counts(200, 10), USD));
+  end;
+
+begin
+  Folder := NewOverridesFolder;
+  try
+    Reject('false');
+    Reject('{"input":false,"output":0}');
+    Reject('{"input":0,"output":"0"}');
+    Reject('{"input":0}');
+    Reject('{"input":-1,"output":1}');
+    Reject('{"input":0,"output":0,"cached":null}');
+    Reject('{"input":0,"output":0,"cache_write":-1}');
+    Reject('{"input":0,"output":0,"next":{"from":"not-a-date"}}');
+    Reject('{"input":0,"output":0,"next":false}');
+    Reject('{"input":0,"output":0,"off_peak_factor":"0"}');
+    UsePrices(Folder, Model, '{"input":0,"output":0}');
+    AssertTrue(EstimateModelCost('OpenAI', Model, Counts(200, 10), USD));
+    AssertEquals(0.0, USD, 1e-12);
+  finally
+    ClearPrices(Folder);
+  end;
+end;
+
+procedure TAIModelPricingTests.ConsolidatedPricesRetainScheduledAndCacheRates;
+const Model = 'price-fixture';
+var Usage: TLLMUsage; USD: Double; Folder: string;
+begin
+  Folder := NewOverridesFolder;
+  try
+    UsePrices(Folder, Model, '{"input":2,"output":5,"cached":1,"cache_write":3,' +
+      '"off_peak_factor":0.5,"next":{"from":"2027-01-01","input":4,"output":9}}');
+    Usage := Counts(1000, 100);
+    Usage.CachedTokens := 200;
+    Usage.CacheWriteTokens := 100;
+    AssertTrue(EstimateModelCost('OpenAI', Model, Usage, USD));
+    AssertEquals(0.0012, USD, 1e-12);
+    Usage.RequestUTC := EncodeDate(2027, 1, 1);
+    AssertFalse(EstimateModelCost('OpenAI', Model, Usage, USD));
+    Usage.CachedTokens := 0;
+    Usage.CacheWriteTokens := 0;
+    AssertTrue(EstimateModelCost('OpenAI', Model, Usage, USD));
+    AssertEquals(0.0049, USD, 1e-12);
+  finally
+    ClearPrices(Folder);
+  end;
 end;
 
 procedure TAIModelPricingTests.UsesInputContextAndScheduledCacheWrites;

@@ -52,6 +52,7 @@ type
     procedure MissingCustomProviderCanBeReselected;
     procedure EveryChangeOfEndpointClearsThePreviousCredential;
     procedure NoProjectShowsOnlyEditableMachineDefaults;
+    procedure MissingOverridesStillAllowsManualSelection;
     procedure BenchmarkUsesUnsavedMachineDefaults;
     procedure BenchmarkFollowsActiveTabAndScopedCredentials;
     procedure BenchmarkRejectsReusingScopedKeyForAnotherProvider;
@@ -84,7 +85,8 @@ uses
   ai_global_settings, ai_settings_types, ai_effective_settings, ai_association_flow,
   ai_translation_flow, ai_flows, ai_flow_config, llmclient, verse_render_buffer,
   ai_providers, form_ai_provider, DateUtils, ai_chatgpt_session, ai_chatgpt_login,
-  ai_chatgpt_accounts, FormAssociationRanking, FormAssociationRecommendations, ONTTokenizer;
+  ai_chatgpt_accounts, FormAssociationRanking, FormAssociationRecommendations, ONTTokenizer,
+  ai_model_overrides;
 
 type
   TRankingOptionsAccess = class(TFrmLLMOptions);
@@ -874,6 +876,24 @@ begin
   FForm.leGlobalKey.Text := SyntheticGlobalKey;
   CaptureIfRequested('global');
   AssertFalse(FileExists(FSettingsFile));
+end;
+
+procedure TLLMOptionsFormTests.MissingOverridesStillAllowsManualSelection;
+var Connection: TAIResolvedConnection;
+begin
+  SetModelOverridesTestDirectory(FTempDir);
+  try
+    FForm.leGlobalKey.Text := SyntheticGlobalKey;
+    AssertEquals(0, FForm.cbGlobalModel.Items.Count);
+    AssertTrue(FForm.cbGlobalModel.Enabled);
+    FForm.cbGlobalModel.Text := 'gpt-5.4-mini';
+    Connection := FForm.DraftConnection;
+    AssertEquals('gpt-5.4-mini', Connection.Model);
+    AssertTrue(Connection.UseNativeJSON);
+    AssertFalse(FileExists(FSettingsFile));
+  finally
+    SetModelOverridesTestDirectory('');
+  end;
 end;
 
 procedure TLLMOptionsFormTests.BenchmarkUsesUnsavedMachineDefaults;

@@ -40,17 +40,24 @@ For providers that use API keys, select a provider in LLM Options, use **Get API
 
 Machine defaults support OpenAI, DeepSeek, Google Gemini and custom OpenAI-compatible endpoints. When adding a custom provider, choose Chat Completions or Responses and enter the API base URL including any version path. Remote endpoints require HTTPS. A local server can use HTTP and can operate without a key. Projects and individual flows can override the machine defaults.
 
-`iBiblia.models.json`, beside the executable, provides editable offline suggestions and model capabilities for the built-in providers. An entry can look like this:
+The bundled Models.dev catalogs provide model capabilities and pricing. Use the optional `iBiblia.overrides.json` next to the executable for local suggestions, corrections and missing rates. This example adds a suggested model with structured JSON enabled and illustrative fallback rates in USD per million tokens.
 
 ```json
 {
-  "name": "gpt-4.1-mini",
-  "provider": "OpenAI",
-  "supports_struct_output": true
+  "schema": 1,
+  "providers": {
+    "OpenAI": {
+      "example-model": {
+        "suggest": true,
+        "supports_struct_output": true,
+        "pricing": {"input": 1, "output": 3}
+      }
+    }
+  }
 }
 ```
 
-`supports_struct_output` controls requests for structured JSON responses when supported. A missing or invalid catalog falls back to built-in defaults. Adding a model does not implement a new provider. API keys are configured in the application and stored for the current Windows user; do not put keys in this catalog.
+Only `suggest: true` adds a local suggestion. The provider determines actual account access. If the overrides file is absent, iBiblia can read the old `iBiblia.models.json` and `iBiblia.pricing.json` files. An existing overrides file takes precedence as a whole. Preserve custom entries when upgrading. Keep API keys in the application settings. See [model settings](docs/models-dev.md) for details.
 
 ## Development and support
 

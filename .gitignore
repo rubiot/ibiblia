@@ -67,5 +67,7 @@ pcre-6.7-lazarus/dftables
 /tests/libssl-3-x64.dll
 /tests/sqlite3.dll
 /tests/iBiblia.models.json
+/tests/iBiblia.overrides.json
+/tests/iBiblia.evaluations.json
 /tests/tls_runtime_probe.exe
 /tests/tls_runtime_probe.res

@@ -20,6 +20,7 @@ uses
   ai_association_benchmark_test,
   association_benchmark_form_test,
   ai_model_pricing_test,
+  ai_model_overrides_test,
   ai_models_dev_test,
   ai_benchmark_qualification_test,
   ai_association_ranking_test,

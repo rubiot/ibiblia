@@ -164,7 +164,8 @@ begin
   AssertTrue(HasModelPrice('OpenAI','gpt-5.6'));
   SetModelsDevTestPaths(Folder, '');
   AssertNull(ModelsDevModel('OpenAI','gpt-6-luna'));
-  AssertTrue(HasModelPrice('OpenAI','gpt-6-luna'));
+  AssertFalse(HasModelPrice('OpenAI','gpt-6-luna'));
+  AssertTrue(HasModelPrice('OpenAI','gpt-5'));
   AssertEquals('default',FastResponseEffort('OpenAI','new-model'));
 end;
 

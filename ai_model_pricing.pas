@@ -13,75 +13,62 @@ function CompleteTokenUsage(const Usage: TLLMUsage; out Total: Int64): Boolean;
 
 implementation
 
-uses Classes, SysUtils, DateUtils, Math, fpjson, jsonparser, ai_providers,
+uses SysUtils, DateUtils, Math, fpjson, ai_providers, ai_model_overrides,
   ai_models_dev, ai_models_dev_prices;
-
-var
-  Catalog: TJSONObject;
-  Loaded: Boolean;
-
-procedure LoadCatalog;
-var
-  Path: string;
-  Stream: TFileStream;
-  Data: TJSONData;
-begin
-  if Loaded then Exit;
-  Loaded := True;
-  Path := ExtractFilePath(ParamStr(0));
-  {$IFDEF FPCUNIT}
-  Path := ExpandFileName(Path + '..' + PathDelim);
-  {$ENDIF}
-  Path := IncludeTrailingPathDelimiter(Path) + 'iBiblia.pricing.json';
-  if not FileExists(Path) then Exit;
-  try
-    Stream := TFileStream.Create(Path, fmOpenRead or fmShareDenyWrite);
-    try
-      Data := GetJSON(Stream);
-      if Data is TJSONObject then Catalog := TJSONObject(Data)
-      else Data.Free;
-    finally
-      Stream.Free;
-    end;
-  except
-    // Missing or malformed optional prices do not prevent evaluation.
-    on E: Exception do Catalog := nil;
-  end;
-end;
 
 function ValidPrice(Value: Double): Boolean;
 begin
   Result := (Value >= 0) and not IsInfinite(Value) and not IsNan(Value);
 end;
 
-function ReadLocalRates(Row: TJSONObject; UTC: TDateTime; out Rates: TModelRates): Boolean;
+function ReadLocalRates(Row: TJSONObject; UTC: TDateTime; out Rates: TModelRates;
+  out Preferred: Boolean): Boolean;
 var
-  Change: TJSONObject;
+  Field, StartDate: TJSONData;
+  ChangeUTC: TDateTime;
   Factor: Double;
 
-  function ReadPrice(const Name: string; out Value: Double): Boolean;
-  var Field: TJSONData;
+  function ReadPrice(const Name: string; out Value: Double; Optional: Boolean = False): Boolean;
+  var Item: TJSONData;
   begin
     Value := -1;
-    Field := Row.Find(Name);
-    if (Field = nil) or (Field.JSONType <> jtNumber) then Exit(False);
-    Value := Field.AsFloat;
-    Result := ValidPrice(Value);
+    Item := Row.Find(Name);
+    if Item = nil then Exit(Optional);
+    if Item.JSONType <> jtNumber then Exit(False);
+    Value := Item.AsFloat;
+    Result := ValidPrice(Value) and (Value < MaxDouble / High(Int64));
   end;
 
 begin
   Result := False;
+  Preferred := False;
   if Row = nil then Exit;
-  Change := Row.Get('next', TJSONObject(nil));
-  if (Change <> nil) and (FormatDateTime('yyyy-mm-dd', UTC) >= Change.Get('from', '9999-12-31')) then
-    Row := Change;
-  if not ReadPrice('input', Rates.Input) or not ReadPrice('output', Rates.Output) then Exit;
-  ReadPrice('cached', Rates.Cached);
-  ReadPrice('cache_write', Rates.WriteRate);
-  // The legacy table starts at peak rates. Models.dev applies its own UTC rules.
-  if ReadPrice('off_peak_factor', Factor) and
+  Field := Row.Find('override');
+  if Assigned(Field) then
+  begin
+    if Field.JSONType <> jtBoolean then Exit;
+    Preferred := Field.AsBoolean;
+  end;
+  Field := Row.Find('next');
+  if Assigned(Field) then
+  begin
+    if not (Field is TJSONObject) then Exit;
+    StartDate := TJSONObject(Field).Find('from');
+    if (StartDate = nil) or (StartDate.JSONType <> jtString) or
+       (Length(StartDate.AsString) <> 10) or
+       not TryISO8601ToDate(StartDate.AsString + 'T00:00:00Z', ChangeUTC, True) then Exit;
+    if UTC >= ChangeUTC then Row := TJSONObject(Field);
+  end;
+  if not ReadPrice('input', Rates.Input) or not ReadPrice('output', Rates.Output) or
+     not ReadPrice('cached', Rates.Cached, True) or
+     not ReadPrice('cache_write', Rates.WriteRate, True) or
+     not ReadPrice('off_peak_factor', Factor, True) then Exit;
+  // Local prices start at peak rates. Models.dev applies its own UTC rules.
+  if (Factor >= 0) and
      ((DayOfTheWeek(UTC) > 5) or not (HourOf(UTC) in [1..3, 6..9])) then
   begin
+    if (Factor > 1) and (Max(Max(Rates.Input, Rates.Output), Max(Rates.Cached, Rates.WriteRate))
+      >= (MaxDouble / High(Int64)) / Factor) then Exit;
     Rates.Input := Rates.Input * Factor;
     Rates.Output := Rates.Output * Factor;
     if Rates.Cached >= 0 then Rates.Cached := Rates.Cached * Factor;
@@ -94,22 +81,27 @@ function ReadRates(const Provider, Model: string; UTC: TDateTime; PromptTokens: 
   out Rates: TModelRates): Boolean;
 var
   Row, Remote: TJSONObject;
+  Local: TModelRates;
+  LocalValid, Preferred: Boolean;
 begin
   if UsesChatGPTPlan(Provider) then Exit(False);
-  LoadCatalog;
-  Row := Catalog;
-  if Assigned(Row) then Row := Row.Get('providers', TJSONObject(nil));
-  if Assigned(Row) then Row := Row.Get(Provider, TJSONObject(nil));
-  if Assigned(Row) then Row := Row.Get(Model, TJSONObject(nil));
-  if Assigned(Row) and Row.Get('override', False) and ReadLocalRates(Row, UTC, Rates) then
-    Exit(True);
-  Remote := ModelsDevModel(Provider, Model);
+  Row := ModelPricingOverride(Provider, Model);
   try
-    if ModelsDevTextRates(Remote, UTC, PromptTokens, Rates) then Exit(True);
+    LocalValid := ReadLocalRates(Row, UTC, Local, Preferred);
   finally
-    Remote.Free;
+    Row.Free;
   end;
-  Result := ReadLocalRates(Row, UTC, Rates);
+  if not (LocalValid and Preferred) then
+  begin
+    Remote := ModelsDevModel(Provider, Model);
+    try
+      if ModelsDevTextRates(Remote, UTC, PromptTokens, Rates) then Exit(True);
+    finally
+      Remote.Free;
+    end;
+  end;
+  Result := LocalValid;
+  if Result then Rates := Local;
 end;
 
 function HasModelPrice(const Provider, Model: string): Boolean;
@@ -173,8 +165,5 @@ begin
   USD := Amount / 1000000;
   Result := ValidPrice(USD);
 end;
-
-finalization
-  Catalog.Free;
 
 end.

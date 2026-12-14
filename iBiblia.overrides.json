@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "providers": {
+    "OpenAI": {
+      "gpt-6-astra": {"suggest": true, "supports_struct_output": false},
+      "gpt-6.1-sol": {"suggest": true, "supports_struct_output": false},
+      "gpt-6.1-terra": {"suggest": true, "fast_effort": "none"},
+      "gpt-6-luna": {"suggest": true, "fast_effort": "none"},
+      "gpt-6-sol": {"suggest": true, "supports_struct_output": false},
+      "gpt-4o-mini": {"suggest": true},
+      "o1": {"suggest": true, "supports_struct_output": true, "pricing": {"input": 15, "output": 60, "cached": 7.5}},
+      "o1-mini": {"suggest": true, "supports_struct_output": false, "pricing": {"input": 1.1, "output": 4.4, "cached": 0.55}},
+      "o3-mini": {"suggest": true, "supports_struct_output": true, "pricing": {"input": 1.1, "output": 4.4, "cached": 0.55}},
+      "gpt-5": {"pricing": {"input": 1.25, "output": 10, "cached": 0.125}},
+      "gpt-5-mini": {"pricing": {"input": 0.25, "output": 2, "cached": 0.025}},
+      "gpt-5-nano": {"pricing": {"input": 0.05, "output": 0.4, "cached": 0.005}},
+      "gpt-4.1-nano": {"pricing": {"input": 0.1, "output": 0.4, "cached": 0.025}}
+    },
+    "Google": {
+      "gemini-3.1-flash-lite-preview": {"suggest": true, "supports_struct_output": true},
+      "gemini-1.5-flash": {"suggest": true, "supports_struct_output": true},
+      "gemini": {"suggest": true, "supports_struct_output": true},
+      "gemini-1.5": {"suggest": true, "supports_struct_output": true},
+      "gemini-2": {"suggest": true, "supports_struct_output": true}
+    },
+    "DeepSeek": {
+      "deepseek-flash": {"suggest": true, "fast_effort": "disabled"},
+      "deepseek-v4-flash": {"suggest": true},
+      "deepseek-v4-pro": {"suggest": true},
+      "deepseek-chat": {"suggest": true, "supports_struct_output": false},
+      "deepseek-coder": {"suggest": true, "supports_struct_output": false},
+      "deepseek": {"suggest": true, "supports_struct_output": true},
+      "deepseek-reasoner": {"suggest": true, "supports_struct_output": true}
+    }
+  }
+}

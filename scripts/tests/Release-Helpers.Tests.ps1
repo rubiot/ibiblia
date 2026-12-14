@@ -75,21 +75,33 @@ try {
     Assert-Throws { Expand-ReleaseZip $archive (Join-Path $temporaryRoot 'extracted') } 'Archive traversal must fail.'
     Assert-Check (-not (Test-Path -LiteralPath (Join-Path $temporaryRoot 'escaped.ini'))) 'Archive traversal wrote outside its destination.'
 
-    # Package the same reviewed catalog that the release FPCUnit suite reads.
+    # Verify the same offline data that the release FPCUnit suite reads.
     $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
     $lock = Get-Content -LiteralPath (Join-ReleasePath $repository 'release/dependencies.lock.json') -Raw | ConvertFrom-Json
-    $catalog = 'iBiblia.evaluations.json'
-    Assert-Check ($lock.testRuntimeFiles -ccontains $catalog) 'The test runner needs the bundled evaluation catalog.'
-    foreach ($name in @($catalog, 'docs/association-catalog.md')) {
+    $catalogs = @('iBiblia.evaluations.json', 'iBiblia.overrides.json')
+    foreach ($name in $catalogs) {
+        Assert-Check ($lock.testRuntimeFiles -ccontains $name) "Missing test runtime file: $name."
+    }
+    foreach ($legacy in @('iBiblia.models.json', 'iBiblia.pricing.json')) {
+        Assert-Check ($lock.testRuntimeFiles -notcontains $legacy -and $lock.payload.destination -notcontains $legacy) "Unexpected legacy file: $legacy."
+    }
+    $resources = $catalogs + @(
+        'modelsdev/openai.json', 'modelsdev/openai-chatgpt.json', 'modelsdev/google.json',
+        'modelsdev/deepseek.json', 'modelsdev/LICENSE.txt', 'docs/association-catalog.md', 'docs/models-dev.md'
+    )
+    foreach ($name in $resources) {
         $entries = @($lock.payload | Where-Object { $_.destination -ceq $name })
         Assert-Check ($entries.Count -eq 1 -and $entries[0].source -ceq $name) "Expected a single repository resource for $name."
+        Copy-ReleaseFile $repository $name $payload $name
     }
-    Copy-ReleaseFile $repository $catalog $payload $catalog
     $successArchive = Join-Path $temporaryRoot 'valid.zip'
     [IO.Compression.ZipFile]::CreateFromDirectory($payload, $successArchive)
     Expand-ReleaseZip $successArchive (Join-Path $temporaryRoot 'valid-extracted')
-    Assert-ReleaseInventory (Join-Path $temporaryRoot 'valid-extracted') @('payload.txt','iBiblia.ini',$catalog)
-    Assert-ReleaseHash (Join-Path $temporaryRoot "valid-extracted\$catalog") (Get-ReleaseSha256 (Join-Path $repository $catalog))
+    $extracted = Join-Path $temporaryRoot 'valid-extracted'
+    Assert-ReleaseInventory $extracted (@('payload.txt','iBiblia.ini') + $resources)
+    foreach ($name in $resources) {
+        Assert-ReleaseHash (Join-ReleasePath $extracted $name) (Get-ReleaseSha256 (Join-ReleasePath $repository $name))
+    }
     Assert-ReleaseHash (Join-Path $temporaryRoot 'valid-extracted\payload.txt') $hash
 
     $summaryLog = Join-Path $temporaryRoot 'fpcunit-summary.log'

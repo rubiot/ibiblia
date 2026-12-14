@@ -98,7 +98,7 @@
     "libcrypto-3-x64.dll",
     "cacert.pem",
     "lemmas.dat",
-    "iBiblia.models.json",
+    "iBiblia.overrides.json",
     "iBiblia.evaluations.json"
   ],
   "payload": [
@@ -131,12 +131,8 @@
       "destination": "lemmas.dat"
     },
     {
-      "source": "iBiblia.models.json",
-      "destination": "iBiblia.models.json"
-    },
-    {
-      "source": "iBiblia.pricing.json",
-      "destination": "iBiblia.pricing.json"
+      "source": "iBiblia.overrides.json",
+      "destination": "iBiblia.overrides.json"
     },
     {
       "source": "iBiblia.evaluations.json",
@@ -185,6 +181,10 @@
     {
       "source": "docs/association-catalog.md",
       "destination": "docs/association-catalog.md"
+    },
+    {
+      "source": "docs/models-dev.md",
+      "destination": "docs/models-dev.md"
     },
     {
       "source": "release/THIRD-PARTY-NOTICES.txt",

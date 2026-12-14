@@ -24,9 +24,36 @@ O ranking mostra o tempo, os tokens e o custo do nível aprovado. O rodapé soma
 
 ## Ajustes locais
 
-- Em `iBiblia.models.json`, a combinação de `provider` e `name` identifica uma configuração. Se `supports_struct_output` estiver presente, o valor tem prioridade. Essa chave controla o pedido de JSON nativo. O aplicativo continua validando o formato das associações recebidas.
+O arquivo opcional `iBiblia.overrides.json`, ao lado do executável, reúne sugestões e exceções por provedor e identificador exato de modelo. O iBíblia recarrega os ajustes ao abrir as opções de IA. A atualização do Models.dev mantém o arquivo intacto. Guarde as chaves de API nas opções do aplicativo.
+
+O exemplo abaixo usa um modelo fictício e tarifas ilustrativas.
+
+```json
+{
+  "schema": 1,
+  "providers": {
+    "OpenAI": {
+      "modelo-exemplo": {
+        "suggest": true,
+        "supports_struct_output": false,
+        "fast_effort": "default",
+        "pricing": {"input": 1, "output": 3, "cached": 0.1}
+      }
+    }
+  }
+}
+```
+
+- `suggest: true` inclui o nome nas sugestões locais para OpenAI, Google ou DeepSeek quando a lista da conta está indisponível. O provedor determina o acesso. Uma entrada apenas com preço ou capacidade não acrescenta o modelo à lista. O plano ChatGPT usa os modelos da conta conectada.
+- Se `supports_struct_output` estiver presente, o valor booleano tem prioridade sobre o Models.dev. Essa chave controla o pedido de JSON nativo. O aplicativo continua validando o formato das associações recebidas.
 - Para a resposta rápida, `fast_effort` admite `none` na OpenAI, `disabled` na DeepSeek e `default` para deixar o esforço a cargo do provedor. O valor explícito `default` desativa a progressão para essa configuração. Sem o campo, a aplicação só desliga o raciocínio quando o catálogo informa um controle compatível. O plano ChatGPT usa seu próprio catálogo de níveis na avaliação adaptativa. A preferência não ativa tarifas prioritárias.
-- Em `iBiblia.pricing.json`, uma tarifa válida com `"override": true` na linha do modelo tem prioridade sobre o Models.dev. As demais tarifas locais são usadas quando faltam dados compatíveis no catálogo. O valor informado diretamente pelo provedor para a chamada prevalece sobre as estimativas. O plano ChatGPT fica fora do ranking em dólares.
+- `pricing` indica dólares por milhão de tokens. `input` e `output` são obrigatórios quando se cadastra uma tarifa. `cached` e `cache_write` cobrem leitura e gravação do cache. O custo informado pelo provedor para a chamada prevalece sobre as estimativas. Nas estimativas, uma tarifa válida com `"override": true` dentro de `pricing` tem prioridade sobre o Models.dev. As demais tarifas locais são usadas quando faltam dados compatíveis no catálogo. O plano ChatGPT fica fora do ranking em dólares.
+
+### Aproveitar ajustes de versões anteriores
+
+Se nunca personalizou os arquivos, use o pacote como recebido. Se tiver alterações próprias, preserve a pasta antiga. Para cada modelo de `iBiblia.models.json`, use o provedor como chave de `providers` e o nome como chave dentro do provedor. Marque `suggest` como verdadeiro para manter a sugestão. Copie os ajustes necessários de `supports_struct_output` e `fast_effort`. Para preços personalizados, copie o objeto da tarifa de `iBiblia.pricing.json` para a chave `pricing` desse mesmo modelo.
+
+O iBíblia só consulta os arquivos antigos quando `iBiblia.overrides.json` está ausente. Os arquivos antigos permanecem intactos. Se o novo arquivo existir com JSON inválido ou versão incompatível, os ajustes locais ficam indisponíveis. A lista do provedor, a digitação manual e os dados do Models.dev continuam disponíveis. Uma tarifa desconhecida aparece como um traço.
 
 As estimativas consideram texto, tarifa padrão global e requisições individuais. As regras suportadas incluem limites de contexto, datas, leitura de cache e gravação de 30 minutos quando há várias durações. A DeepSeek usa os horários de pico em UTC sem calendário de feriados chineses. Os resultados salvos conservam os custos estimados no momento do teste.
 

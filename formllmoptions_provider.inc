@@ -593,7 +593,8 @@ begin
     else if FGlobalSettings.TryGetProvider(C.Provider, D) and D.IsBuiltin then
     begin
       FillSupportedModelNames(Lists, D.Id);
-      FCatalogSource := rsListLocal;
+      if Lists.Count = 0 then FCatalogSource := rsListManual
+      else FCatalogSource := rsListLocal;
     end
     else FCatalogSource := rsListManual;
     ShowModelNames(Lists);
