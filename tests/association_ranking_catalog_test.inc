@@ -1,3 +1,21 @@
+function TOfficialTask.Finished: Boolean;
+begin
+  Result := Ready;
+end;
+
+function TOfficialTask.Status: TCatalogUpdateStatus;
+begin
+  if not Ready then raise Exception.Create('Read before completion');
+  Result := Outcome;
+end;
+
+function TOfflineRanking.BeginCatalogUpdate: ICatalogUpdateTask;
+begin
+  Inc(OfficialUpdates);
+  OfficialTask := TOfficialTask.Create;
+  Result := OfficialTask;
+end;
+
 procedure OpenSaved(var Form: TFrmAssociationRanking; const Provider, FileName: string);
 var
   Connection: TAIResolvedConnection;
@@ -16,6 +34,133 @@ begin
   finally
     Models.Free;
   end;
+end;
+
+procedure SaveOfficialFixture(F: TOfflineRanking; AddBetterModel: Boolean);
+var Rows: TCatalogRuns; Example: TCatalogRun; I: Integer;
+begin
+  Example := Default(TCatalogRun);
+  Example.Provider := 'OpenAI';
+  Example.Model := 'gpt-6.1-terra';
+  Example.Effort := 'low';
+  Example.Complete := True;
+  Example.PromptVersion := CurrentPromptVersion;
+  Example.BenchmarkVersion := CurrentBenchmarkVersion;
+  Example.State := esApproved;
+  Example.Points := 89;
+  Example.Calls := Length(Plan[True]);
+  Example.MedianMS := 900;
+  Example.DurationMS := 900 * Example.Calls;
+  Rows := nil;
+  for I := 1 to RequiredCatalogRuns * (1 + Ord(AddBetterModel)) do
+  begin
+    if I > RequiredCatalogRuns then
+    begin
+      Example.Model := 'gpt-6-luna';
+      Example.Effort := 'default';
+      Example.Points := 98;
+    end;
+    Example.EvaluatedUTC := EncodeDate(2026, 8, I);
+    Insert(Example, Rows, Length(Rows));
+  end;
+  if not ForceDirectories(TestHistory) then raise Exception.Create('Missing catalog test folder');
+  if AddBetterModel then
+  begin
+    if not SaveCatalog(F.CatalogCachePath, Rows) then raise Exception.Create('Could not write updated catalog');
+  end
+  else if not SaveCatalog(F.CatalogPath(True), Rows) then
+    raise Exception.Create('Could not write catalog fixture');
+end;
+
+procedure TAssociationRankingFormTests.OfficialUpdateReloadsAndPreservesSelection;
+var F: TOfflineRanking;
+begin
+  AssertFalse(FForm.BtnUpdateOfficial.Visible);
+  FForm.UpdateOfficialClick(nil);
+  AssertEquals(0, TOfflineRanking(FForm).OfficialUpdates);
+  OpenSaved(FForm, 'OpenAI', '');
+  F := TOfflineRanking(FForm);
+  AssertFalse(F.BtnUpdateOfficial.Visible);
+  SaveOfficialFixture(F, False);
+  F.FocusSavedResult(roBundled, True, 'gpt-6.1-terra', 'low');
+  AssertTrue(F.BtnUpdateOfficial.Visible and F.BtnUpdateOfficial.Enabled);
+  AssertFalse(F.BtnExport.Visible);
+  AssertTrue(F.BtnImport.Left + F.BtnImport.Width < F.BtnUpdateOfficial.Left);
+  AssertTrue(F.BtnUpdateOfficial.Left + F.BtnUpdateOfficial.Width < F.BtnDetails.Left);
+  AssertEquals(0, F.OfficialUpdates);
+  F.BtnUpdateOfficial.Click;
+  AssertTrue(F.Poll.Enabled);
+  AssertFalse(F.BtnUpdateOfficial.Enabled);
+  AssertEquals(SCUpdatingOfficial, F.LblStatus.Caption);
+  F.UpdateOfficialClick(nil);
+  F.PollTimer(nil);
+  AssertEquals(1, F.OfficialUpdates);
+  AssertEquals(2, F.Approved.RowCount);
+  SaveOfficialFixture(F, True);
+  F.OfficialTask.Outcome := cusUpdated;
+  F.OfficialTask.Ready := True;
+  F.PollTimer(nil);
+  AssertFalse(F.Poll.Enabled);
+  AssertTrue(F.BtnUpdateOfficial.Enabled);
+  AssertEquals(CatalogUpdateMessage(cusUpdated), F.LblStatus.Caption);
+  AssertEquals(1, F.ViewMode.ItemIndex);
+  AssertEquals(3, F.Approved.RowCount);
+  AssertEquals('gpt-6-luna', F.Approved.Cells[1,1]);
+  AssertEquals(2, F.Approved.Row);
+  F.BtnUse.Click;
+  AssertEquals('gpt-6.1-terra', F.ChosenModel);
+  AssertEquals('low', F.ChosenEffort);
+  AssertTrue(F.ChosenComplete);
+  AssertEquals(0, Calls);
+end;
+
+procedure TAssociationRankingFormTests.OfficialUpdateStaysInItsSourceAndDetaches;
+var F: TOfflineRanking; Previous: string; CanClose: Boolean;
+begin
+  OpenSaved(FForm, 'OpenAI', '');
+  F := TOfflineRanking(FForm);
+  SaveOfficialFixture(F, False);
+  F.FocusSavedResult(roBundled, True, '', '');
+  F.BtnUpdateOfficial.Click;
+  F.FocusSavedResult(roImported, False, '', '');
+  AssertFalse(F.BtnUpdateOfficial.Visible);
+  Previous := F.LblStatus.Caption;
+  F.OfficialTask.Outcome := cusCurrent;
+  F.OfficialTask.Ready := True;
+  F.PollTimer(nil);
+  AssertEquals(Ord(roImported), Ord(F.SavedOrigin));
+  AssertEquals(Previous, F.LblStatus.Caption);
+  AssertFalse(F.Poll.Enabled);
+  F.FocusSavedResult(roBundled, True, '', '');
+  F.BtnUpdateOfficial.Click;
+  F.FocusSavedResult(roPersonal, False, '', '');
+  F.FocusSavedResult(roBundled, True, '', '');
+  AssertFalse(F.BtnUpdateOfficial.Enabled);
+  AssertEquals(SCUpdatingOfficial, F.LblStatus.Caption);
+  CanClose := False;
+  F.FormCloseQuery(nil, CanClose);
+  AssertTrue(CanClose);
+  AssertFalse(F.Poll.Enabled);
+  AssertEquals(2, F.OfficialUpdates);
+  AssertEquals(0, Calls);
+end;
+
+procedure TAssociationRankingFormTests.OfficialUpdateFailureKeepsCurrentResults;
+var F: TOfflineRanking;
+begin
+  OpenSaved(FForm, 'OpenAI', '');
+  F := TOfflineRanking(FForm);
+  SaveOfficialFixture(F, False);
+  F.FocusSavedResult(roBundled, True, 'gpt-6.1-terra', 'low');
+  F.BtnUpdateOfficial.Click;
+  F.OfficialTask.Outcome := cusUnavailable;
+  F.OfficialTask.Ready := True;
+  F.PollTimer(nil);
+  AssertEquals(CatalogUpdateMessage(cusUnavailable), F.LblStatus.Caption);
+  AssertTrue(F.BtnUpdateOfficial.Enabled);
+  AssertTrue(F.BtnUse.Enabled);
+  AssertEquals('gpt-6.1-terra', F.Approved.Cells[1,1]);
+  AssertEquals(0, Calls);
 end;
 
 procedure TAssociationRankingFormTests.CatalogAccumulatesIndependentEvaluationsWithoutSharingCases;
@@ -246,6 +391,12 @@ begin
       AssertFalse(FForm.BtnUse.Enabled);
       AssertEquals(4, FForm.Other.RowCount);
       if I = 0 then CaptureIfRequested('catalogo-simulado');
+      if I = 0 then
+      begin
+        AssertTrue(SaveCatalog(TOfflineRanking(FForm).CatalogPath(True), Rows));
+        FForm.FocusSavedResult(roBundled, False, 'DEMO-Alfa', 'default');
+        CaptureIfRequested('catalogo-oficial-pt');
+      end;
       FForm.FocusSavedResult(roPersonal, False, '', '');
       AssertEquals(Ord(roPersonal), Ord(FForm.SavedOrigin));
       FForm.FocusSavedResult(roImported, True, 'DEMO-Alfa', 'default');
@@ -266,6 +417,9 @@ procedure TAssociationRankingFormTests.CatalogNeverExportsCustomProviderOrChange
 begin
   OpenSaved(FForm, 'custom-local', TestHistory + PathDelim + 'private.json');
   AssertFalse(FForm.ResultSource.Visible or FForm.BtnImport.Visible or FForm.BtnExport.Visible);
+  AssertFalse(FForm.BtnUpdateOfficial.Visible);
+  FForm.UpdateOfficialClick(nil);
+  AssertEquals(0, TOfflineRanking(FForm).OfficialUpdates);
   FForm.ImportClick(nil);
   FForm.ExportClick(nil);
   AssertEquals(0, TOfflineRanking(FForm).Confirmations);

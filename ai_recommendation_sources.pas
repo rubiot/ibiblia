@@ -19,13 +19,15 @@ type
       PMeasurement = ^TMeasurement;
     var
       FProvider: string;
+      FCacheFile: string;
       FPaths: array[TRecommendationOrigin] of string;
       FLoaded, FReadErrors: array[TRecommendationOrigin] of Boolean;
       FHasResults: array[TRecommendationOrigin, Boolean] of Boolean;
       FMeasurements: array[TRecommendationOrigin] of array of TMeasurement;
     procedure LoadOrigin(Origin: TRecommendationOrigin);
   public
-    constructor Create(const Provider, HistoryDir, BundledFile, ImportedFile: string);
+    constructor Create(const Provider, HistoryDir, BundledFile, ImportedFile: string;
+      const CacheFile: string = '');
     // nil allows an offline preview. An empty account list matches no model.
     function Candidates(Source: TRecommendationSource; Complete: Boolean;
       Available: TStrings): TRecommendationCandidates;
@@ -33,6 +35,8 @@ type
     function HasResults(Source: TRecommendationSource; Complete: Boolean): Boolean;
   end;
 
+function BundledEvaluationCatalog: string;
+function CachedEvaluationCatalog: string;
 function EvaluationCatalogPath(Bundled: Boolean): string;
 
 implementation
@@ -40,33 +44,47 @@ implementation
 uses
   SysUtils, DateUtils, ai_association_ranking, ai_association_history,
   ai_evaluation_catalog, ai_evaluation_runs, ai_evaluation_summary,
-  ai_model_pricing, ai_providers, llmclient;
+  ai_model_pricing, ai_providers, llmclient, ai_official_catalog;
 
 const
   Origins: array[TRecommendationSource] of set of TRecommendationOrigin =
     ([roBundled, roPersonal], [roBundled], [roPersonal], [roImported]);
 
-function EvaluationCatalogPath(Bundled: Boolean): string;
+function BundledEvaluationCatalog: string;
 var Folder: string;
 begin
-  if Bundled then
-  begin
-    Folder := ExtractFilePath(ParamStr(0));
-    {$IFDEF FPCUNIT}
-    Folder := ExpandFileName(Folder + '..' + PathDelim);
-    {$ENDIF}
-    Result := Folder + CatalogFileName;
-  end
-  else
-    Result := ExtractFilePath(ExcludeTrailingPathDelimiter(EvaluationHistoryDirectory)) +
-      'association-catalog' + PathDelim + 'imported.json';
+  Folder := ExtractFilePath(ParamStr(0));
+  {$IFDEF FPCUNIT}
+  Folder := ExpandFileName(Folder + '..' + PathDelim);
+  {$ENDIF}
+  Result := Folder + CatalogFileName;
+end;
+
+function LocalCatalogDirectory: string;
+begin
+  Result := ExtractFilePath(ExcludeTrailingPathDelimiter(EvaluationHistoryDirectory)) +
+    'association-catalog' + PathDelim;
+end;
+
+function CachedEvaluationCatalog: string;
+begin
+  // Different app versions may share a Windows profile but use different tests.
+  Result := LocalCatalogDirectory + Format('official-b%d-p%d.json',
+    [CurrentBenchmarkVersion, CurrentPromptVersion]);
+end;
+
+function EvaluationCatalogPath(Bundled: Boolean): string;
+begin
+  if Bundled then Result := BundledEvaluationCatalog
+  else Result := LocalCatalogDirectory + 'imported.json';
 end;
 
 constructor TRecommendationData.Create(const Provider, HistoryDir, BundledFile,
-  ImportedFile: string);
+  ImportedFile, CacheFile: string);
 begin
   inherited Create;
   FProvider := Provider;
+  FCacheFile := CacheFile;
   FPaths[roPersonal] := HistoryDir;
   FPaths[roBundled] := BundledFile;
   FPaths[roImported] := ImportedFile;
@@ -112,12 +130,14 @@ begin
     end
     else
     begin
-      if not FileExists(FPaths[Origin]) then Exit;
-      if not LoadCatalog(FPaths[Origin], Runs) then
+      if Origin = roBundled then
       begin
-        FReadErrors[Origin] := True;
-        Exit;
-      end;
+        if not FileExists(FPaths[Origin]) and not FileExists(FCacheFile) then Exit;
+        FReadErrors[Origin] := LoadOfficialCatalog(FPaths[Origin], FCacheFile, Runs) = '';
+      end
+      else if FileExists(FPaths[Origin]) then FReadErrors[Origin] := not LoadCatalog(FPaths[Origin], Runs)
+      else Exit;
+      if FReadErrors[Origin] then Exit;
       Items := SummarizeCatalog(Runs, FProvider);
     end;
     SetLength(FMeasurements[Origin], Length(Items));

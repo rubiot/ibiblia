@@ -8,7 +8,7 @@ uses
   Classes, SysUtils, Forms, Controls, Graphics, ExtCtrls, StdCtrls, CheckLst, Grids,
   ComCtrls, llmclient, ai_effective_settings, ai_association_benchmark,
   ai_association_ranking, FormAssociationBenchmark, ai_chatgpt_http, ai_options_worker,
-  ai_recommendation_profiles;
+  ai_recommendation_profiles, ai_catalog_update;
 
 type
   TFrmAssociationRanking = class(TForm)
@@ -27,7 +27,7 @@ type
     BtnModelsDev: TButton;
     ViewMode: TComboBox;
     ResultSource: TComboBox;
-    BtnImport, BtnExport: TButton;
+    BtnImport, BtnExport, BtnUpdateOfficial: TButton;
     LblRules: TLabel;
     LblPassed: TLabel;
     LblOrder: TLabel;
@@ -49,6 +49,7 @@ type
     procedure SourceChanged(Sender: TObject);
     procedure ImportClick(Sender: TObject);
     procedure ExportClick(Sender: TObject);
+    procedure UpdateOfficialClick(Sender: TObject);
     procedure SelectionChanged(Sender: TObject);
     procedure SelectClick(Sender: TObject);
     procedure FilterChanged(Sender: TObject);
@@ -81,6 +82,7 @@ type
     FPauseKind: TChatGPTFailureKind;
     FLogin: IAIOptionsTask;
     FModelsDevTask: IAIOptionsTask;
+    FOfficialUpdate: ICatalogUpdateTask;
     FLastSummary: string;
     FInterruptions: Integer;
     FIndex, FCalls, FWithCost: Integer;
@@ -93,6 +95,8 @@ type
     function Policy: TBasicFailurePolicy;
     procedure ClearQueue;
     procedure ShowSavedResults;
+    procedure LoadSavedSource(PreserveSelection: Boolean);
+    procedure PollCatalogUpdate;
     procedure CatalogStatus(const MessageText: string; Warning: Boolean = False);
     function IsCatalog: Boolean;
     function SummaryReason(Item: TModelEvaluation): string;
@@ -115,6 +119,8 @@ type
   protected
     function HistoryDirectory: string; virtual;
     function CatalogPath(Bundled: Boolean): string; virtual;
+    function CatalogCachePath: string; virtual;
+    function BeginCatalogUpdate: ICatalogUpdateTask; virtual;
     function PickCatalogFile(ForExport: Boolean; out Path: string): Boolean; virtual;
     function ConfirmCatalog(const Title, Preview: string): Boolean; virtual;
     function CreateClient(const Connection: TAIResolvedConnection): TBaseLLMClient; virtual;
@@ -159,7 +165,7 @@ uses
   Math, ui_style, ai_model_pricing, ai_providers, ai_chatgpt_session,
   DateUtils, LCLIntf, form_ranking_usage, ai_association_history, ai_models_dev,
   Dialogs, ai_evaluation_runs, ai_evaluation_catalog, ai_evaluation_summary,
-  ai_recommendation_sources;
+  ai_recommendation_sources, ai_official_catalog;
 
 {$R *.lfm}
 
@@ -474,6 +480,8 @@ begin
     BtnImport.Hint := SCImportHint;
     BtnExport.Caption := SCExport;
     BtnExport.Hint := SCExportHint;
+    BtnUpdateOfficial.Caption := SCUpdateOfficial;
+    BtnUpdateOfficial.Hint := SCUpdateOfficialHint;
   finally
     FUpdating := False;
   end;
@@ -1217,6 +1225,11 @@ var
   Item: TModelEvaluation;
   Amount: Double;
 begin
+  if Assigned(FOfficialUpdate) then
+  begin
+    PollCatalogUpdate;
+    Exit;
+  end;
   if Assigned(FModelsDevTask) then
   begin
     PollModelsDev;
@@ -1298,6 +1311,11 @@ end;
 
 procedure TFrmAssociationRanking.FormCloseQuery(Sender: TObject; var CanClose: Boolean);
 begin
+  if Assigned(FOfficialUpdate) then
+  begin
+    Poll.Enabled := False;
+    FOfficialUpdate := nil;
+  end;
   if Assigned(FModelsDevTask) then
   begin
     Poll.Enabled := False;

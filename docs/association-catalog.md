@@ -5,10 +5,22 @@ O iBíblia oferece três fontes em **Opções de IA → Resultados salvos**. Sel
 | Fonte | Conteúdo | Onde fica no Windows |
 |---|---|---|
 | Minhas avaliações | Última avaliação concluída de cada configuração, com os casos, prompts e respostas | `%LOCALAPPDATA%\iBiblia\association-history` |
-| Catálogo do iBíblia | Avaliações incluídas na distribuição | `iBiblia.evaluations.json`, ao lado do executável |
+| Catálogo do iBíblia | Avaliações publicadas no repositório ou incluídas na distribuição | `%LOCALAPPDATA%\iBiblia\association-catalog\official-b1-p1.json` ou `iBiblia.evaluations.json`, ao lado do executável |
 | Catálogo importado | Cópia local de um arquivo selecionado pelo usuário | `%LOCALAPPDATA%\iBiblia\association-catalog\imported.json` |
 
 A primeira distribuição do catálogo contém uma lista vazia. A ausência de uma configuração significa que não há dados publicados sobre ela. Os modelos de provedores personalizados continuam disponíveis em **Minhas avaliações**. A troca de catálogos aceita apenas os provedores integrados OpenAI, ChatGPT, Google e DeepSeek.
+
+## Atualizar o catálogo oficial
+
+Em **Opções de IA → Recomendações…**, selecione **iBíblia e minhas avaliações** ou **Catálogo do iBíblia** e clique em **Atualizar catálogo**. O botão também aparece em **Resultados salvos → Catálogo do iBíblia**. A atualização é manual. Abrir essas telas e consultar avaliações locais funciona offline.
+
+O iBíblia baixa [o arquivo público da branch master](https://raw.githubusercontent.com/rubiot/ibiblia/master/iBiblia.evaluations.json) por HTTPS. O pedido é o mesmo para todos os provedores e não inclui chaves, identificadores da conta, textos do projeto ou resultados pessoais. Não há chamadas de avaliação. É possível continuar navegando ou fechar a janela enquanto o download termina. Se o aplicativo permanecer aberto, o resultado estará disponível na próxima consulta.
+
+O programa verifica formato, tamanho, conteúdo e versões do teste e do prompt antes de gravar. A cópia local é separada por versão do teste (`b`) e do prompt (`p`). O arquivo distribuído com o executável, o histórico pessoal e o catálogo importado ficam intactos.
+
+- Sem publicação, sem conexão, com arquivo inválido ou sem medições compatíveis, o programa mantém os dados locais.
+- Entre o arquivo distribuído e o baixado, prevalece aquele com a execução compatível mais recente. Uma cópia baixada com a mesma data pode trazer correções. Se a cópia local for ilegível, o aplicativo recorre ao arquivo distribuído.
+- A atualização substitui o catálogo oficial local por inteiro. Ela não combina execuções de publicações diferentes. A data considerada é a da execução mais recente no catálogo, independentemente do provedor. O resultado de cada modelo continua separado por modalidade, esforço e versão.
 
 ## Escolher um modelo pelas recomendações
 
@@ -47,7 +59,7 @@ O programa valida a estrutura dos arquivos importados. A procedência e a indepe
 2. Após a comparação, clique em **Exportar…** para registrar todos os níveis concluídos nessa rodada, inclusive os que falharam nos testes básicos. Como alternativa, abra **Resultados salvos → Minhas avaliações → Exportar resultados…** para incluir os últimos resultados do provedor nas duas modalidades.
 3. Escolha um arquivo novo ou um catálogo já existente e confira o resumo. No segundo caso, a exportação acrescenta as novas execuções e preserva as anteriores, mesmo as de outros provedores. Exportar duas vezes a mesma avaliação não gera outra medição. Dados em conflito na mesma execução impedem a gravação.
 4. Para testar consistência, repita a comparação e exporte após **cada rodada** para o mesmo arquivo. O histórico pessoal guarda só o último resultado por configuração. Não é possível recuperar uma rodada pessoal já substituída.
-5. Importe o arquivo para revisar a classificação. Para distribuir resultados com o aplicativo, revise as alterações em `iBiblia.evaluations.json` na raiz do repositório. A exportação é local. O programa não publica arquivos automaticamente.
+5. Importe o arquivo para revisar a classificação. Para publicar, revise o catálogo completo de todos os provedores em `iBiblia.evaluations.json` na raiz do repositório. Confira as datas, as versões e se há resultados simulados ou identificadores privados. A exportação é local. A atualização só ficará disponível aos usuários depois que o arquivo revisado estiver na branch pública `master` de `rubiot/ibiblia`. Uma nova versão do executável é dispensável enquanto o formato, os testes e os prompts permanecerem compatíveis.
 
 A exportação inclui identificadores de modelos, provedor, forma de acesso, modalidade, esforço, versões, data UTC, situação, nota, número de chamadas, tempos e quantidades de tokens. Confira se os nomes de modelos podem ser compartilhados. O arquivo não inclui conta, chaves, endpoints, título dos casos, textos, prompts, respostas ou mensagens de erro. Tentativas interrompidas, falhas de transporte e avaliações pessoais de versões anteriores ficam de fora.
 

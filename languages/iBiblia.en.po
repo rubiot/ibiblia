@@ -10602,8 +10602,8 @@ msgstr "Use Import catalog to open an evaluation file on this computer."
 
 #: formassociationranking.scnobundled
 msgctxt "formassociationranking.scnobundled"
-msgid "This build has no published evaluations yet."
-msgstr "This build has no published evaluations yet."
+msgid "No official evaluations are available locally. You can check for updates."
+msgstr "No official evaluations are available locally. You can check for updates."
 
 #: formassociationranking.scnoimportdata
 msgctxt "formassociationranking.scnoimportdata"
@@ -10623,8 +10623,8 @@ msgstr "Imported from a local file. iBiblia has not verified the source of these
 
 #: formassociationranking.scbundlednote
 msgctxt "formassociationranking.scbundlednote"
-msgid "Evaluations distributed with iBiblia. Viewing the catalog makes no API calls."
-msgstr "Evaluations distributed with iBiblia. Viewing the catalog makes no API calls."
+msgid "Official iBiblia evaluations. Viewing this catalog works offline."
+msgstr "Official iBiblia evaluations. Viewing this catalog works offline."
 
 #: formassociationranking.scrules
 #, object-pascal-format
@@ -10851,6 +10851,61 @@ msgstr "Personal"
 msgctxt "formassociationrecommendations.sreclocalfile"
 msgid "Imported"
 msgstr "Imported"
+
+#: ai_catalog_update.scupdateofficial
+msgctxt "ai_catalog_update.scupdateofficial"
+msgid "Update catalog"
+msgstr "Update catalog"
+
+#: ai_catalog_update.scupdateofficialhint
+msgctxt "ai_catalog_update.scupdateofficialhint"
+msgid "Check the public iBiblia repository for all providers. No API key, account details or personal results are sent."
+msgstr "Check the public iBiblia repository for all providers. No API key, account details or personal results are sent."
+
+#: ai_catalog_update.scupdatingofficial
+msgctxt "ai_catalog_update.scupdatingofficial"
+msgid "Checking the official catalog on GitHub…"
+msgstr "Checking the official catalog on GitHub…"
+
+#: ai_catalog_update.scupdatedofficial
+msgctxt "ai_catalog_update.scupdatedofficial"
+msgid "Official catalog updated. Personal and imported results are unchanged."
+msgstr "Official catalog updated. Personal and imported results are unchanged."
+
+#: ai_catalog_update.sccurrentofficial
+msgctxt "ai_catalog_update.sccurrentofficial"
+msgid "The official catalog is up to date."
+msgstr "The official catalog is up to date."
+
+#: ai_catalog_update.scunavailableofficial
+msgctxt "ai_catalog_update.scunavailableofficial"
+msgid "No official evaluations have been published yet. Local results are unchanged."
+msgstr "No official evaluations have been published yet. Local results are unchanged."
+
+#: ai_catalog_update.scincompatibleofficial
+msgctxt "ai_catalog_update.scincompatibleofficial"
+msgid "The published catalog has no results for this test and prompt version. Local results are unchanged."
+msgstr "The published catalog has no results for this test and prompt version. Local results are unchanged."
+
+#: ai_catalog_update.scinvalidofficial
+msgctxt "ai_catalog_update.scinvalidofficial"
+msgid "The downloaded catalog is invalid. Local results are unchanged."
+msgstr "The downloaded catalog is invalid. Local results are unchanged."
+
+#: ai_catalog_update.scolderofficial
+msgctxt "ai_catalog_update.scolderofficial"
+msgid "The local catalog contains more recent evaluations. The local copy was kept."
+msgstr "The local catalog contains more recent evaluations. The local copy was kept."
+
+#: ai_catalog_update.scfailedofficial
+msgctxt "ai_catalog_update.scfailedofficial"
+msgid "Could not reach the catalog on GitHub. Check your connection and try again. Local results are unchanged."
+msgstr "Could not reach the catalog on GitHub. Check your connection and try again. Local results are unchanged."
+
+#: ai_catalog_update.scwriteofficial
+msgctxt "ai_catalog_update.scwriteofficial"
+msgid "Could not save the catalog. Check disk space and permissions. Local results are unchanged."
+msgstr "Could not save the catalog. Check disk space and permissions. Local results are unchanged."
 
 #: formassociationranking.srhistorytitle
 msgctxt "formassociationranking.srhistorytitle"

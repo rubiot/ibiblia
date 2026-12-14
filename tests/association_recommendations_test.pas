@@ -6,13 +6,16 @@ interface
 
 uses
   Classes, SysUtils, fpcunit, testregistry, FormAssociationRecommendations,
-  ai_evaluation_runs, ai_recommendation_sources;
+  ai_evaluation_runs, ai_recommendation_sources, ai_catalog_update;
 
 type
   TOfflineRecommendations = class(TFrmAssociationRecommendations)
   public
     Provider, Folder: string;
+    Starts: Integer;
+    Task: ICatalogUpdateTask;
     function ReadData: TRecommendationData; override;
+    function BeginCatalogUpdate: ICatalogUpdateTask; override;
   end;
 
   TAssociationRecommendationsTests = class(TTestCase)
@@ -25,6 +28,7 @@ type
       TimeMS: Integer; Complete: Boolean = False; const Provider: string = 'OpenAI');
     procedure Open(const Provider: string = 'OpenAI'; Imported: Boolean = False);
     procedure Capture(const Name: string);
+    procedure CompleteUpdate;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -36,22 +40,63 @@ type
     procedure NoEvidenceAndCustomProvider;
     procedure SubscriptionRechecksSessionWithoutCost;
     procedure PortugueseLabelsAndComparison;
+    procedure OfficialUpdateReloadsTheSelectedMode;
+    procedure FailedUpdatePreservesChoiceAndImportedSource;
+    procedure CloseDuringRefreshDoesNotStartAnotherDownload;
+  end;
+
+  TOfficialCatalogLiveTests = class(TTestCase)
+  published
+    procedure QueryPublicRepositoryWithoutCredentials;
   end;
 
 implementation
 
 uses
   Forms, Controls, Graphics, LCLTranslator, DateUtils, ai_effective_settings,
-  ai_providers, ai_association_ranking, ai_evaluation_catalog, ai_chatgpt_session;
+  ai_providers, ai_association_ranking, ai_evaluation_catalog, ai_chatgpt_session,
+  ai_official_catalog;
 
 const
   Luna = 'gpt-6-luna';
   Terra = 'gpt-6.1-terra';
 
+var
+  FetchCount, HoldRequest: LongInt;
+  Response: string;
+  RequestThread: TThreadID;
+
+function FetchCatalog(const URL: string): string;
+var Started: QWord;
+begin
+  RequestThread := GetCurrentThreadID;
+  InterlockedIncrement(FetchCount);
+  if URL <> OfficialCatalogURL then raise Exception.Create('Unexpected request');
+  Started := GetTickCount64;
+  while (InterlockedCompareExchange(HoldRequest, 0, 0) <> 0) and
+        (GetTickCount64-Started < 5000) do Sleep(5);
+  Result := Response;
+end;
+
+procedure WaitForDownload(const Task: ICatalogUpdateTask; TimeoutMS: QWord);
+var Started: QWord;
+begin
+  Started := GetTickCount64;
+  while not Task.Finished and (GetTickCount64-Started < TimeoutMS) do Sleep(5);
+  if not Task.Finished then raise Exception.Create('Catalog request did not finish');
+end;
+
+function TOfflineRecommendations.BeginCatalogUpdate: ICatalogUpdateTask;
+begin
+  Inc(Starts);
+  Task := StartTestCatalogUpdate(Folder + 'bundled.json', Folder + 'cache.json', @FetchCatalog);
+  Result := Task;
+end;
+
 function TOfflineRecommendations.ReadData: TRecommendationData;
 begin
   Result := TRecommendationData.Create(Provider, Folder, Folder + 'bundled.json',
-    Folder + 'imported.json');
+    Folder + 'imported.json', Folder + 'cache.json');
 end;
 
 procedure TAssociationRecommendationsTests.SetUp;
@@ -59,6 +104,9 @@ var ID: TGUID;
 begin
   inherited SetUp;
   Forms.Application.Initialize;
+  FetchCount := 0;
+  HoldRequest := 0;
+  Response := '';
   AssertEquals(0, CreateGUID(ID));
   FFolder := ExtractFilePath(ParamStr(0)) + 'rec-ui-' + GUIDToString(ID) + PathDelim;
   AssertTrue(CreateDir(ExcludeTrailingPathDelimiter(FFolder)));
@@ -69,12 +117,16 @@ end;
 
 procedure TAssociationRecommendationsTests.TearDown;
 begin
+  InterlockedExchange(HoldRequest, 0);
+  if Assigned(FForm) and Assigned(FForm.Task) then WaitForDownload(FForm.Task, 6000);
   FForm.Free;
   FModels.Free;
   if FFolder <> '' then
   begin
     DeleteFile(FFolder + 'bundled.json');
     DeleteFile(FFolder + 'imported.json');
+    DeleteFile(FFolder + 'cache.json');
+    DeleteFile(FFolder + 'remote.json');
     AssertTrue(RemoveDir(ExcludeTrailingPathDelimiter(FFolder)));
   end;
   inherited TearDown;
@@ -232,6 +284,9 @@ end;
 procedure TAssociationRecommendationsTests.NoEvidenceAndCustomProvider;
 begin
   Open('custom-local');
+  AssertFalse(FForm.BtnUpdateOfficial.Visible);
+  FForm.UpdateOfficialClick(nil);
+  AssertEquals(0, FForm.Starts);
   AssertFalse(FForm.SourceList.Enabled);
   AssertEquals(1, FForm.SourceList.Items.Count);
   AssertTrue(FForm.LblEmpty.Visible);
@@ -273,6 +328,7 @@ begin
     AddModel(Luna, 'default', 95, 850, True);
     Open;
     AssertEquals('Recomendações para associação', FForm.Caption);
+    AssertEquals('Atualizar catálogo', FForm.BtnUpdateOfficial.Caption);
     AssertEquals('Usar este modelo', FForm.BtnUse.Caption);
     AssertTrue(FForm.Profiles.Items.Count >= 2);
     Capture('rec-pt');
@@ -285,6 +341,11 @@ begin
     FForm.FilterChanged(nil);
     AssertEquals(1, FForm.Profiles.Items.Count);
     Capture('rec-single-pt');
+    Response := '{"schema":1,"runs":[]}';
+    FForm.BtnUpdateOfficial.Click;
+    CompleteUpdate;
+    AssertTrue(Pos('Ainda não há avaliações oficiais', FForm.LblUpdate.Caption) > 0);
+    Capture('rec-unpublished-pt');
     FForm.SourceList.ItemIndex := Ord(rsPersonal);
     FForm.FilterChanged(nil);
     AssertFalse(FForm.BtnUse.Enabled);
@@ -294,7 +355,125 @@ begin
   end;
 end;
 
+procedure TAssociationRecommendationsTests.CompleteUpdate;
+begin
+  InterlockedExchange(HoldRequest, 0);
+  WaitForDownload(FForm.Task, 6000);
+  FForm.UpdateTimerTimer(nil);
+  AssertFalse(FForm.UpdateTimer.Enabled);
+  AssertTrue(FForm.BtnHistory.Enabled);
+end;
+
+procedure TAssociationRecommendationsTests.OfficialUpdateReloadsTheSelectedMode;
+var Contents: TStringList;
+begin
+  Open;
+  FForm.ModeList.ItemIndex := 1;
+  FForm.FilterChanged(nil);
+  AssertEquals(0, FetchCount);
+  AssertTrue(FForm.BtnUpdateOfficial.Visible and FForm.BtnUpdateOfficial.Enabled);
+  AssertTrue(FForm.SourceList.Left + FForm.SourceList.Width < FForm.BtnUpdateOfficial.Left);
+  AddModel(Terra, 'low', 96, 880, True);
+  AssertTrue(SaveCatalog(FFolder + 'remote.json', FRuns));
+  Contents := TStringList.Create;
+  try
+    Contents.LoadFromFile(FFolder + 'remote.json');
+    Response := Contents.Text;
+  finally
+    Contents.Free;
+  end;
+  InterlockedExchange(HoldRequest, 1);
+  FForm.BtnUpdateOfficial.Click;
+  AssertTrue(FForm.UpdateTimer.Enabled);
+  FForm.UpdateTimerTimer(nil);
+  AssertFalse(FForm.BtnUse.Enabled or FForm.BtnUpdateOfficial.Enabled);
+  AssertEquals(SCUpdatingOfficial, FForm.LblOffline.Caption);
+  FForm.UpdateOfficialClick(nil);
+  AssertEquals(1, FForm.Starts);
+  CompleteUpdate;
+  AssertTrue(RequestThread <> GetCurrentThreadID);
+  AssertEquals(1, FetchCount);
+  AssertEquals(Ord(cusUpdated), Ord(FForm.Task.Status));
+  AssertEquals(CatalogUpdateMessage(cusUpdated), FForm.LblUpdate.Caption);
+  AssertEquals(1, FForm.ModeList.ItemIndex);
+  AssertEquals(Terra, FForm.Profiles.Items[0]);
+  AssertTrue(FForm.BtnUse.Enabled);
+  FForm.BtnUpdateOfficial.Click;
+  CompleteUpdate;
+  AssertEquals(Ord(cusCurrent), Ord(FForm.Task.Status));
+  AssertEquals(2, FetchCount);
+  FForm.BtnUse.Click;
+  AssertEquals('low', FForm.ChosenEffort);
+  AssertTrue(FForm.ChosenComplete);
+end;
+
+procedure TAssociationRecommendationsTests.FailedUpdatePreservesChoiceAndImportedSource;
+begin
+  AddModel(Luna, 'default', 97, 930);
+  Open;
+  FForm.BtnCompare.Click;
+  Response := 'not a catalog';
+  FForm.BtnUpdateOfficial.Click;
+  CompleteUpdate;
+  AssertEquals(CatalogUpdateMessage(cusInvalid), FForm.LblUpdate.Caption);
+  AssertEquals(Luna, FForm.Comparison.Cells[0, FForm.Comparison.Row]);
+  AssertTrue(FForm.BtnUse.Enabled);
+  InterlockedExchange(HoldRequest, 1);
+  FForm.BtnUpdateOfficial.Click;
+  FForm.SourceList.ItemIndex := Ord(rsImported);
+  FForm.FilterChanged(nil);
+  CompleteUpdate;
+  AssertEquals(Ord(rsImported), FForm.SourceList.ItemIndex);
+  AssertFalse(FForm.BtnUpdateOfficial.Enabled or FForm.BtnUse.Enabled);
+  FForm.UpdateOfficialClick(nil);
+  AssertEquals(2, FetchCount);
+  AssertFalse(FileExists(FFolder + 'imported.json'));
+end;
+
+procedure TAssociationRecommendationsTests.CloseDuringRefreshDoesNotStartAnotherDownload;
+var First, Second: ICatalogUpdateTask;
+begin
+  Open;
+  Response := '{"schema":1,"runs":[]}';
+  InterlockedExchange(HoldRequest, 1);
+  FForm.BtnUpdateOfficial.Click;
+  First := FForm.Task;
+  FreeAndNil(FForm);
+  try
+    Second := StartTestCatalogUpdate(FFolder + 'bundled.json', FFolder + 'cache.json', @FetchCatalog);
+    AssertTrue(First = Second);
+  finally
+    InterlockedExchange(HoldRequest, 0);
+    WaitForDownload(First, 6000);
+  end;
+  AssertEquals(Ord(cusUnavailable), Ord(First.Status));
+  AssertEquals(1, FetchCount);
+  AssertFalse(FileExists(FFolder + 'cache.json'));
+end;
+
+procedure TOfficialCatalogLiveTests.QueryPublicRepositoryWithoutCredentials;
+var ID: TGUID; Folder, Cache: string; Task: ICatalogUpdateTask; Runs: TCatalogRuns;
+begin
+  AssertEquals(0, CreateGUID(ID));
+  Folder := ExtractFilePath(ParamStr(0)) + 'catalog-live-' + GUIDToString(ID);
+  AssertTrue(CreateDir(Folder));
+  Cache := Folder + PathDelim + 'official.json';
+  try
+    Task := StartTestCatalogUpdate(Folder + PathDelim + 'missing.json', Cache, nil);
+    WaitForDownload(Task, 60000);
+    WriteLn('GitHub catalog update: ', Task.Status);
+    AssertTrue(CatalogUpdateMessage(Task.Status), Task.Status in [cusUpdated, cusUnavailable]);
+    if Task.Status = cusUpdated then AssertTrue(LoadCatalog(Cache, Runs) and (Length(Runs) > 0))
+    else AssertFalse(FileExists(Cache));
+  finally
+    DeleteFile(Cache);
+    RemoveDir(Folder);
+  end;
+end;
+
 initialization
   RegisterTest(TAssociationRecommendationsTests);
+  if GetEnvironmentVariable('IBIBLIA_TEST_OFFICIAL_CATALOG') = '1' then
+    RegisterTest(TOfficialCatalogLiveTests);
 
 end.

@@ -18,11 +18,11 @@ resourcestring
   SCConflict = 'Conflicting runs or catalog size limit reached. The original file was preserved.';
   SCEmpty = 'No results for this provider and mode in the selected catalog.';
   SCNotImported = 'Use Import catalog to open an evaluation file on this computer.';
-  SCNoBundled = 'This build has no published evaluations yet.';
+  SCNoBundled = 'No official evaluations are available locally. You can check for updates.';
   SCNoImportData = 'This file contains no evaluations. The previous catalog was preserved.';
   SCImportDone = 'Imported %d runs. This local copy is separate from the iBiblia catalog.';
   SCImportedNote = 'Imported from a local file. iBiblia has not verified the source of these results.';
-  SCBundledNote = 'Evaluations distributed with iBiblia. Viewing the catalog makes no API calls.';
+  SCBundledNote = 'Official iBiblia evaluations. Viewing this catalog works offline.';
   SCRules = 'At least %d runs must pass with no failures at the same effort. Scores and tokens are averages. Costs use current prices.';
   SCPlanRules = 'At least %d runs must pass with no failures at the same effort. Scores and tokens are averages. Usage is charged to the plan.';
   SCOrder = 'Click a column to sort. Times are medians per call.';
@@ -85,6 +85,11 @@ begin
   Result := EvaluationCatalogPath(Bundled);
 end;
 
+function TFrmAssociationRanking.CatalogCachePath: string;
+begin
+  Result := CachedEvaluationCatalog;
+end;
+
 procedure TFrmAssociationRanking.CatalogStatus(const MessageText: string; Warning: Boolean);
 begin
   LblStatus.Caption := MessageText;
@@ -140,18 +145,66 @@ begin
   end;
 end;
 
+function TFrmAssociationRanking.BeginCatalogUpdate: ICatalogUpdateTask;
+begin
+  Result := StartCatalogUpdate;
+end;
+
+procedure TFrmAssociationRanking.UpdateOfficialClick(Sender: TObject);
+begin
+  if not FSavedOnly or not BtnUpdateOfficial.Visible or (SavedOrigin <> roBundled) or
+    Assigned(FOfficialUpdate) then Exit;
+  try
+    FOfficialUpdate := BeginCatalogUpdate;
+  except
+    CatalogStatus(CatalogUpdateMessage(cusNetworkError), True);
+    Exit;
+  end;
+  BtnUpdateOfficial.Enabled := False;
+  CatalogStatus(SCUpdatingOfficial);
+  Poll.Enabled := True;
+end;
+
+procedure TFrmAssociationRanking.PollCatalogUpdate;
+var Status: TCatalogUpdateStatus;
+begin
+  if not FOfficialUpdate.Finished then Exit;
+  Poll.Enabled := False;
+  Status := FOfficialUpdate.Status;
+  FOfficialUpdate := nil;
+  BtnUpdateOfficial.Enabled := True;
+  // The user can continue browsing personal or imported results during the download.
+  if SavedOrigin <> roBundled then Exit;
+  CatalogStatus(CatalogUpdateMessage(Status), not CatalogUpdateSuccess(Status));
+  if CatalogUpdateSuccess(Status) then LoadSavedSource(True);
+end;
+
 procedure TFrmAssociationRanking.SourceChanged(Sender: TObject);
+begin
+  LoadSavedSource(False);
+end;
+
+procedure TFrmAssociationRanking.LoadSavedSource(PreserveSelection: Boolean);
 var
   Runs: TCatalogRuns;
   Item: TModelEvaluation;
-  Bundled, ReadErrors, Found: Boolean;
-  Path: string;
+  Bundled, ReadErrors, Found, LoadedOK: Boolean;
+  Path, SelectedModel, SelectedEffort: string;
+  TestVersion, PromptVersion: Integer;
 begin
   if FUpdating or not FSavedOnly then Exit;
   FUpdating := True;
   try
+    if PreserveSelection and Assigned(FSelected) then
+    begin
+      SelectedModel := FSelected.Model;
+      SelectedEffort := FSelected.Effort;
+      TestVersion := FSelected.BenchmarkVersion;
+      PromptVersion := FSelected.PromptVersion;
+    end;
     ClearQueue;
     BtnExport.Visible := ResultSource.Visible and not IsCatalog;
+    BtnUpdateOfficial.Visible := ResultSource.Visible and (SavedOrigin = roBundled);
     if IsCatalog then
     begin
       Bundled := ResultSource.ItemIndex = BundledSource;
@@ -161,16 +214,29 @@ begin
       Approved.Hint := LblRules.Caption;
       Other.Hint := LblRules.Caption;
       Path := CatalogPath(Bundled);
-      if not FileExists(Path) and not Bundled then CatalogStatus(SCNotImported)
-      else if not LoadCatalog(Path, Runs) then CatalogStatus(SCInvalid, True)
+      if Bundled then LoadedOK := LoadOfficialCatalog(Path, CatalogCachePath, Runs) <> ''
+      else LoadedOK := LoadCatalog(Path, Runs);
+      if not LoadedOK then
+      begin
+        if not Bundled and not FileExists(Path) then CatalogStatus(SCNotImported)
+        else CatalogStatus(SCInvalid, True);
+      end
       else
       begin
         FQueue := SummarizeCatalog(Runs, FConnection.Provider);
-        for Item in FQueue do Item.Reason := SummaryReason(Item);
+        for Item in FQueue do
+        begin
+          Item.Reason := SummaryReason(Item);
+          if (SelectedModel <> '') and (Item.Model = SelectedModel) and
+            (Item.Effort = SelectedEffort) and (Ord(Item.Complete) = ViewMode.ItemIndex) and
+            (Item.BenchmarkVersion = TestVersion) and (Item.PromptVersion = PromptVersion) then
+            FSelected := Item;
+        end;
         if not Bundled then CatalogStatus(SCImportedNote)
         else if Length(Runs) = 0 then CatalogStatus(SCNoBundled)
-        else CatalogStatus(SCBundledNote);
+        else if not PreserveSelection then CatalogStatus(SCBundledNote);
       end;
+      if Bundled and Assigned(FOfficialUpdate) then CatalogStatus(SCUpdatingOfficial);
     end
     else
     begin
@@ -199,7 +265,8 @@ begin
         Found := True;
         Break;
       end;
-    if not Found and (Length(FQueue) > 0) then ViewMode.ItemIndex := Ord(FQueue[0].Complete);
+    if not PreserveSelection and not Found and (Length(FQueue) > 0) then
+      ViewMode.ItemIndex := Ord(FQueue[0].Complete);
   finally
     FUpdating := False;
   end;

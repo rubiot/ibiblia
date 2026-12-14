@@ -10653,8 +10653,8 @@ msgstr "Use Importar catálogo para abrir um arquivo de avaliações neste compu
 
 #: formassociationranking.scnobundled
 msgctxt "formassociationranking.scnobundled"
-msgid "This build has no published evaluations yet."
-msgstr "Esta versão ainda não inclui avaliações publicadas."
+msgid "No official evaluations are available locally. You can check for updates."
+msgstr "Nenhuma avaliação oficial disponível neste computador. Você pode verificar se há atualizações."
 
 #: formassociationranking.scnoimportdata
 msgctxt "formassociationranking.scnoimportdata"
@@ -10674,8 +10674,8 @@ msgstr "Importado de um arquivo local. O iBíblia não verificou a origem desses
 
 #: formassociationranking.scbundlednote
 msgctxt "formassociationranking.scbundlednote"
-msgid "Evaluations distributed with iBiblia. Viewing the catalog makes no API calls."
-msgstr "Avaliações distribuídas com o iBíblia. Consultar o catálogo não faz chamadas à API."
+msgid "Official iBiblia evaluations. Viewing this catalog works offline."
+msgstr "Avaliações oficiais do iBíblia. A consulta a este catálogo funciona offline."
 
 #: formassociationranking.scrules
 #, object-pascal-format
@@ -10902,6 +10902,61 @@ msgstr "Pessoal"
 msgctxt "formassociationrecommendations.sreclocalfile"
 msgid "Imported"
 msgstr "Importado"
+
+#: ai_catalog_update.scupdateofficial
+msgctxt "ai_catalog_update.scupdateofficial"
+msgid "Update catalog"
+msgstr "Atualizar catálogo"
+
+#: ai_catalog_update.scupdateofficialhint
+msgctxt "ai_catalog_update.scupdateofficialhint"
+msgid "Check the public iBiblia repository for all providers. No API key, account details or personal results are sent."
+msgstr "Consulta o repositório público do iBíblia para todos os provedores. Não envia chaves, dados da conta ou avaliações pessoais."
+
+#: ai_catalog_update.scupdatingofficial
+msgctxt "ai_catalog_update.scupdatingofficial"
+msgid "Checking the official catalog on GitHub…"
+msgstr "Consultando o catálogo oficial no GitHub…"
+
+#: ai_catalog_update.scupdatedofficial
+msgctxt "ai_catalog_update.scupdatedofficial"
+msgid "Official catalog updated. Personal and imported results are unchanged."
+msgstr "Catálogo oficial atualizado. As avaliações pessoais e o catálogo importado foram preservados."
+
+#: ai_catalog_update.sccurrentofficial
+msgctxt "ai_catalog_update.sccurrentofficial"
+msgid "The official catalog is up to date."
+msgstr "O catálogo oficial já está atualizado."
+
+#: ai_catalog_update.scunavailableofficial
+msgctxt "ai_catalog_update.scunavailableofficial"
+msgid "No official evaluations have been published yet. Local results are unchanged."
+msgstr "Ainda não há avaliações oficiais publicadas. Os resultados locais foram preservados."
+
+#: ai_catalog_update.scincompatibleofficial
+msgctxt "ai_catalog_update.scincompatibleofficial"
+msgid "The published catalog has no results for this test and prompt version. Local results are unchanged."
+msgstr "O catálogo publicado não contém resultados desta versão do teste e do prompt. A cópia local foi preservada."
+
+#: ai_catalog_update.scinvalidofficial
+msgctxt "ai_catalog_update.scinvalidofficial"
+msgid "The downloaded catalog is invalid. Local results are unchanged."
+msgstr "O catálogo recebido é inválido. Os resultados locais foram preservados."
+
+#: ai_catalog_update.scolderofficial
+msgctxt "ai_catalog_update.scolderofficial"
+msgid "The local catalog contains more recent evaluations. The local copy was kept."
+msgstr "O catálogo local contém avaliações mais recentes. A cópia local foi mantida."
+
+#: ai_catalog_update.scfailedofficial
+msgctxt "ai_catalog_update.scfailedofficial"
+msgid "Could not reach the catalog on GitHub. Check your connection and try again. Local results are unchanged."
+msgstr "Não foi possível consultar o catálogo no GitHub. Confira a conexão e tente novamente. Os resultados locais foram preservados."
+
+#: ai_catalog_update.scwriteofficial
+msgctxt "ai_catalog_update.scwriteofficial"
+msgid "Could not save the catalog. Check disk space and permissions. Local results are unchanged."
+msgstr "Não foi possível salvar o catálogo. Verifique o espaço em disco e as permissões. A cópia local foi preservada."
 
 #: formassociationranking.srhistorytitle
 msgctxt "formassociationranking.srhistorytitle"

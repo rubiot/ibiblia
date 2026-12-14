@@ -340,6 +340,16 @@ object FrmAssociationRanking: TFrmAssociationRanking
     ShowHint = True
     OnClick = ExportClick
   end
+  object BtnUpdateOfficial: TButton
+    Left = 218
+    Top = 604
+    Width = 224
+    Height = 34
+    Anchors = [akLeft, akBottom]
+    Visible = False
+    ShowHint = True
+    OnClick = UpdateOfficialClick
+  end
   object BtnDetails: TButton
     Left = 466
     Top = 604

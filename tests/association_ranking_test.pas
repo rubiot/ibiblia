@@ -39,6 +39,9 @@ type
     procedure InvalidOrCancelledCatalogPreservesLocalResults;
     procedure CatalogNeverExportsCustomProviderOrChangesCredentials;
     procedure OfflineCatalogDoesNotAddModelsToTheAccount;
+    procedure OfficialUpdateReloadsAndPreservesSelection;
+    procedure OfficialUpdateStaysInItsSourceAndDetaches;
+    procedure OfficialUpdateFailureKeepsCurrentResults;
     procedure SavedPlanCanBeReviewedWhileSignedOut;
     procedure SaveFailureKeepsLiveResults;
     procedure PortugueseLabelsAndLayout;
@@ -58,7 +61,8 @@ uses
   Forms, Controls, Graphics, LCLTranslator, ai_effective_settings, llmclient,
   ai_association_ranking, ai_association_benchmark, FormAssociationBenchmark,
   DateUtils, ai_providers, ai_chatgpt_session, ai_chatgpt_http, ai_options_worker,
-  form_ranking_usage, ai_evaluation_runs, ai_evaluation_catalog, ai_recommendation_profiles;
+  form_ranking_usage, ai_evaluation_runs, ai_evaluation_catalog, ai_recommendation_profiles,
+  ai_catalog_update, ai_official_catalog;
 
 type
   TOfflineClient = class(TBaseLLMClient)
@@ -81,16 +85,27 @@ type
     procedure ReadResult(Models: TStrings; out Failure: string);
   end;
 
+  TOfficialTask = class(TInterfacedObject, ICatalogUpdateTask)
+    Ready: Boolean;
+    Outcome: TCatalogUpdateStatus;
+    function Finished: Boolean;
+    function Status: TCatalogUpdateStatus;
+  end;
+
   TOfflineRanking = class(TFrmAssociationRanking)
   protected
     function HistoryDirectory: string; override;
     function CatalogPath(Bundled: Boolean): string; override;
+    function CatalogCachePath: string; override;
+    function BeginCatalogUpdate: ICatalogUpdateTask; override;
     function PickCatalogFile(ForExport: Boolean; out Path: string): Boolean; override;
     function ConfirmCatalog(const Title, Preview: string): Boolean; override;
     function CreateClient(const Connection: TAIResolvedConnection): TBaseLLMClient; override;
     function BeginModelsDevRefresh(const Connection: TAIResolvedConnection): IAIOptionsTask; override;
   public
     Refreshes: Integer;
+    OfficialUpdates: Integer;
+    OfficialTask: TOfficialTask;
     CatalogFile, Confirmation: string;
     AllowFiles: Boolean;
     Confirmations: Integer;
@@ -138,6 +153,11 @@ function TOfflineRanking.CatalogPath(Bundled: Boolean): string;
 begin
   if Bundled then Result := TestHistory + PathDelim + 'bundled.json'
   else Result := TestHistory + PathDelim + 'imported.json';
+end;
+
+function TOfflineRanking.CatalogCachePath: string;
+begin
+  Result := TestHistory + PathDelim + 'cache.json';
 end;
 
 function TOfflineRanking.PickCatalogFile(ForExport: Boolean; out Path: string): Boolean;

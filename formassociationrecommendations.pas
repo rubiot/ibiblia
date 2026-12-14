@@ -5,8 +5,8 @@ unit FormAssociationRecommendations;
 interface
 
 uses
-  Classes, SysUtils, Forms, Controls, Graphics, StdCtrls, Grids, ai_effective_settings,
-  ai_recommendation_profiles, ai_recommendation_sources;
+  Classes, SysUtils, Forms, Controls, Graphics, StdCtrls, ExtCtrls, Grids, ai_effective_settings,
+  ai_recommendation_profiles, ai_recommendation_sources, ai_catalog_update;
 
 type
   TFrmAssociationRecommendations = class(TForm)
@@ -14,7 +14,11 @@ type
     ModeList, SourceList: TComboBox;
     Profiles: TListBox;
     Comparison: TStringGrid;
-    BtnCompare, BtnHistory, BtnUse, BtnClose: TButton;
+    BtnCompare, BtnHistory, BtnUse, BtnClose, BtnUpdateOfficial: TButton;
+    LblUpdate: TLabel;
+    UpdateTimer: TTimer;
+    procedure UpdateOfficialClick(Sender: TObject);
+    procedure UpdateTimerTimer(Sender: TObject);
     procedure FilterChanged(Sender: TObject);
     procedure DrawProfile(Control: TWinControl; Index: Integer; ARect: TRect; State: TOwnerDrawState);
     procedure ProfileClick(Sender: TObject);
@@ -27,6 +31,7 @@ type
     procedure UseClick(Sender: TObject);
   private
     FData: TRecommendationData;
+    FCatalogTask: ICatalogUpdateTask;
     FConnection: TAIResolvedConnection;
     FModels: TStringList;
     FCandidates: TRecommendationCandidates;
@@ -39,12 +44,15 @@ type
     function Source: TRecommendationSource;
     function CanUse(const Model, Effort: string): Boolean;
     function GridItem(Row: Integer): TRecommendationCandidate;
+    procedure ReloadData;
+    procedure RefreshCandidates;
     procedure UpdateSelection(const Candidate: TRecommendationCandidate);
     procedure UpdateView;
     procedure FillGrid;
     procedure SortGrid;
   protected
     function ReadData: TRecommendationData; virtual;
+    function BeginCatalogUpdate: ICatalogUpdateTask; virtual;
   public
     destructor Destroy; override;
     procedure Configure(const Connection: TAIResolvedConnection; Models: TStrings);
@@ -60,7 +68,7 @@ implementation
 
 uses
   Math, DateUtils, LCLType, ui_style, ai_chatgpt_session, ai_association_history,
-  ai_association_ranking, FormAssociationRanking, ai_providers, llmclient;
+  ai_association_ranking, FormAssociationRanking, ai_providers, llmclient, ai_official_catalog;
 
 {$R *.lfm}
 
@@ -142,6 +150,8 @@ end;
 destructor TFrmAssociationRecommendations.Destroy;
 begin
   FUpdating := True;
+  if Assigned(UpdateTimer) then UpdateTimer.Enabled := False;
+  FCatalogTask := nil;
   FData.Free;
   FModels.Free;
   inherited Destroy;
@@ -150,7 +160,7 @@ end;
 function TFrmAssociationRecommendations.ReadData: TRecommendationData;
 begin
   Result := TRecommendationData.Create(FConnection.Provider, EvaluationHistoryDirectory,
-    EvaluationCatalogPath(True), EvaluationCatalogPath(False));
+    BundledEvaluationCatalog, EvaluationCatalogPath(False), CachedEvaluationCatalog);
 end;
 
 function TFrmAssociationRecommendations.Source: TRecommendationSource;
@@ -205,6 +215,12 @@ begin
   end
   else SourceList.Items.Add(SCPersonal);
   SourceList.ItemIndex := 0;
+  BtnUpdateOfficial.Caption := SCUpdateOfficial;
+  BtnUpdateOfficial.Hint := SCUpdateOfficialHint;
+  BtnUpdateOfficial.Visible := SourceList.Enabled;
+  if not BtnUpdateOfficial.Visible then
+    SourceList.Width := BtnUpdateOfficial.Left + BtnUpdateOfficial.Width - SourceList.Left;
+  StyleControl(LblUpdate, uirHint);
   BtnHistory.Caption := SRecHistory;
   BtnUse.Caption := SRecUse;
   BtnClose.Caption := SUICancel;
@@ -226,14 +242,80 @@ begin
       ((FConnection.ChatGPTVersion = 0) or (FConnection.ChatGPTVersion = ChatGPTSessionVersion))));
 end;
 
+function TFrmAssociationRecommendations.BeginCatalogUpdate: ICatalogUpdateTask;
+begin
+  Result := StartCatalogUpdate;
+end;
+
+procedure TFrmAssociationRecommendations.UpdateOfficialClick(Sender: TObject);
+begin
+  if Assigned(FCatalogTask) or not BtnUpdateOfficial.Visible or
+    not (Source in [rsCombined, rsBundled]) then Exit;
+  try
+    FCatalogTask := BeginCatalogUpdate;
+  except
+    on Exception do
+    begin
+      LblUpdate.Font.Color := UIWarningColor;
+      LblUpdate.Caption := CatalogUpdateMessage(cusNetworkError);
+      Exit;
+    end;
+  end;
+  BtnUpdateOfficial.Enabled := False;
+  BtnHistory.Enabled := False;
+  BtnUse.Enabled := False;
+  LblUpdate.Caption := '';
+  LblOffline.Caption := SCUpdatingOfficial;
+  UpdateTimer.Enabled := True;
+end;
+
+procedure TFrmAssociationRecommendations.UpdateTimerTimer(Sender: TObject);
+var Status: TCatalogUpdateStatus;
+begin
+  if not Assigned(FCatalogTask) or not FCatalogTask.Finished then Exit;
+  UpdateTimer.Enabled := False;
+  Status := FCatalogTask.Status;
+  FCatalogTask := nil;
+  LblOffline.Caption := SRecOffline;
+  BtnHistory.Enabled := True;
+  BtnUpdateOfficial.Enabled := Source in [rsCombined, rsBundled];
+  if CatalogUpdateSuccess(Status) then
+  begin
+    ReloadData;
+    LblUpdate.Font.Color := UISuccessColor;
+  end
+  else
+  begin
+    UpdateSelection(FSelected);
+    LblUpdate.Font.Color := UIWarningColor;
+  end;
+  LblUpdate.Caption := CatalogUpdateMessage(Status);
+end;
+
+procedure TFrmAssociationRecommendations.ReloadData;
+var NewData: TRecommendationData;
+begin
+  NewData := ReadData;
+  FData.Free;
+  FData := NewData;
+  RefreshCandidates;
+end;
+
 procedure TFrmAssociationRecommendations.FilterChanged(Sender: TObject);
-var Complete: Boolean; I: Integer;
 begin
   if FUpdating or not Assigned(FData) then Exit;
+  FSelected := Default(TRecommendationCandidate);
+  LblUpdate.Caption := '';
+  BtnUpdateOfficial.Enabled := not Assigned(FCatalogTask) and (Source in [rsCombined, rsBundled]);
+  RefreshCandidates;
+end;
+
+procedure TFrmAssociationRecommendations.RefreshCandidates;
+var Complete: Boolean; I: Integer;
+begin
   FUpdating := True;
   try
     Complete := ModeList.ItemIndex = 1;
-    FSelected := Default(TRecommendationCandidate);
     FCandidates := FData.Candidates(Source, Complete, FModels);
     FPreview := Length(FCandidates) = 0;
     if FPreview then FCandidates := FData.Candidates(Source, Complete, nil);
@@ -299,7 +381,7 @@ end;
 procedure TFrmAssociationRecommendations.UpdateSelection(const Candidate: TRecommendationCandidate);
 begin
   FSelected := Candidate;
-  BtnUse.Enabled := not FPreview and CanUse(Candidate.Model, Candidate.Effort);
+  BtnUse.Enabled := not Assigned(FCatalogTask) and not FPreview and CanUse(Candidate.Model, Candidate.Effort);
   if Candidate.Model <> '' then
     LblDetail.Caption := Format('%s   ·   %s   ·   %s', [Candidate.Model, EffortText(Candidate.Effort),
       Format(SRecDate, [Candidate.Runs, DateToStr(UniversalTimeToLocal(Candidate.EvaluatedUTC))])])
@@ -308,7 +390,8 @@ begin
   LblStatus.Font.Color := UIWarningColor;
   if FData.ReadError(Source) then LblStatus.Caption := SRecReadError
   else if FPreview and (Length(FCandidates) > 0) then LblStatus.Caption := SRecPreview
-  else if (Candidate.Model <> '') and not BtnUse.Enabled then LblStatus.Caption := SRecBlocked
+  else if (Candidate.Model <> '') and not BtnUse.Enabled and not Assigned(FCatalogTask) then
+    LblStatus.Caption := SRecBlocked
   else if Source = rsImported then LblStatus.Caption := SRecImported
   else
   begin
@@ -528,6 +611,7 @@ end;
 procedure TFrmAssociationRecommendations.HistoryClick(Sender: TObject);
 var Dialog: TFrmAssociationRanking; Origin: TRecommendationOrigin;
 begin
+  if Assigned(FCatalogTask) then Exit;
   Origin := FSelected.Origin;
   if FSelected.Model = '' then
     case Source of
@@ -555,9 +639,9 @@ begin
       SourceList.ItemIndex := Ord(rsImported);
       ModeList.ItemIndex := Dialog.ViewMode.ItemIndex;
     end;
-    FreeAndNil(FData);
-    FData := ReadData;
-    FilterChanged(nil);
+    LblUpdate.Caption := '';
+    BtnUpdateOfficial.Enabled := Source in [rsCombined, rsBundled];
+    ReloadData;
   finally
     Dialog.Free;
   end;

@@ -56,12 +56,22 @@ object FrmAssociationRecommendations: TFrmAssociationRecommendations
   object SourceList: TComboBox
     Left = 436
     Top = 72
-    Width = 408
+    Width = 242
     Height = 28
     Anchors = [akLeft, akTop, akRight]
     Style = csDropDownList
     TabOrder = 1
     OnChange = FilterChanged
+  end
+  object BtnUpdateOfficial: TButton
+    Left = 690
+    Top = 71
+    Width = 154
+    Height = 29
+    Anchors = [akTop, akRight]
+    ShowHint = True
+    TabOrder = 2
+    OnClick = UpdateOfficialClick
   end
   object LblRules: TLabel
     Left = 16
@@ -93,7 +103,7 @@ object FrmAssociationRecommendations: TFrmAssociationRecommendations
     Anchors = [akLeft, akTop, akRight, akBottom]
     Style = lbOwnerDrawFixed
     ItemHeight = 66
-    TabOrder = 2
+    TabOrder = 3
     OnDrawItem = DrawProfile
     OnClick = ProfileClick
   end
@@ -107,7 +117,7 @@ object FrmAssociationRecommendations: TFrmAssociationRecommendations
     FixedCols = 0
     RowCount = 2
     Options = [goFixedVertLine, goFixedHorzLine, goHorzLine, goRangeSelect, goRowSelect, goThumbTracking, goSmoothScroll]
-    TabOrder = 3
+    TabOrder = 4
     Visible = False
     OnResize = GridResize
     OnHeaderClick = SortClick
@@ -116,7 +126,7 @@ object FrmAssociationRecommendations: TFrmAssociationRecommendations
   end
   object LblDetail: TLabel
     Left = 16
-    Top = 434
+    Top = 428
     Width = 828
     Height = 25
     Anchors = [akLeft, akRight, akBottom]
@@ -126,13 +136,22 @@ object FrmAssociationRecommendations: TFrmAssociationRecommendations
   end
   object LblStatus: TLabel
     Left = 16
-    Top = 465
+    Top = 453
     Width = 828
-    Height = 42
+    Height = 39
     Anchors = [akLeft, akRight, akBottom]
     AutoSize = False
     ShowAccelChar = False
     WordWrap = True
+  end
+  object LblUpdate: TLabel
+    Left = 16
+    Top = 493
+    Width = 828
+    Height = 22
+    Anchors = [akLeft, akRight, akBottom]
+    AutoSize = False
+    ShowAccelChar = False
   end
   object BtnCompare: TButton
     Left = 16
@@ -140,7 +159,7 @@ object FrmAssociationRecommendations: TFrmAssociationRecommendations
     Width = 176
     Height = 36
     Anchors = [akLeft, akBottom]
-    TabOrder = 4
+    TabOrder = 5
     OnClick = CompareClick
   end
   object BtnHistory: TButton
@@ -149,7 +168,7 @@ object FrmAssociationRecommendations: TFrmAssociationRecommendations
     Width = 167
     Height = 36
     Anchors = [akLeft, akBottom]
-    TabOrder = 5
+    TabOrder = 6
     OnClick = HistoryClick
   end
   object BtnUse: TButton
@@ -160,7 +179,7 @@ object FrmAssociationRecommendations: TFrmAssociationRecommendations
     Anchors = [akRight, akBottom]
     Default = True
     Enabled = False
-    TabOrder = 6
+    TabOrder = 7
     OnClick = UseClick
   end
   object BtnClose: TButton
@@ -171,6 +190,13 @@ object FrmAssociationRecommendations: TFrmAssociationRecommendations
     Anchors = [akRight, akBottom]
     Cancel = True
     ModalResult = 2
-    TabOrder = 7
+    TabOrder = 8
+  end
+  object UpdateTimer: TTimer
+    Enabled = False
+    Interval = 125
+    OnTimer = UpdateTimerTimer
+    Left = 384
+    Top = 516
   end
 end
