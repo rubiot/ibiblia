@@ -51,6 +51,8 @@ function ResolveDraftAIConnection(const Draft: TAIProjectAISettings; Global: TAI
   RequireModel: Boolean = True; Scope: TAICredentialScope = acsCommon): TAIResolvedConnection;
 function ConnectionForModel(const Connection: TAIResolvedConnection;
   const Model: string): TAIResolvedConnection;
+procedure ResolveAssociationEfforts(var Connection: TAIResolvedConnection;
+  const Draft: TAIProjectAISettings; Global: TAIGlobalSettings; Scope: TAICredentialScope);
 function ResolveAIConnection(const Draft: TAIProjectAISettings;
   Global: TAIGlobalSettings): TAIResolvedConnection; overload;
 function ResolveAIConnection(Config: TProjectConfig; Global: TAIGlobalSettings = nil;

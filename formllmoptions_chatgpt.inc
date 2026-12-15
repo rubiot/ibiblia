@@ -116,9 +116,12 @@ var IsPlan, Busy, Connected: Boolean; I: Integer; Recommendations: TButton;
 begin
   IsPlan := UsesChatGPTPlan(CurrentProvider);
   Connected := IsPlan and (ChatGPTAccount <> '');
-  KeyOrPlan(leGlobalKey, lblPlanGlobal, UsesChatGPTPlan(ProviderId(cbGlobalProvider)));
-  if lblPlanGlobal.Visible then lblGlobalDescription.Caption := rsPlanSession
-  else lblGlobalDescription.Caption := rsGlobalDescription;
+  lblPlanGlobal.Visible := UsesChatGPTPlan(ProviderId(cbGlobalProvider));
+  lblBilling.Visible := not lblPlanGlobal.Visible;
+  leGlobalKey.Visible := lblBilling.Visible and FEditingGlobalKey;
+  leGlobalKey.EditLabel.Visible := leGlobalKey.Visible;
+  lblGlobalKeyStatus.Visible := lblBilling.Visible and not FEditingGlobalKey;
+  btnChangeKey.Visible := lblGlobalKeyStatus.Visible;
   cbGlobalModel.Enabled := not lblPlanGlobal.Visible or Connected;
   leGlobalMaxParallel.Enabled := not lblPlanGlobal.Visible;
   leGlobalMaxRetries.Enabled := not lblPlanGlobal.Visible;
@@ -126,8 +129,10 @@ begin
   if Assigned(FProject) then
   begin
     IsPlan := UsesChatGPTPlan(ProviderId(cbProjectProvider));
-    cbModel.Enabled := not FProjectSettings.Inherit[aisModel] and (not IsPlan or Connected);
+    cbModel.Enabled := (gbCommonSettings.Visible or not FProjectSettings.Inherit[aisModel]) and
+      (not IsPlan or Connected);
     KeyOrPlan(leApiKey, lblPlanProject, IsPlan);
+    lblPlanProject.Caption := rsPlanBilling;
     chkInheritKey.Visible := not IsPlan;
     lblKeySource.Visible := not IsPlan;
     for I := 0 to High(FFlowTabs) do
@@ -146,11 +151,6 @@ begin
   btnPlanTest.Visible := IsPlan;
   btnPlanUsage.Visible := IsPlan;
   btnHistory.Visible := pcFlows.ActivePage <> tsTranslation;
-  if IsPlan then btnHistory.Left := btnPlanUsage.Left - btnHistory.Width - UIScale(Self,8)
-  else btnHistory.Left := lblConnection.Left + lblConnection.Width - btnHistory.Width;
-  if btnHistory.Visible then lblCatalog.Width := btnHistory.Left - 2 * lblCatalog.Left
-  else if IsPlan then lblCatalog.Width := btnPlanUsage.Left - 2 * lblCatalog.Left
-  else lblCatalog.Width := lblConnection.Width;
   Busy := Assigned(FPlanTask);
   btnHistory.Enabled := not Busy and (CurrentProvider <> '');
   Recommendations := ActiveRecommendationsButton;
@@ -161,7 +161,6 @@ begin
   cbPlanAccount.Enabled := not Busy;
   lblPlanAccount.Visible := cbPlanAccount.Visible;
   lblPlanAccount.Caption := rsPlanAccount;
-  lblConnection.Visible := not cbPlanAccount.Visible;
   if not IsPlan then Exit;
   btnPlanLogin.Enabled := not Busy or (FPlanOperation <> aoChatGPTSignOut);
   if Busy and (FPlanOperation <> aoChatGPTSignOut) then btnPlanLogin.Caption := rsPlanCancel

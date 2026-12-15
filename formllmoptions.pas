@@ -8,7 +8,7 @@ uses
   ui_style, Classes, SysUtils, LResources, Forms, Controls, Graphics, Dialogs,
   StdCtrls, ExtCtrls, ComCtrls, Project, llmclient, ai_flows, ai_flow_config,
   ai_credential_store, ai_settings_types, ai_global_settings, ai_effective_settings,
-  ai_providers, ai_options_worker
+  ai_providers, ai_options_worker, ai_recommendation_profiles, ai_recommendation_sources
   {$IFDEF WINDOWS}, Windows{$ENDIF};
 
 type
@@ -18,8 +18,12 @@ type
     FlowId: string;
     ScrollBox: TScrollBox;
     LblDescription: TLabel;
+    LblConnectionSummary: TLabel;
+    BtnChangeConnection, BtnInstructions, BtnAdvanced: TButton;
+    LblInstructionsActive, LblOverwriteWarning: TLabel;
+    PnlTools: TPanel;
+    AdvancedOpen: Boolean;
     EditTargetLanguage: TLabeledEdit;
-    LblInstructions: TLabel;
     MemoInstructions: TMemo;
     ChkIncludeComments: TCheckBox;
     ChkUseIndices: TCheckBox;
@@ -28,13 +32,13 @@ type
     ChkMarkAddedWords: TCheckBox;
     chkUseOverride: TCheckBox;
     gbOverride: TGroupBox;
+    LblProvider, LblModel: TLabel;
     CbProvider: TComboBox;
     CbModel: TComboBox;
     BtnRecommendations: TButton;
     EditApiKey: TLabeledEdit;
     PlanInfo: TLabel;
     PriorAPIModel: string;
-    LblExamples: TLabel;
     LblExamplesSummary: TLabel;
     BtnManageExamples: TButton;
     BtnViewDefault: TButton;
@@ -68,7 +72,11 @@ type
     sbGlobal: TScrollBox;
     sbProject: TScrollBox;
     lblGlobalDescription: TLabel;
+    lblBilling, lblGlobalKeyStatus, lblGlobalStatus, lblCustomProviders: TLabel;
+    btnAdvanced, btnChangeKey: TButton;
+    pnlGlobalAdvanced: TPanel;
     lblGlobalModel: TLabel;
+    lblGlobalRecommendation: TLabel;
     cbGlobalModel: TComboBox;
     leGlobalKey: TLabeledEdit;
     cbGlobalProvider, cbProjectProvider: TComboBox;
@@ -82,6 +90,10 @@ type
     leGlobalRetryDelay: TLabeledEdit;
     leGlobalAutoSave: TLabeledEdit;
     lblProjectDescription: TLabel;
+    lblProjectFields, lblProjectConnection, lblProjectOverrides, lblProjectNote: TLabel;
+    btnCustomizeProject, btnProjectAdvanced: TButton;
+    pnlProjectAdvanced, pnlProjectTools: TPanel;
+    gbProjectProcessing: TGroupBox;
     leRetryDelay: TLabeledEdit;
     leAutoSave: TLabeledEdit;
     chkInheritModel: TCheckBox;
@@ -101,6 +113,9 @@ type
     tsAssociation: TTabSheet;
     tsTranslation: TTabSheet;
     procedure FormCreate(Sender: TObject);
+    procedure ChangeGlobalKey(Sender: TObject);
+    procedure ToggleAdvanced(Sender: TObject);
+    procedure ToggleProjectSection(Sender: TObject);
     procedure btnOKClick(Sender: TObject);
     procedure btnTestClick(Sender: TObject);
     procedure btnEvaluateClick(Sender: TObject);
@@ -113,8 +128,15 @@ type
     FInheritControls: array[TAICommonSetting] of TCheckBox;
     FSourceLabels: array[TAICommonSetting] of TLabel;
     FShownGlobalProvider, FShownGlobalKey: string;
+    FEditingGlobalKey: Boolean;
+    FCompactHeight: Integer;
+    FExpandedPage: Boolean;
+    FConnectionError, FCatalogError: string;
     FProviderIds: TStringList;
     FCatalogNames: TStringList;
+    FGlobalRecommendations: array[Boolean] of TRecommendations;
+    FGlobalCatalogVerified, FCanSuggestGlobalModel: Boolean;
+    FGlobalSuggestedModel, FGlobalBalancedHint: string;
     FTimer: TTimer;
     FCatalogTask, FTestTask: IAIOptionsTask;
     FPlanTask: IAIOptionsTask;
@@ -132,6 +154,13 @@ type
     FLoadedApiKeys: array[TAICredentialScope] of string;
     function ActiveFlowIndex: Integer;
     procedure ShowPlanControls;
+    procedure LayoutConnectionControls;
+    procedure ShowConnectionStatus;
+    procedure RefreshScopeSummary;
+    procedure EditProjectConnection(Sender: TObject);
+    procedure LayoutProjectSections;
+    procedure SizeOptionsDialog;
+    procedure FitExpandedPage(Expanded: Boolean);
     procedure FillPlanAccounts;
     procedure PlanCloseQuery(Sender: TObject; var CanClose: Boolean);
     procedure SwitchModelSource(Combo: TComboBox; const Provider: string; var Prior: string);
@@ -157,6 +186,8 @@ type
     function FlowProviderId(Index: Integer): string;
     function ProviderName(const Id: string): string;
     procedure ShowModelNames(Names: TStrings);
+    procedure RefreshGlobalRecommendation(Verified: Boolean);
+    procedure UpdateGlobalRecommendation;
     procedure ShowConnection;
 
     procedure LoadGlobalSettings;
@@ -182,21 +213,10 @@ type
     procedure LoadFromProject;
     procedure SaveToProject;
     procedure InitializeFlowTabs;
-    procedure CreateAssociationTab(ATabSheet: TTabSheet; TabIdx: Integer);
-    procedure CreateTranslationTab(ATabSheet: TTabSheet; TabIdx: Integer);
-    function CreateFlowScrollBox(ATabSheet: TTabSheet; TabIdx: Integer): TScrollBox;
-    procedure AddFlowDescription(AParent: TWinControl; var YPos: Integer;
-      var LblDescription: TLabel; const ADescription: string);
-    procedure AddInstructionsMemo(AParent: TWinControl; var YPos: Integer;
-      var LblInstructions: TLabel; var MemoInstructions: TMemo;
-      const ACaption, AHint: string);
-    procedure AddProviderOverrideSection(AParent: TWinControl; var YPos: Integer;
-      TabIdx: Integer; var TabControls: TFlowTabControls);
-    procedure AddExamplesSection(AParent: TWinControl; var YPos: Integer;
-      TabIdx: Integer; var TabControls: TFlowTabControls);
-    procedure AddPromptButtonsAndFormatInfo(AParent: TWinControl; var YPos: Integer;
-      TabIdx: Integer; var TabControls: TFlowTabControls;
-      const AOutputFormatInfo: string);
+    procedure CreateFlowTab(TabIdx: Integer; ATabSheet: TTabSheet; const AFlowId: string);
+    procedure RefreshFlowDisclosure(TabIdx: Integer; Reset: Boolean);
+    procedure ToggleFlowDisclosure(Sender: TObject);
+    procedure FlowIndicatorsChanged(Sender: TObject);
     procedure SetFlowProviderValues(TabIdx: Integer; const AProvider, AModel,
       AApiKey: string);
     procedure OnFlowScrollBoxResize(Sender: TObject);
@@ -215,6 +235,8 @@ type
     function GetFlowTabByFlowId(const AFlowId: string): TFlowTabControls;
     function GetFlowTabIndexByFlowId(const AFlowId: string): Integer;
   protected
+    procedure DoShow; override;
+    function ReadGlobalRecommendationData(const Provider: string): TRecommendationData; virtual;
     function RankingConnection(Models: TStrings; IncludeManualModel: Boolean = True): TAIResolvedConnection;
     function RecommendationConnection(Button: TObject; const Original: TAIResolvedConnection;
       const ChosenModel: string; Models: TStrings): TAIResolvedConnection;
@@ -251,7 +273,6 @@ resourcestring
   rsFallbackTestPrompt = 'Tell me something about you. Answer in JSON format.';
   rsLabelMaxParallel = 'Max Parallel';
   rsLabelMaxRetries = 'Max Retries';
-  rsCommonSettings = 'Common Settings (All Flows)';
   rsAdditionalInstructions = 'Additional Instructions (Optional):';
   rsBtnViewDefault = 'View Current Prompt';
   rsBtnReset = 'Reset to Default';
@@ -269,6 +290,24 @@ resourcestring
   rsAssociationConfirmOn = 'iBiblia asks for confirmation when you click Apply in an association batch.';
   rsAssociationConfirmOff = 'The extra confirmation is off for completed batches that preserve existing associations.';
   rsProjectTab = 'This project';
+  rsProjectDefaults = 'Using machine defaults';
+  rsProjectCustomized = 'Custom settings for this project';
+  rsProjectCustomize = 'Customize for this project…';
+  rsProjectHideConnection = 'Hide connection settings';
+  rsProjectConnectionGroup = 'Project connection';
+  rsProjectKeyPlaceholder = 'Enter a key to replace the machine default for this project';
+  rsInheritConnection = 'Use the default provider and model';
+  rsInheritCredential = 'Use the default API key';
+  rsCustomInterval = 'Retry delay';
+  rsCustomAutosave = 'Autosave';
+  rsCompactRetryDelay = 'Retry delay (ms)';
+  rsCompactAutosave = 'Autosave every N jobs';
+  rsProjectPendingSave = 'Project changes are stored when you save the project.';
+  rsScopedFlowConnection = 'Custom connection for this flow';
+  rsPlanAccountHint = 'Switching accounts immediately affects all projects.';
+  rsCredentialReady = 'Configured';
+  rsCredentialUnavailable = 'Unavailable';
+  rsAccountNotConnected = 'Not signed in';
   rsGlobalDescription = 'Defaults for this Windows user on this computer. API keys are stored in the local credential store. Changes are saved when you click OK.';
   rsProjectDescription = 'Each setting can follow the machine defaults or use its own value. Project changes take effect now and are stored when you save the project.';
   rsUseGlobal = 'Use global';
@@ -280,7 +319,14 @@ resourcestring
   rsKeyNotConfigured = 'No API key configured for %s';
   rsKeyConfigured = 'API key configured for %s';
   rsGlobalKeyHint = 'Saved for this Windows user on this computer when you click OK.';
-  rsAdvanced = 'Advanced';
+  rsGlobalKeyConfigured = 'API key configured';
+  rsChangeKey = 'Change…';
+  rsShowAdvanced = 'Advanced settings';
+  rsHideAdvanced = 'Hide advanced settings';
+  rsProcessing = 'Processing';
+  rsCustomProviders = 'Custom providers';
+  rsAPIBilling = 'The provider may charge for API usage separately from your subscription.';
+  rsPlanBilling = 'Requests use your ChatGPT plan or credits. No API key is needed.';
   rsRetryDelay = 'Retry delay (milliseconds)';
   rsAutoSave = 'Autosave every N completed jobs (0 = off)';
   rsUseGlobalForProject = 'Use global settings for this project';
@@ -295,18 +341,23 @@ resourcestring
   rsProjectTest = 'Test common settings';
   rsEvaluateAssociations = 'Advanced evaluation…';
   rsRecommendations = 'Recommendations…';
+  rsGlobalSuggestedBalanced = 'Balanced choice for new associations: %s';
+  rsGlobalRecommendedNew = 'Recommended for new associations';
+  rsGlobalRecommendedComplete = 'Recommended for completing associations';
+  rsGlobalRecommendedBoth = 'Recommended for new and incomplete associations';
   rsSavedEvaluations = 'Saved results...';
 
 implementation
 
 uses
-  ai_association_flow, ai_translation_flow, FormFlowExamples, form_ai_provider,
+  Math, ai_association_flow, ai_translation_flow, FormFlowExamples, form_ai_provider,
   ai_model_discovery, LCLIntf, FormAssociationRanking, FormAssociationRecommendations,
-  ai_chatgpt_session;
+  ai_chatgpt_session, ai_association_history;
 
 { TFrmLLMOptions }
 
 {$I formllmoptions_provider.inc}
+{$I formllmoptions_layout.inc}
 
 function TFrmLLMOptions.SettingControl(Setting: TAICommonSetting;
   Global: Boolean): TWinControl;
@@ -363,6 +414,8 @@ end;
 procedure TFrmLLMOptions.LoadGlobalSettings;
 var Setting: TAICommonSetting; Value: string;
 begin
+  FCanSuggestGlobalModel := FGlobalSettings.ReadValue(aisModel) = '';
+  FGlobalSuggestedModel := '';
   RefreshConfirmationSettings;
   for Setting in TAICommonSetting do
   begin
@@ -443,7 +496,8 @@ begin
     for Setting in TAICommonSetting do
     begin
       FInheritControls[Setting].Checked := FProjectSettings.Inherit[Setting];
-      SettingControl(Setting, False).Enabled := not FProjectSettings.Inherit[Setting];
+      SettingControl(Setting, False).Enabled := not FProjectSettings.Inherit[Setting] or
+        (gbCommonSettings.Visible and (Setting in [aisModel, aisProvider]));
       if FProjectSettings.Inherit[Setting] then
       begin
         Value := FGlobalSettings.ReadValue(Setting);
@@ -462,9 +516,20 @@ begin
         WriteSettingText(Setting, False, Value);
         FSourceLabels[Setting].Caption := rsUsingProject;
       end;
+      if Setting in [aisMaxParallel, aisMaxRetries, aisRetryDelay, aisAutoSaveInterval] then
+      begin
+        SettingControl(Setting, False).Hint := FSourceLabels[Setting].Caption;
+        if Setting = aisRetryDelay then
+          leRetryDelay.Hint := rsRetryDelay + LineEnding + leRetryDelay.Hint;
+        if Setting = aisAutoSaveInterval then
+          leAutoSave.Hint := rsAutoSave + LineEnding + leAutoSave.Hint;
+        SettingControl(Setting, False).ShowHint := True;
+      end;
     end;
     chkInheritKey.Checked := FProjectSettings.InheritApiKey;
-    leApiKey.Enabled := not FProjectSettings.InheritApiKey;
+    leApiKey.Enabled := gbCommonSettings.Visible or not FProjectSettings.InheritApiKey;
+    if FProjectSettings.InheritApiKey then leApiKey.TextHint := rsProjectKeyPlaceholder
+    else leApiKey.TextHint := '';
     Provider := ProviderId(cbProjectProvider);
     if FProjectSettings.InheritApiKey then
     begin
@@ -519,6 +584,8 @@ end;
 procedure TFrmLLMOptions.OnGlobalFieldsChanged(Sender: TObject);
 begin
   if FLoadingSettings then Exit;
+  // Clearing the field is a choice too, even when model discovery is still pending.
+  if Sender = cbGlobalModel then FCanSuggestGlobalModel := False;
   CaptureGlobalSettings;
   RefreshProjectSettings;
   UpdateTestEnabled;
@@ -606,8 +673,30 @@ begin
   Caption := rsLlmOptionsCaption;
   tsGlobal.Caption := rsGlobalTab;
   tsProject.Caption := rsProjectTab;
-  lblGlobalDescription.Caption := rsGlobalDescription;
-  lblProjectDescription.Caption := rsProjectDescription;
+  lblGlobalDescription.Caption := rsGlobalTab;
+  lblGlobalDescription.Font.Style := [fsBold];
+  lblBilling.Font.Color := UIMutedTextColor;
+  lblPlanGlobal.Font.Color := UIMutedTextColor;
+  lblGlobalRecommendation.Font.Color := UISuccessColor;
+  lblGlobalDescription.Hint := rsGlobalDescription;
+  lblBilling.Caption := rsAPIBilling;
+  lblPlanGlobal.Caption := rsPlanBilling;
+  lblPlanGlobal.Hint := rsPlanInfo + LineEnding + rsPlanSession;
+  lblGlobalKeyStatus.Caption := rsGlobalKeyConfigured;
+  lblGlobalKeyStatus.Hint := rsGlobalKeyHint;
+  btnChangeKey.Caption := rsChangeKey;
+  btnAdvanced.Caption := rsShowAdvanced;
+  lblCustomProviders.Caption := rsCustomProviders;
+  lblProjectDescription.Caption := rsProjectDefaults;
+  lblProjectDescription.Hint := rsProjectDescription;
+  lblProjectDescription.Font.Style := [fsBold];
+  lblProjectFields.Font.Color := UIMutedTextColor;
+  lblProjectNote.Caption := rsProjectPendingSave;
+  lblProjectNote.Font.Color := UIMutedTextColor;
+  lblProjectOverrides.Font.Color := UIMutedTextColor;
+  gbProjectProcessing.Caption := rsProcessing;
+  cbPlanAccount.Hint := rsPlanAccountHint;
+  cbPlanAccount.ShowHint := True;
   lblGlobalProvider.Caption := rsProvider;
   lblProjectProvider.Caption := rsProvider;
   btnNewProvider.Caption := rsNewProvider;
@@ -618,16 +707,16 @@ begin
   LabelModel.Caption := rsLabelModel;
   lblGlobalModel.Caption := rsLabelModel;
   leApiKey.EditLabel.Caption := rsLocalApiKey;
-  gbCommonSettings.Caption := rsCommonSettings;
+  gbCommonSettings.Caption := rsProjectConnectionGroup;
   leMaxParallel.EditLabel.Caption := rsLabelMaxParallel;
   leMaxRetries.EditLabel.Caption := rsLabelMaxRetries;
   leGlobalMaxParallel.EditLabel.Caption := rsLabelMaxParallel;
   leGlobalMaxRetries.EditLabel.Caption := rsLabelMaxRetries;
-  leRetryDelay.EditLabel.Caption := rsRetryDelay;
-  leAutoSave.EditLabel.Caption := rsAutoSave;
+  leRetryDelay.EditLabel.Caption := rsCompactRetryDelay;
+  leAutoSave.EditLabel.Caption := rsCompactAutosave;
   leGlobalRetryDelay.EditLabel.Caption := rsRetryDelay;
   leGlobalAutoSave.EditLabel.Caption := rsAutoSave;
-  gbGlobalAdvanced.Caption := rsAdvanced;
+  gbGlobalAdvanced.Caption := rsProcessing;
   btnRestoreConfirmations.Caption := rsRestoreConfirmations;
   btnUseGlobal.Caption := rsUseGlobalForProject;
   btnCopyGlobal.Caption := rsCopyProjectToGlobal;
@@ -639,7 +728,8 @@ begin
   btnProjectRecommendations.Caption := rsRecommendations;
   for Setting in TAICommonSetting do
     FInheritControls[Setting].Caption := rsUseGlobal;
-  chkInheritKey.Caption := rsUseGlobal;
+  chkInheritModel.Caption := rsInheritConnection;
+  chkInheritKey.Caption := rsInheritCredential;
   for I := 0 to High(FFlowTabs) do
   begin
     FlowConfig := GetFlowConfigById(FFlowTabs[I].FlowId);
@@ -841,6 +931,8 @@ begin
     end;
   finally
     Models.Free;
+    if pcFlows.ActivePage = tsGlobal then
+      RefreshGlobalRecommendation(FGlobalCatalogVerified);
   end;
 end;
 
@@ -853,6 +945,7 @@ begin
     btnTest.Enabled := False;
     btnEvaluate.Enabled := False;
     lblConnection.Caption := rsTesting;
+    ShowConnectionStatus;
     FTimer.Enabled := True;
   except
     on E: Exception do MessageDlg(rsTestFailedTitle, E.Message, mtError, [mbOK], 0);
@@ -866,18 +959,33 @@ begin
   RefreshCatalog(False);
   ShowPlanControls;
   ShowConnection;
+  LayoutConnectionControls;
+  UpdateGlobalRecommendation;
+  ShowConnectionStatus;
 end;
 
 procedure TFrmLLMOptions.OnFieldsChanged(Sender: TObject);
 begin
   if FLoadingSettings then Exit;
+  EditProjectConnection(Sender);
   CaptureProjectSettings;
   RefreshProjectSettings;
   UpdateTestEnabled;
 end;
 
 procedure TFrmLLMOptions.OnSettingsPageChanged(Sender: TObject);
+var I: Integer;
 begin
+  if FLoadingSettings then Exit;
+  I := ActiveFlowIndex;
+  if I >= 0 then
+  begin
+    RefreshFlowDisclosure(I, False);
+    FitExpandedPage(FFlowTabs[I].AdvancedOpen or FFlowTabs[I].MemoInstructions.Visible);
+  end
+  else if pcFlows.ActivePage = tsProject then
+    FitExpandedPage(pnlProjectAdvanced.Visible)
+  else FitExpandedPage(pnlGlobalAdvanced.Visible);
   FAutoPending := True;
   UpdateTestEnabled;
 end;
@@ -938,519 +1046,7 @@ begin
   SaveFlowConfig('translation');
 end;
 
-procedure TFrmLLMOptions.InitializeFlowTabs;
-begin
-  SetLength(FFlowTabs, 2);
-  CreateAssociationTab(tsAssociation, 0);
-  CreateTranslationTab(tsTranslation, 1);
-end;
-
-function TFrmLLMOptions.CreateFlowScrollBox(ATabSheet: TTabSheet; TabIdx: Integer): TScrollBox;
-begin
-  Result := TScrollBox.Create(ATabSheet);
-  with Result do
-  begin
-    Parent := ATabSheet;
-    Align := alClient;
-    BorderStyle := bsNone;
-    Tag := TabIdx;
-    HorzScrollBar.Visible := False;
-    OnResize := @OnFlowScrollBoxResize;
-  end;
-end;
-
-procedure TFrmLLMOptions.OnFlowScrollBoxResize(Sender: TObject);
-begin
-  if Sender is TScrollBox then
-    ResizeFlowTabControls(TScrollBox(Sender).Tag);
-end;
-
-procedure TFrmLLMOptions.ResizeFlowTabControls(TabIdx: Integer);
-var
-  contentWidth, innerWidth: Integer;
-  tabControls: TFlowTabControls;
-
-  procedure SetWidthIfAssigned(AControl: TControl; AWidth: Integer);
-  begin
-    if Assigned(AControl) then
-      AControl.Width := AWidth;
-  end;
-
-begin
-  if (TabIdx < 0) or (TabIdx > High(FFlowTabs)) then Exit;
-  tabControls := FFlowTabs[TabIdx];
-  if not Assigned(tabControls.ScrollBox) then Exit;
-
-  contentWidth := tabControls.ScrollBox.ClientWidth - UIScale(Self, 32);
-  if contentWidth < 240 then
-    contentWidth := 240;
-  SetWidthIfAssigned(tabControls.LblDescription, contentWidth);
-  SetWidthIfAssigned(tabControls.EditTargetLanguage, contentWidth);
-  SetWidthIfAssigned(tabControls.LblInstructions, contentWidth);
-  SetWidthIfAssigned(tabControls.MemoInstructions, contentWidth);
-  SetWidthIfAssigned(tabControls.ChkIncludeComments, contentWidth);
-  SetWidthIfAssigned(tabControls.ChkUseIndices, contentWidth);
-  SetWidthIfAssigned(tabControls.ChkForceOverwrite, contentWidth);
-  SetWidthIfAssigned(tabControls.ChkIncludeAssociations, contentWidth);
-  SetWidthIfAssigned(tabControls.ChkMarkAddedWords, contentWidth);
-  SetWidthIfAssigned(tabControls.chkUseOverride, contentWidth);
-  SetWidthIfAssigned(tabControls.gbOverride, contentWidth);
-  SetWidthIfAssigned(tabControls.LblExamplesSummary, contentWidth);
-  SetWidthIfAssigned(tabControls.LblFormatInfo, contentWidth);
-
-  if Assigned(tabControls.gbOverride) then
-    innerWidth := tabControls.gbOverride.ClientWidth - UIScale(Self, 32)
-  else
-    innerWidth := contentWidth - UIScale(Self, 40);
-  if innerWidth < UIScale(Self, 200) then
-    innerWidth := UIScale(Self, 200);
-
-  SetWidthIfAssigned(tabControls.CbProvider, innerWidth);
-  if Assigned(tabControls.BtnRecommendations) and tabControls.BtnRecommendations.Visible then
-  begin
-    with tabControls.BtnRecommendations do
-    begin
-      Width := UIScale(Self, 166);
-      Height := tabControls.CbModel.Height;
-      Left := tabControls.CbModel.Left + innerWidth - Width;
-      Top := tabControls.CbModel.Top;
-    end;
-    tabControls.CbModel.Width := innerWidth - tabControls.BtnRecommendations.Width - UIScale(Self, 12);
-  end
-  else SetWidthIfAssigned(tabControls.CbModel, innerWidth);
-  SetWidthIfAssigned(tabControls.EditApiKey, innerWidth);
-  SetWidthIfAssigned(tabControls.PlanInfo, innerWidth);
-end;
-
-procedure TFrmLLMOptions.AddFlowDescription(AParent: TWinControl;
-  var YPos: Integer; var LblDescription: TLabel; const ADescription: string);
-begin
-  LblDescription := TLabel.Create(AParent);
-  with LblDescription do
-  begin
-    Parent := AParent;
-    Left := 16;
-    Top := YPos;
-    Width := 600;
-    Anchors := [akTop, akLeft];
-    Caption := ADescription;
-    WordWrap := True;
-    AutoSize := True;
-    Font.Style := [fsBold];
-  end;
-  LblDescription.AdjustSize;
-  Inc(YPos, LblDescription.Height + 16);
-end;
-
-procedure TFrmLLMOptions.AddInstructionsMemo(AParent: TWinControl;
-  var YPos: Integer; var LblInstructions: TLabel;
-  var MemoInstructions: TMemo; const ACaption, AHint: string);
-begin
-  LblInstructions := TLabel.Create(AParent);
-  with LblInstructions do
-  begin
-    Parent := AParent;
-    Left := 16;
-    Top := YPos;
-    Caption := ACaption + ':';
-    AutoSize := True;
-  end;
-  Inc(YPos, 24);
-
-  MemoInstructions := TMemo.Create(AParent);
-  with MemoInstructions do
-  begin
-    Parent := AParent;
-    Left := 16;
-    Top := YPos;
-    Width := 600;
-    Height := 120;
-    Anchors := [akTop, akLeft];
-    ScrollBars := ssAutoBoth;
-    Hint := AHint;
-    ShowHint := True;
-    WordWrap := True;
-    BorderStyle := bsSingle;
-    Color := clWindow;
-  end;
-  Inc(YPos, MemoInstructions.Height + 12);
-end;
-
-procedure TFrmLLMOptions.AddProviderOverrideSection(AParent: TWinControl;
-  var YPos: Integer; TabIdx: Integer; var TabControls: TFlowTabControls);
-var
-  lbl: TLabel;
-begin
-  TabControls.chkUseOverride := TCheckBox.Create(AParent);
-  with TabControls.chkUseOverride do
-  begin
-    Name := 'UseFlowConnection';
-    Parent := AParent;
-    Left := 16;
-    Top := YPos;
-    Width := 360;
-    Caption := rsUseFlowOverride;
-    Tag := TabIdx;
-    OnChange := @OnFlowOverrideToggle;
-  end;
-  Inc(YPos, 32);
-
-  TabControls.gbOverride := TGroupBox.Create(AParent);
-  with TabControls.gbOverride do
-  begin
-    Parent := AParent;
-    Left := 16;
-    Top := YPos;
-    Width := 600;
-    Height := 224;
-    Anchors := [akTop, akLeft];
-    Caption := rsProviderOverride;
-  end;
-
-  lbl := TLabel.Create(TabControls.gbOverride);
-  with lbl do
-  begin
-    Parent := TabControls.gbOverride;
-    Left := 16;
-    Top := 20;
-    Caption := ai_association_flow.SConfigProviderOverrideDisplayName;
-    AutoSize := True;
-  end;
-
-  TabControls.CbProvider := TComboBox.Create(TabControls.gbOverride);
-  with TabControls.CbProvider do
-  begin
-    Name := 'FlowProvider';
-    Parent := TabControls.gbOverride;
-    Left := 16;
-    Top := 44;
-    Width := 584;
-    Anchors := [akTop, akLeft];
-    Style := csDropDownList;
-    Hint := ai_association_flow.SConfigProviderOverrideDescription;
-    ShowHint := True;
-    Tag := TabIdx;
-    OnChange := @OnFlowProviderChange;
-
-  end;
-
-  lbl := TLabel.Create(TabControls.gbOverride);
-  with lbl do
-  begin
-    Parent := TabControls.gbOverride;
-    Left := 16;
-    Top := 80;
-    Caption := ai_association_flow.SConfigModelOverrideDisplayName;
-    AutoSize := True;
-  end;
-
-  TabControls.CbModel := TComboBox.Create(TabControls.gbOverride);
-  with TabControls.CbModel do
-  begin
-    Name := 'FlowModel';
-    Parent := TabControls.gbOverride;
-    Left := 16;
-    Top := 104;
-    Width := 584;
-    Anchors := [akTop, akLeft];
-    Style := csDropDown;
-    Hint := ai_association_flow.SConfigModelOverrideDescription;
-    ShowHint := True;
-    OnChange := @FlowFieldsChanged;
-  end;
-
-  if TabControls.FlowId = 'association' then
-  begin
-    TabControls.BtnRecommendations := TButton.Create(TabControls.gbOverride);
-    with TabControls.BtnRecommendations do
-    begin
-      Name := 'FlowRecommendations';
-      Parent := TabControls.gbOverride;
-      Height := TabControls.CbModel.Height;
-      OnClick := @btnEvaluateClick;
-    end;
-  end;
-
-  TabControls.EditApiKey := TLabeledEdit.Create(TabControls.gbOverride);
-  with TabControls.EditApiKey do
-  begin
-    Name := 'FlowKey';
-    Parent := TabControls.gbOverride;
-    Left := 16;
-    Top := 160;
-    Width := 584;
-    Height := 32;
-    Anchors := [akTop, akLeft];
-    EditLabel.Caption := ai_association_flow.SConfigApiKeyOverrideDisplayName;
-    LabelPosition := lpAbove;
-    LabelSpacing := 3;
-    PasswordChar := '*';
-    OnChange := @FlowFieldsChanged;
-    OnExit := @KeyExit;
-    Hint := ai_association_flow.SConfigApiKeyOverrideDescription;
-    ShowHint := True;
-  end;
-
-  TabControls.PlanInfo := TLabel.Create(TabControls.gbOverride);
-  with TabControls.PlanInfo do
-  begin
-    Parent := TabControls.gbOverride;
-    AutoSize := False;
-    SetBounds(16, 142, 550, 55);
-    WordWrap := True;
-    Visible := False;
-  end;
-  Inc(YPos, TabControls.gbOverride.Height + 18);
-end;
-
-procedure TFrmLLMOptions.AddExamplesSection(AParent: TWinControl;
-  var YPos: Integer; TabIdx: Integer; var TabControls: TFlowTabControls);
-begin
-  TabControls.LblExamples := TLabel.Create(AParent);
-  with TabControls.LblExamples do
-  begin
-    Parent := AParent;
-    Left := 16;
-    Top := YPos;
-    Caption := rsSavedExamples;
-    AutoSize := True;
-  end;
-  Inc(YPos, 24);
-
-  TabControls.LblExamplesSummary := TLabel.Create(AParent);
-  with TabControls.LblExamplesSummary do
-  begin
-    Parent := AParent;
-    Left := 16;
-    Top := YPos;
-    Width := 600;
-    Anchors := [akTop, akLeft];
-    Caption := rsNoExamples;
-    AutoSize := False;
-  end;
-  TabControls.LblExamplesSummary.Height := 24;
-  Inc(YPos, 32);
-
-  TabControls.BtnManageExamples := TButton.Create(AParent);
-  with TabControls.BtnManageExamples do
-  begin
-    Parent := AParent;
-    Left := 16;
-    Top := YPos;
-    Width := 192;
-    Height := 32;
-    Caption := rsBtnManageExamples;
-    Tag := TabIdx;
-    OnClick := @OnManageExamplesClick;
-  end;
-
-  Inc(YPos, 40);
-end;
-
-procedure TFrmLLMOptions.AddPromptButtonsAndFormatInfo(AParent: TWinControl;
-  var YPos: Integer; TabIdx: Integer; var TabControls: TFlowTabControls;
-  const AOutputFormatInfo: string);
-begin
-  TabControls.BtnViewDefault := TButton.Create(AParent);
-  with TabControls.BtnViewDefault do
-  begin
-    Parent := AParent;
-    Left := 16;
-    Top := YPos;
-    Width := 224;
-    Height := 32;
-    Caption := rsBtnViewDefault;
-    Tag := TabIdx;
-    OnClick := @OnViewDefaultClick;
-  end;
-
-  TabControls.BtnReset := TButton.Create(AParent);
-  with TabControls.BtnReset do
-  begin
-    Name := 'BtnReset';
-    Parent := AParent;
-    Left := 248;
-    Top := YPos;
-    Width := 176;
-    Height := 32;
-    Caption := rsBtnReset;
-    Tag := TabIdx;
-    OnClick := @OnResetClick;
-  end;
-  Inc(YPos, 40);
-
-  TabControls.LblFormatInfo := TLabel.Create(AParent);
-  with TabControls.LblFormatInfo do
-  begin
-    Name := 'LblFormatInfo';
-    Parent := AParent;
-    Left := 16;
-    Top := YPos;
-    Width := 600;
-    Anchors := [akTop, akLeft];
-    Caption := Format(rsFormatInfoFmt, [AOutputFormatInfo]);
-    WordWrap := True;
-    Font.Style := [fsItalic];
-    AutoSize := True;
-  end;
-  Inc(YPos, TabControls.LblFormatInfo.Height + 16);
-end;
-
-procedure TFrmLLMOptions.CreateAssociationTab(ATabSheet: TTabSheet; TabIdx: Integer);
-var
-  flowConfig: IAIFlowConfig;
-  tabControls: TFlowTabControls;
-  yPos: Integer;
-begin
-  flowConfig := GetFlowConfigById('association');
-  if not Assigned(flowConfig) then Exit;
-
-  tabControls := Default(TFlowTabControls);
-  tabControls.TabSheet := ATabSheet;
-  tabControls.FlowId := 'association';
-  tabControls.ScrollBox := CreateFlowScrollBox(ATabSheet, TabIdx);
-  yPos := 16;
-
-  AddFlowDescription(tabControls.ScrollBox, yPos, tabControls.LblDescription,
-    flowConfig.GetDescription);
-  AddInstructionsMemo(tabControls.ScrollBox, yPos, tabControls.LblInstructions,
-    tabControls.MemoInstructions,
-    ai_association_flow.SConfigAdditionalInstructionsDisplayName,
-    ai_association_flow.SConfigAdditionalInstructionsDescription);
-
-  tabControls.ChkIncludeComments := TCheckBox.Create(tabControls.ScrollBox);
-  with tabControls.ChkIncludeComments do
-  begin
-    Parent := tabControls.ScrollBox;
-    Left := 16;
-    Top := yPos;
-    Width := 600;
-    Anchors := [akTop, akLeft];
-    Caption := ai_association_flow.SConfigIncludeCommentsDisplayName;
-    Hint := ai_association_flow.SConfigIncludeCommentsDescription;
-    ShowHint := True;
-  end;
-  Inc(yPos, 32);
-
-  tabControls.ChkUseIndices := TCheckBox.Create(tabControls.ScrollBox);
-  with tabControls.ChkUseIndices do
-  begin
-    Name := 'ChkUseIndices';
-    Parent := tabControls.ScrollBox;
-    Left := 16;
-    Top := yPos;
-    Width := 600;
-    Anchors := [akTop, akLeft];
-    ShowHint := True;
-    Checked := True;
-    Tag := TabIdx;
-    OnChange := @OnUseIndicesChange;
-  end;
-  Inc(yPos, 32);
-
-  AddProviderOverrideSection(tabControls.ScrollBox, yPos, TabIdx, tabControls);
-  AddExamplesSection(tabControls.ScrollBox, yPos, TabIdx, tabControls);
-  AddPromptButtonsAndFormatInfo(tabControls.ScrollBox, yPos, TabIdx, tabControls,
-    flowConfig.GetOutputFormatInfo);
-
-  FFlowTabs[TabIdx] := tabControls;
-  UpdateFlowOverrideControls(TabIdx);
-  ResizeFlowTabControls(TabIdx);
-  OutputDebugString(PChar('DEBUG: CreateAssociationTab complete'));
-end;
-
-procedure TFrmLLMOptions.CreateTranslationTab(ATabSheet: TTabSheet; TabIdx: Integer);
-var
-  flowConfig: IAIFlowConfig;
-  tabControls: TFlowTabControls;
-  yPos: Integer;
-begin
-  flowConfig := GetFlowConfigById('translation');
-  if not Assigned(flowConfig) then Exit;
-
-  tabControls := Default(TFlowTabControls);
-  tabControls.TabSheet := ATabSheet;
-  tabControls.FlowId := 'translation';
-  tabControls.ScrollBox := CreateFlowScrollBox(ATabSheet, TabIdx);
-  yPos := 16;
-
-  AddFlowDescription(tabControls.ScrollBox, yPos, tabControls.LblDescription,
-    flowConfig.GetDescription);
-
-  tabControls.EditTargetLanguage := TLabeledEdit.Create(tabControls.ScrollBox);
-  with tabControls.EditTargetLanguage do
-  begin
-    Parent := tabControls.ScrollBox;
-    Left := 16;
-    Top := yPos + 20;
-    Width := 600;
-    Height := 32;
-    Anchors := [akTop, akLeft];
-    EditLabel.Caption := ai_translation_flow.SConfigTargetLanguageDisplayName;
-    LabelPosition := lpAbove;
-    LabelSpacing := 3;
-    Hint := ai_translation_flow.SConfigTargetLanguageDescription;
-    ShowHint := True;
-  end;
-  Inc(yPos, 58);
-
-  AddInstructionsMemo(tabControls.ScrollBox, yPos, tabControls.LblInstructions,
-    tabControls.MemoInstructions,
-    ai_translation_flow.SConfigAdditionalInstructionsDisplayName,
-    ai_translation_flow.SConfigAdditionalInstructionsDescription);
-
-  tabControls.ChkForceOverwrite := TCheckBox.Create(tabControls.ScrollBox);
-  with tabControls.ChkForceOverwrite do
-  begin
-    Parent := tabControls.ScrollBox;
-    Left := 16;
-    Top := yPos;
-    Width := 600;
-    Anchors := [akTop, akLeft];
-    Caption := ai_translation_flow.SConfigForceOverwriteDisplayName;
-    Hint := ai_translation_flow.SConfigForceOverwriteDescription;
-    ShowHint := True;
-  end;
-  Inc(yPos, 32);
-
-  tabControls.ChkIncludeAssociations := TCheckBox.Create(tabControls.ScrollBox);
-  with tabControls.ChkIncludeAssociations do
-  begin
-    Parent := tabControls.ScrollBox;
-    Left := 16;
-    Top := yPos;
-    Width := 600;
-    Anchors := [akTop, akLeft];
-    Caption := ai_translation_flow.SConfigIncludeAssociationsDisplayName;
-    Hint := ai_translation_flow.SConfigIncludeAssociationsDescription;
-    ShowHint := True;
-  end;
-  Inc(yPos, 32);
-
-  tabControls.ChkMarkAddedWords := TCheckBox.Create(tabControls.ScrollBox);
-  with tabControls.ChkMarkAddedWords do
-  begin
-    Parent := tabControls.ScrollBox;
-    Left := 16;
-    Top := yPos;
-    Width := 600;
-    Anchors := [akTop, akLeft];
-    Caption := ai_translation_flow.SConfigMarkAddedWordsDisplayName;
-    Hint := ai_translation_flow.SConfigMarkAddedWordsDescription;
-    ShowHint := True;
-  end;
-  Inc(yPos, 32);
-
-  AddProviderOverrideSection(tabControls.ScrollBox, yPos, TabIdx, tabControls);
-  AddExamplesSection(tabControls.ScrollBox, yPos, TabIdx, tabControls);
-  AddPromptButtonsAndFormatInfo(tabControls.ScrollBox, yPos, TabIdx, tabControls,
-    flowConfig.GetOutputFormatInfo);
-
-  FFlowTabs[TabIdx] := tabControls;
-  UpdateFlowOverrideControls(TabIdx);
-  ResizeFlowTabControls(TabIdx);
-  OutputDebugString(PChar('DEBUG: CreateTranslationTab complete'));
-end;
+{$I formllmoptions_flows.inc}
 
 procedure TFrmLLMOptions.SetFlowProviderValues(TabIdx: Integer;
   const AProvider, AModel, AApiKey: string);
@@ -1469,6 +1065,7 @@ begin
   if FLoadingSettings then Exit;
   I := TComboBox(Sender).Tag;
   SwitchModelSource(FFlowTabs[I].CbModel, FlowProviderId(I), FFlowTabs[I].PriorAPIModel);
+  RefreshFlowDisclosure(I, False);
   FAutoPending := True;
   UpdateTestEnabled;
 end;
@@ -1658,20 +1255,13 @@ begin
   if FLoadingSettings then Exit;
   FAutoPending := True;
   UpdateTestEnabled;
+  if (ActiveFlowIndex = chk.Tag) and FFlowTabs[chk.Tag].AdvancedOpen then
+    FitExpandedPage(True);
 end;
 
 procedure TFrmLLMOptions.UpdateFlowOverrideControls(TabIdx: Integer);
 begin
-  if (TabIdx < 0) or (TabIdx > High(FFlowTabs)) then Exit;
-  if not Assigned(FFlowTabs[TabIdx].chkUseOverride) then Exit;
-  if not Assigned(FFlowTabs[TabIdx].gbOverride) then Exit;
-
-  FFlowTabs[TabIdx].gbOverride.Enabled := FFlowTabs[TabIdx].chkUseOverride.Checked;
-  if Assigned(FFlowTabs[TabIdx].BtnRecommendations) then
-  begin
-    FFlowTabs[TabIdx].BtnRecommendations.Visible := FFlowTabs[TabIdx].chkUseOverride.Checked;
-    ResizeFlowTabControls(TabIdx);
-  end;
+  RefreshFlowDisclosure(TabIdx, False);
 end;
 
 procedure TFrmLLMOptions.OnManageExamplesClick(Sender: TObject);
@@ -1924,12 +1514,20 @@ begin
     FillSupportedModelNames(cbModel.Items);
     FillSupportedModelNames(cbGlobalModel.Items);
     LoadGlobalSettings;
+    pnlGlobalAdvanced.Visible := False;
+    sbGlobal.VertScrollBar.Position := 0;
+    gbCommonSettings.Visible := False;
+    pnlProjectAdvanced.Visible := False;
+    sbProject.VertScrollBar.Position := 0;
+    LayoutProjectSections;
+    pcFlows.ShowTabs := Assigned(FProject);
     tsProject.TabVisible := Assigned(FProject);
     tsAssociation.TabVisible := Assigned(FProject);
     tsTranslation.TabVisible := Assigned(FProject);
     if Assigned(FProject) then
     begin
       LoadFromProject;
+      for I := 0 to High(FFlowTabs) do RefreshFlowDisclosure(I, True);
       pcFlows.ActivePage := tsProject;
     end
     else
@@ -1947,6 +1545,7 @@ begin
       end;
       pcFlows.ActivePage := tsGlobal;
     end;
+    SizeOptionsDialog;
   finally
     FLoadingSettings := False;
   end;

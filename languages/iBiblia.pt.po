@@ -75,6 +75,16 @@ msgctxt "ai_association_flow.sconfigprovideroverridedisplayname"
 msgid "Provider"
 msgstr "Provedor"
 
+#: ai_association_flow.sconfiguseindicesdescription
+msgctxt "ai_association_flow.sconfiguseindicesdescription"
+msgid "Number the words in each verse starting at 1 and apply associations by position. Clear this option to match by text."
+msgstr "Numera as palavras de cada versículo a partir de 1 e aplica as associações pela posição. Desmarque esta opção para associar pelo texto."
+
+#: ai_association_flow.sconfiguseindicesdisplayname
+msgctxt "ai_association_flow.sconfiguseindicesdisplayname"
+msgid "Identify repeated words by position (experimental)"
+msgstr "Identificar palavras repetidas por posição (experimental)"
+
 #: ai_association_flow.sdescriptionassociation
 msgid "Matches corresponding phrases between original and translated texts"
 msgstr "Associa termos correspondentes entre os textos origem e destino"
@@ -91,6 +101,11 @@ msgid ""
 msgstr ""
 "Este fluxo espera saída JSON: {\"data\": [[original, tradução], ...], "
 "\"comments\": \"...\" (opcional)}"
+
+#: ai_association_flow.soutputformatinfoindexed
+msgctxt "ai_association_flow.soutputformatinfoindexed"
+msgid "JSON with numeric word positions, for example {\"data\":[[[1],[2,3]]]}."
+msgstr "JSON com as posições numéricas das palavras, por exemplo {\"data\":[[[1],[2,3]]]}."
 
 #: ai_translation_flow.sconfigadditionalinstructionsdescription
 msgid ""
@@ -183,12 +198,12 @@ msgid ""
 "Specify the target language for translation (e.g., \"Brazilian Portuguese\","
 " \"Spanish\")"
 msgstr ""
-"Especifique o idioma alvo da tradução (ex.: \"português brasileiro\", "
-"\"espanhol\")"
+"Informe o idioma de destino, por exemplo, \"português brasileiro\" ou "
+"\"espanhol\"."
 
 #: ai_translation_flow.sconfigtargetlanguagedisplayname
 msgid "Target Language"
-msgstr "Idioma alvo"
+msgstr "Idioma de destino"
 
 #: ai_translation_flow.sdescriptiontranslation
 msgid ""
@@ -201,13 +216,11 @@ msgid "Translation"
 msgstr "Tradução"
 
 #: ai_translation_flow.soutputformatinfotranslation
-#, fuzzy
-#| msgid ""
-#| "This flow expects plain text output without quotes or explanations"
+msgctxt "ai_translation_flow.soutputformatinfotranslation"
 msgid ""
 "This flow expects plain text output, or a JSON object with translation and "
 "data when translated-text associations are enabled."
-msgstr "Este fluxo espera saída em texto simples, sem aspas ou explicações"
+msgstr "Texto simples ou, ao associar o texto traduzido, um objeto JSON com os campos \"translation\" e \"data\"."
 
 #: association_memory_service.sassociationmemorydeltamissingpairfmt
 #, object-pascal-format
@@ -9481,6 +9494,156 @@ msgctxt "formllmoptions.rsadvanced"
 msgid "Advanced"
 msgstr "Avançado"
 
+#: formllmoptions.rsprojectdefaults
+msgctxt "formllmoptions.rsprojectdefaults"
+msgid "Using machine defaults"
+msgstr "Usando os padrões deste computador"
+
+#: formllmoptions.rsprojectcustomized
+msgctxt "formllmoptions.rsprojectcustomized"
+msgid "Custom settings for this project"
+msgstr "Configurações personalizadas neste projeto"
+
+#: formllmoptions.rsprojectcustomize
+msgctxt "formllmoptions.rsprojectcustomize"
+msgid "Customize for this project…"
+msgstr "Personalizar para este projeto…"
+
+#: formllmoptions.rsprojecthideconnection
+msgctxt "formllmoptions.rsprojecthideconnection"
+msgid "Hide connection settings"
+msgstr "Ocultar ajustes de conexão"
+
+#: formllmoptions.rsprojectconnectiongroup
+msgctxt "formllmoptions.rsprojectconnectiongroup"
+msgid "Project connection"
+msgstr "Conexão do projeto"
+
+#: formllmoptions.rsprojectkeyplaceholder
+msgctxt "formllmoptions.rsprojectkeyplaceholder"
+msgid "Enter a key to replace the machine default for this project"
+msgstr "Preencha para usar uma chave própria neste projeto"
+
+#: formllmoptions.rsinheritconnection
+msgctxt "formllmoptions.rsinheritconnection"
+msgid "Use the default provider and model"
+msgstr "Usar o provedor e o modelo padrão"
+
+#: formllmoptions.rsinheritcredential
+msgctxt "formllmoptions.rsinheritcredential"
+msgid "Use the default API key"
+msgstr "Usar a chave de API padrão"
+
+#: formllmoptions.rscompactretrydelay
+msgctxt "formllmoptions.rscompactretrydelay"
+msgid "Retry delay (ms)"
+msgstr "Retentar após (ms)"
+
+#: formllmoptions.rscompactautosave
+msgctxt "formllmoptions.rscompactautosave"
+msgid "Autosave every N jobs"
+msgstr "Salvar a cada N itens"
+
+#: formllmoptions.rscustominterval
+msgctxt "formllmoptions.rscustominterval"
+msgid "Retry delay"
+msgstr "Intervalo entre tentativas"
+
+#: formllmoptions.rscustomautosave
+msgctxt "formllmoptions.rscustomautosave"
+msgid "Autosave"
+msgstr "Salvamento automático"
+
+#: formllmoptions.rsprojectpendingsave
+msgctxt "formllmoptions.rsprojectpendingsave"
+msgid "Project changes are stored when you save the project."
+msgstr "As alterações são gravadas ao salvar o projeto."
+
+#: formllmoptions.rsscopedflowconnection
+msgctxt "formllmoptions.rsscopedflowconnection"
+msgid "Custom connection for this flow"
+msgstr "Conexão específica deste fluxo"
+
+#: formllmoptions.rsplanaccounthint
+msgctxt "formllmoptions.rsplanaccounthint"
+msgid "Switching accounts immediately affects all projects."
+msgstr "Trocar de conta afeta todos os projetos imediatamente."
+
+#: formllmoptions.rscredentialready
+msgctxt "formllmoptions.rscredentialready"
+msgid "Configured"
+msgstr "Configurada"
+
+#: formllmoptions.rscredentialunavailable
+msgctxt "formllmoptions.rscredentialunavailable"
+msgid "Unavailable"
+msgstr "Indisponível"
+
+#: formllmoptions.rsaccountnotconnected
+msgctxt "formllmoptions.rsaccountnotconnected"
+msgid "Not signed in"
+msgstr "Nenhuma conta conectada"
+
+#: formllmoptions.rsshowinstructions
+msgctxt "formllmoptions.rsshowinstructions"
+msgid "Additional instructions…"
+msgstr "Instruções adicionais…"
+
+#: formllmoptions.rshideinstructions
+msgctxt "formllmoptions.rshideinstructions"
+msgid "Hide instructions"
+msgstr "Ocultar instruções"
+
+#: formllmoptions.rscustominstructionsactive
+msgctxt "formllmoptions.rscustominstructionsactive"
+msgid "Custom instructions in use"
+msgstr "Instruções personalizadas ativas"
+
+#: formllmoptions.rsoverwritewarning
+msgctxt "formllmoptions.rsoverwritewarning"
+msgid "Existing translations may be overwritten."
+msgstr "As traduções existentes podem ser substituídas."
+
+#: formllmoptions.rsshowadvanced
+msgctxt "formllmoptions.rsshowadvanced"
+msgid "Advanced settings"
+msgstr "Configurações avançadas"
+
+#: formllmoptions.rshideadvanced
+msgctxt "formllmoptions.rshideadvanced"
+msgid "Hide advanced settings"
+msgstr "Ocultar configurações avançadas"
+
+#: formllmoptions.rsprocessing
+msgctxt "formllmoptions.rsprocessing"
+msgid "Processing"
+msgstr "Processamento"
+
+#: formllmoptions.rscustomproviders
+msgctxt "formllmoptions.rscustomproviders"
+msgid "Custom providers"
+msgstr "Provedores personalizados"
+
+#: formllmoptions.rsglobalkeyconfigured
+msgctxt "formllmoptions.rsglobalkeyconfigured"
+msgid "API key configured"
+msgstr "Chave da API configurada"
+
+#: formllmoptions.rschangekey
+msgctxt "formllmoptions.rschangekey"
+msgid "Change…"
+msgstr "Alterar…"
+
+#: formllmoptions.rsapibilling
+msgctxt "formllmoptions.rsapibilling"
+msgid "The provider may charge for API usage separately from your subscription."
+msgstr "O provedor pode cobrar pelo uso da API à parte da sua assinatura."
+
+#: formllmoptions.rsplanbilling
+msgctxt "formllmoptions.rsplanbilling"
+msgid "Requests use your ChatGPT plan or credits. No API key is needed."
+msgstr "Use seu plano ou créditos do ChatGPT sem precisar de uma chave de API."
+
 #: formllmoptions.rsautosave
 msgctxt "formllmoptions.rsautosave"
 msgid "Autosave every N completed jobs (0 = off)"
@@ -9517,7 +9680,7 @@ msgstr "Atualizar padrões deste computador"
 #: formllmoptions.rscopyprojecttoglobal
 msgctxt "formllmoptions.rscopyprojecttoglobal"
 msgid "Copy current settings to machine defaults..."
-msgstr "Copiar configurações atuais para os padrões deste computador..."
+msgstr "Copiar para os padrões deste computador…"
 
 #: formllmoptions.rsglobaldescription
 msgctxt "formllmoptions.rsglobaldescription"
@@ -10130,6 +10293,27 @@ msgstr "Avaliação avançada…"
 msgctxt "formllmoptions.rsrecommendations"
 msgid "Recommendations…"
 msgstr "Recomendações…"
+
+#: formllmoptions.rsglobalsuggestedbalanced
+#, object-pascal-format
+msgctxt "formllmoptions.rsglobalsuggestedbalanced"
+msgid "Balanced choice for new associations: %s"
+msgstr "Opção equilibrada para novas associações: %s"
+
+#: formllmoptions.rsglobalrecommendednew
+msgctxt "formllmoptions.rsglobalrecommendednew"
+msgid "Recommended for new associations"
+msgstr "Recomendado para novas associações"
+
+#: formllmoptions.rsglobalrecommendedcomplete
+msgctxt "formllmoptions.rsglobalrecommendedcomplete"
+msgid "Recommended for completing associations"
+msgstr "Recomendado para completar associações faltantes"
+
+#: formllmoptions.rsglobalrecommendedboth
+msgctxt "formllmoptions.rsglobalrecommendedboth"
+msgid "Recommended for new and incomplete associations"
+msgstr "Recomendado para criar associações e completar as faltantes"
 
 #: ai_association_benchmark.sbenchmarkdirect
 msgid "Direct correspondence"

@@ -31,6 +31,9 @@ type
     procedure SeedGlobalSettings;
     procedure SelectProvider(Combo: TComboBox; const Provider: string);
     function FindFlowControl(Parent: TWinControl; const Name: string): TControl;
+    procedure ShowOffline;
+    procedure ActivatePage(Tab: TTabSheet);
+    procedure CheckCompactPage(Tab: TTabSheet);
     procedure CaptureIfRequested(const Name: string);
     function CountSecretEdits(Parent: TWinControl; const Secret: string): Integer;
   protected
@@ -45,6 +48,7 @@ type
     procedure ChatGPTRankedModelStaysInTheSelectedScope;
     {$IFDEF MSWINDOWS}
     procedure ChatGPTRestoresAndSwitchesProtectedAccounts;
+    procedure ChatGPTAccountFitsBesideButtonsOnFirstOpen;
     procedure ChatGPTProjectOpensWithoutAnAccountInAnotherProfile;
     {$ENDIF}
     procedure FlowTestResolvesUnsavedOverridesAndInheritedFields;
@@ -52,11 +56,14 @@ type
     procedure MissingCustomProviderCanBeReselected;
     procedure EveryChangeOfEndpointClearsThePreviousCredential;
     procedure NoProjectShowsOnlyEditableMachineDefaults;
+    procedure SavedGlobalKeyRequiresExplicitEditing;
+    procedure GlobalAdvancedSettingsKeepDraftValues;
     procedure MissingOverridesStillAllowsManualSelection;
     procedure BenchmarkUsesUnsavedMachineDefaults;
     procedure BenchmarkFollowsActiveTabAndScopedCredentials;
     procedure BenchmarkRejectsReusingScopedKeyForAnotherProvider;
     procedure RecommendationsFollowProviderAndActiveScope;
+    procedure FirstRecommendationPreservesUserChoices;
     procedure RecommendationsRecheckCatalogAndCredentials;
     procedure RankingUsesCatalogWithoutAnInitialModelAndAddsManualIds;
     procedure RankingReusesTheValidatedConnectionUntilOptionsClose;
@@ -68,6 +75,8 @@ type
     procedure RestoreAssociationConfirmationsRequiresOK;
     procedure OKSavesGlobalDraftWithoutAnOpenProject;
     procedure OpeningAndCancellingDoesNotChangeProjectMetadata;
+    procedure ProjectCustomizationOnlyOverridesEditedSettings;
+    procedure CollapsedFlowsShowOverridesAndOverwriteWarning;
     procedure OneProjectOverrideDoesNotCopyInheritedValues;
     procedure AssociationWordIndicesRoundTripAndReset;
     procedure UntouchedInstructionsStayEmptyOnPreviewAndSave;
@@ -86,10 +95,16 @@ uses
   ai_translation_flow, ai_flows, ai_flow_config, llmclient, verse_render_buffer,
   ai_providers, form_ai_provider, DateUtils, ai_chatgpt_session, ai_chatgpt_login,
   ai_chatgpt_accounts, FormAssociationRanking, FormAssociationRecommendations, ONTTokenizer,
-  ai_model_overrides;
+  ai_model_overrides, ai_recommendation_sources, ai_evaluation_runs, ai_evaluation_catalog,
+  ai_association_ranking, ui_style;
 
 type
-  TRankingOptionsAccess = class(TFrmLLMOptions);
+  TRankingOptionsAccess = class(TFrmLLMOptions)
+  protected
+    function ReadGlobalRecommendationData(const Provider: string): TRecommendationData; override;
+  public
+    CatalogFile: string;
+  end;
   TCountingCredentialStore = class(TMemoryAICredentialStore)
     Reads: Integer;
     function TryRead(const Reference: string; out Secret: string): Boolean; override;
@@ -98,6 +113,12 @@ type
 const
   SyntheticGlobalKey = 'synthetic-ui-global-key';
   SyntheticScopedKey = 'synthetic-ui-scoped-key';
+
+function TRankingOptionsAccess.ReadGlobalRecommendationData(
+  const Provider: string): TRecommendationData;
+begin
+  Result := TRecommendationData.Create(Provider, '', CatalogFile, '');
+end;
 
 function TCountingCredentialStore.TryRead(const Reference: string; out Secret: string): Boolean;
 begin
@@ -137,8 +158,9 @@ begin
   AssertTrue('The real LLM options form resource must be available',
     FileExists(ResourceFile));
   RegisterClasses([TLabel, TLabeledEdit, TComboBox, TGroupBox, TCheckBox,
-    TScrollBox, TPageControl, TTabSheet, TButton, TFrmLLMOptions]);
-  FForm := TFrmLLMOptions.CreateNew(nil);
+    TScrollBox, TPageControl, TTabSheet, TButton, TPanel, TFrmLLMOptions]);
+  FForm := TRankingOptionsAccess.CreateNew(nil);
+  TRankingOptionsAccess(FForm).CatalogFile := TempPath('recommendations.json');
   TextStream := TFileStream.Create(ResourceFile, fmOpenRead or fmShareDenyNone);
   BinaryStream := TMemoryStream.Create;
   try
@@ -156,6 +178,7 @@ begin
   end;
   // CreateNew has completed AfterConstruction before the resource is loaded.
   FForm.FormCreate(FForm);
+  ApplyDialogStyle(FForm);
   FForm.SetProject(nil, FSettingsFile, FStore);
 end;
 
@@ -208,18 +231,54 @@ begin
   end;
 end;
 
-procedure TLLMOptionsFormTests.CaptureIfRequested(const Name: string);
-var Bitmap: TBitmap; Picture: TPortableNetworkGraphic; PreviousShow: TNotifyEvent;
+procedure TLLMOptionsFormTests.ShowOffline;
+var PreviousShow: TNotifyEvent;
 begin
-  if GetEnvironmentVariable('IBIBLIA_LLM_UI_CAPTURE') = '' then Exit;
-  // Capturing a fixture must not start automatic model discovery.
+  // Showing a fixture must not start automatic model discovery.
   PreviousShow := FForm.OnShow;
   FForm.OnShow := nil;
   try
     FForm.Show;
+    FForm.Repaint;
+    Application.ProcessMessages;
   finally
     FForm.OnShow := PreviousShow;
   end;
+end;
+
+procedure TLLMOptionsFormTests.ActivatePage(Tab: TTabSheet);
+begin
+  FForm.pcFlows.ActivePage := Tab;
+  FForm.pcFlows.OnChange(FForm.pcFlows);
+end;
+
+procedure TLLMOptionsFormTests.CheckCompactPage(Tab: TTabSheet);
+var Box: TScrollBox; Child: TControl; I: Integer;
+begin
+  Application.ProcessMessages;
+  AssertTrue(Tab.Caption + ' must be shown', FForm.Visible and (FForm.pcFlows.ActivePage = Tab));
+  Box := Tab.Controls[0] as TScrollBox;
+  AssertFalse(Tab.Caption + ' should fit without scrolling', Box.VertScrollBar.IsScrollBarVisible);
+  for I := 0 to Box.ControlCount - 1 do
+  begin
+    Child := Box.Controls[I];
+    if Child.Visible and (Child is TWinControl) then
+      AssertTrue(Tab.Caption + ': ' + Child.Name + ' is clipped',
+        (Child.Left >= 0) and (Child.Top >= 0) and
+        (Child.BoundsRect.Right <= Box.ClientWidth) and
+        (Child.BoundsRect.Bottom <= Box.ClientHeight));
+  end;
+  AssertFalse(FForm.lblConnection.Visible or FForm.lblCatalog.Visible);
+  AssertTrue(FForm.btnTest.Visible or FForm.btnPlanTest.Visible);
+  AssertTrue(FForm.btnOK.BoundsRect.Right < FForm.btnCancel.Left);
+end;
+
+procedure TLLMOptionsFormTests.CaptureIfRequested(const Name: string);
+var Bitmap: TBitmap; Picture: TPortableNetworkGraphic; WasVisible: Boolean;
+begin
+  if GetEnvironmentVariable('IBIBLIA_LLM_UI_CAPTURE') = '' then Exit;
+  WasVisible := FForm.Visible;
+  if not WasVisible then ShowOffline;
   FForm.Repaint;
   Application.ProcessMessages;
   Bitmap := FForm.GetFormImage;
@@ -231,7 +290,7 @@ begin
   finally
     Picture.Free;
     Bitmap.Free;
-    FForm.Hide;
+    if not WasVisible then FForm.Hide;
   end;
 end;
 
@@ -431,6 +490,101 @@ begin
   end;
 end;
 
+procedure TLLMOptionsFormTests.ChatGPTAccountFitsBesideButtonsOnFirstOpen;
+var Settings: TAIGlobalSettings; CompactHeight, CompactWidth: Integer; ButtonBounds: TRect;
+  procedure CheckAccountRow(const Stage: string);
+  var Gap: Integer;
+  begin
+    Application.ProcessMessages;
+    Gap := UIScale(FForm, 8);
+    AssertTrue(FForm.cbPlanAccount.Visible and FForm.btnPlanOther.Visible and
+      FForm.btnPlanLogin.Visible);
+    AssertTrue(Format('%s: account right %d, add button left %d', [Stage,
+      FForm.cbPlanAccount.BoundsRect.Right, FForm.btnPlanOther.Left]),
+      FForm.cbPlanAccount.BoundsRect.Right + Gap <= FForm.btnPlanOther.Left);
+    AssertTrue(Stage + ': account buttons overlap',
+      FForm.btnPlanOther.BoundsRect.Right + Gap <= FForm.btnPlanLogin.Left);
+    AssertTrue(Stage + ': sign out button is clipped',
+      FForm.btnPlanLogin.BoundsRect.Right <= FForm.sbGlobal.ClientWidth);
+  end;
+  procedure CheckPlanFooter(Tab: TTabSheet; const CaptureName: string);
+  var Row: array[0..3] of TControl; I, J: Integer;
+  begin
+    ActivatePage(Tab);
+    CheckCompactPage(Tab);
+    Row[0] := FForm.cbPlanAccount;
+    Row[1] := FForm.btnPlanOther;
+    Row[2] := FForm.btnPlanLogin;
+    Row[3] := FForm.btnPlanUsage;
+    for I := Low(Row) to High(Row) do
+    begin
+      AssertTrue(Row[I].Name, Row[I].Visible and (Row[I].Parent = FForm));
+      AssertTrue(Row[I].Name + ' must fit above OK',
+        (Row[I].Top >= FForm.pcFlows.BoundsRect.Bottom) and
+        (Row[I].BoundsRect.Bottom <= FForm.btnOK.Top) and
+        (Row[I].Left >= 0) and (Row[I].BoundsRect.Right <= FForm.ClientWidth));
+      for J := Low(Row) to I - 1 do
+        AssertTrue(Row[I].Name + ' overlaps ' + Row[J].Name,
+          (Row[I].BoundsRect.Right < Row[J].Left) or (Row[J].BoundsRect.Right < Row[I].Left));
+    end;
+    AssertFalse(FForm.btnPortal.Visible);
+    AssertTrue(FForm.btnPlanTest.Visible and FForm.btnPlanTest.Enabled);
+    CaptureIfRequested(CaptureName);
+  end;
+begin
+  SeedPlanAccounts(FTempDir);
+  SetChatGPTTestDirectory(FTempDir);
+  try
+    Settings := TAIGlobalSettings.Create(FSettingsFile, FStore);
+    try
+      Settings.SetValue(aisProvider, ChatGPTProviderId);
+      Settings.Save;
+    finally
+      Settings.Free;
+    end;
+    CreateOptionsForm;
+    // Show with the normal OnShow handler. This provider uses the fixture's local model list.
+    AssertTrue(FForm.cbPlanAccount.Visible);
+    FForm.Show;
+    try
+      CompactHeight := FForm.ClientHeight;
+      CompactWidth := FForm.ClientWidth;
+      CaptureIfRequested('plan-first-open');
+      CheckAccountRow('first open');
+      FForm.btnAdvanced.Click;
+      CheckAccountRow('expanded');
+      FForm.ClientHeight := CompactHeight;
+      CheckAccountRow('with scrollbar');
+      FForm.ClientWidth := CompactWidth + UIScale(FForm, 120);
+      CheckAccountRow('wider');
+      FForm.btnAdvanced.Click;
+      FForm.ClientWidth := CompactWidth;
+      CheckAccountRow('collapsed');
+      // Simulate a late change to the space available for the account selector.
+      ButtonBounds := FForm.btnPlanOther.BoundsRect;
+      FForm.btnPlanOther.Left := ButtonBounds.Left - UIScale(FForm, 17);
+      CheckAccountRow('button moved after layout');
+      FForm.btnPlanOther.BoundsRect := ButtonBounds;
+    finally
+      FForm.Hide;
+    end;
+    CreateTemporaryProject;
+    FForm.SetProject(FProject, FSettingsFile, FStore);
+    ShowOffline;
+    try
+      CheckPlanFooter(FForm.tsProject, 'project-plan');
+      CheckPlanFooter(FForm.tsAssociation, 'association-plan');
+      ActivatePage(FForm.tsGlobal);
+      CheckAccountRow('back to machine defaults');
+      CheckPlanFooter(FForm.tsTranslation, 'translation-plan');
+    finally
+      FForm.Hide;
+    end;
+  finally
+    SetChatGPTTestDirectory('');
+  end;
+end;
+
 procedure TLLMOptionsFormTests.ChatGPTProjectOpensWithoutAnAccountInAnotherProfile;
 var D: TAIProviderDefinition; DB: TFileStream; Raw: RawByteString;
 begin
@@ -494,10 +648,17 @@ begin
     AssertTrue(TryBuiltinAIProvider(ChatGPTProviderId,D));
     SelectProvider(FForm.cbGlobalProvider,D.DisplayName);
     AssertFalse(FForm.leGlobalKey.Visible);
+    AssertFalse(FForm.lblGlobalKeyStatus.Visible);
+    AssertFalse(FForm.btnChangeKey.Visible);
+    AssertFalse(FForm.btnPortal.Visible);
+    AssertFalse(FForm.lblBilling.Visible);
+    AssertTrue(FForm.lblPlanGlobal.Visible);
+    AssertFalse(FForm.btnTest.Visible);
+    AssertFalse(FForm.btnPlanTest.Visible);
     AssertFalse(FForm.btnEvaluate.Visible);
     AssertTrue(FForm.btnHistory.Visible and FForm.btnHistory.Enabled);
     AssertTrue(FForm.btnGlobalRecommendations.Visible and FForm.btnGlobalRecommendations.Enabled);
-    AssertTrue(FForm.btnHistory.Left + FForm.btnHistory.Width < FForm.btnPlanUsage.Left);
+    AssertTrue(FForm.btnHistory.Parent = FForm.pnlGlobalAdvanced);
     AssertFalse(FForm.btnPlanTest.Enabled);
     AssertTrue(FForm.btnPlanLogin.Visible);
     AssertEquals(0,FForm.cbGlobalModel.Items.Count);
@@ -510,6 +671,7 @@ begin
     except on E: EAICredentialError do AssertTrue(E.Message <> '') end;
     SetUpPlanCatalog;
     SelectProvider(FForm.cbGlobalProvider,D.DisplayName);
+    AssertTrue(FForm.btnPlanTest.Visible);
     AssertTrue(FForm.btnPlanTest.Enabled);
     AssertEquals(2,FForm.cbGlobalModel.Items.Count);
     AssertTrue(Pos('First model',FForm.cbGlobalModel.Items[0]) > 0);
@@ -517,10 +679,15 @@ begin
     FForm.cbGlobalModel.OnChange(FForm.cbGlobalModel);
     C := FForm.DraftConnection;
     AssertEquals('subscription-first',C.Model);
+    AssertTrue('Temporary ChatGPT sessions must identify the active account',
+      FForm.lblPlanAccount.Visible and (FForm.lblPlanAccount.Caption = ChatGPTAccount));
     AssertEquals(ChatGPTProviderId,C.Provider);
     AssertEquals('',C.ApiKey);
     AssertTrue(C.UseResponses);
     CaptureIfRequested('plan-connected');
+    FForm.btnAdvanced.Click;
+    AssertTrue(FForm.pnlGlobalAdvanced.Visible);
+    CaptureIfRequested('plan-advanced');
     FForm.btnOKClick(nil);
     Saved := TAIGlobalSettings.Create(FSettingsFile,FStore);
     try
@@ -537,7 +704,11 @@ begin
     AssertEquals('',ChatGPTAccount);
     AssertEquals(0,FForm.cbGlobalModel.Items.Count);
     SelectProvider(FForm.cbGlobalProvider,'OpenAI');
-    AssertTrue(FForm.leGlobalKey.Visible);
+    AssertFalse(FForm.leGlobalKey.Visible);
+    AssertTrue(FForm.lblGlobalKeyStatus.Visible);
+    AssertTrue(FForm.btnChangeKey.Visible);
+    AssertTrue(FForm.btnTest.Visible);
+    AssertFalse(FForm.btnPlanTest.Visible);
     AssertEquals('gpt-4o-mini',FForm.cbGlobalModel.Text);
     AssertEquals(SyntheticGlobalKey,FForm.leGlobalKey.Text);
   finally
@@ -566,9 +737,8 @@ begin
     SelectProvider(FForm.cbGlobalProvider,D.DisplayName);
     AssertTrue(FForm.btnEvaluate.Visible);
     AssertTrue(FForm.btnEvaluate.Enabled);
-    AssertTrue(FForm.btnPlanTest.Left + FForm.btnPlanTest.Width < FForm.btnEvaluate.Left);
-    AssertTrue(FForm.lblCatalog.Left + FForm.lblCatalog.Width < FForm.btnPlanUsage.Left);
-    AssertTrue(FForm.btnPlanUsage.Top + FForm.btnPlanUsage.Height < FForm.btnOK.Top);
+    AssertTrue(FForm.btnEvaluate.Parent = FForm.pnlGlobalAdvanced);
+    AssertTrue(FForm.btnPlanTest.Left + FForm.btnPlanTest.Width < FForm.btnOK.Left);
     FForm.cbGlobalModel.Text := 'manual-api-id';
     Reads := Store.Reads;
     C := Options.RankingConnection(Models);
@@ -595,9 +765,8 @@ begin
     SelectProvider(FForm.cbGlobalProvider,'OpenAI');
     AssertEquals(SyntheticGlobalKey,FForm.DraftConnection.ApiKey);
     AssertEquals('gpt-4o-mini',FForm.DraftConnection.Model);
-    AssertTrue(FForm.lblCatalog.Left + FForm.lblCatalog.Width < FForm.btnHistory.Left);
-    AssertEquals(FForm.lblConnection.Left + FForm.lblConnection.Width,
-      FForm.btnHistory.Left + FForm.btnHistory.Width);
+    AssertFalse(FForm.lblConnection.Visible);
+    AssertFalse(FForm.lblCatalog.Visible);
   finally
     ClearChatGPTSession;
     Models.Free;
@@ -836,7 +1005,8 @@ begin
   AssertEquals('different-unlisted-id', C.Model);
   AssertEquals(Ord(asoProject), Ord(C.ProviderSource));
   AssertEquals(Ord(asoFlow), Ord(C.ModelSource));
-  AssertTrue(Pos('Local QA', FForm.lblConnection.Caption) > 0);
+  AssertTrue(Pos('Local QA', (FindFlowControl(FForm.tsTranslation,
+    'FlowConnectionSummary') as TLabel).Caption) > 0);
   FForm.btnOKClick(FForm.btnOK);
   AssertEquals(AI_INHERIT_PROJECT_PROVIDER, FProject.GetInfo('ai.flow.translation.provider'));
 end;
@@ -859,12 +1029,28 @@ begin
 end;
 
 procedure TLLMOptionsFormTests.NoProjectShowsOnlyEditableMachineDefaults;
+  procedure CheckFits(Control: TControl);
+  begin
+    AssertTrue(Control.Name + ' must be on the global page', Control.Parent = FForm.sbGlobal);
+    AssertTrue(Control.Name + ' must fit without horizontal scrolling',
+      (Control.Left >= 0) and (Control.Left + Control.Width <= FForm.sbGlobal.ClientWidth));
+  end;
 begin
+  AssertFalse(FForm.pcFlows.ShowTabs);
   AssertTrue(FForm.tsGlobal.TabVisible);
   AssertFalse(FForm.tsProject.TabVisible);
   AssertFalse(FForm.tsAssociation.TabVisible);
   AssertFalse(FForm.tsTranslation.TabVisible);
   AssertTrue(FForm.pcFlows.ActivePage = FForm.tsGlobal);
+  AssertTrue(FForm.btnAdvanced.Visible);
+  AssertFalse(FForm.pnlGlobalAdvanced.Visible);
+  AssertTrue(FForm.btnTest.Visible);
+  AssertTrue(FForm.btnPortal.Visible);
+  AssertTrue(FForm.lblBilling.Visible);
+  AssertFalse(FForm.lblPlanGlobal.Visible);
+  AssertTrue(FForm.leGlobalKey.Visible);
+  AssertFalse(FForm.lblGlobalKeyStatus.Visible);
+  AssertFalse(FForm.btnChangeKey.Visible);
   AssertTrue(FForm.cbGlobalModel.Enabled);
   AssertTrue(FForm.leGlobalKey.Enabled);
   AssertEquals('*', string(FForm.leGlobalKey.PasswordChar));
@@ -874,7 +1060,90 @@ begin
   AssertEquals('10', FForm.leGlobalAutoSave.Text);
   FForm.cbGlobalModel.Text := 'gpt-4o-mini';
   FForm.leGlobalKey.Text := SyntheticGlobalKey;
-  CaptureIfRequested('global');
+  ShowOffline;
+  try
+    CaptureIfRequested('global');
+    AssertTrue('The global page must fit inside the compact dialog',
+      FForm.pcFlows.Left + FForm.pcFlows.Width <= FForm.ClientWidth);
+    CheckFits(FForm.cbGlobalProvider);
+    CheckFits(FForm.btnGlobalRecommendations);
+    CheckFits(FForm.btnPortal);
+  finally
+    FForm.Hide;
+  end;
+  AssertFalse(FileExists(FSettingsFile));
+end;
+
+procedure TLLMOptionsFormTests.SavedGlobalKeyRequiresExplicitEditing;
+var Saved: string;
+begin
+  SeedGlobalSettings;
+  Saved := ReadFileText(FSettingsFile);
+  FForm.SetProject(nil, FSettingsFile, FStore);
+  AssertFalse(FForm.leGlobalKey.Visible);
+  AssertFalse(FForm.leGlobalKey.EditLabel.Visible);
+  AssertTrue(FForm.lblGlobalKeyStatus.Visible);
+  AssertTrue(FForm.lblGlobalKeyStatus.Caption <> '');
+  AssertEquals(0, Pos(SyntheticGlobalKey, FForm.lblGlobalKeyStatus.Caption));
+  AssertTrue(FForm.btnChangeKey.Visible and FForm.btnChangeKey.Enabled);
+  AssertTrue(FForm.btnTest.Enabled);
+  AssertEquals(SyntheticGlobalKey, FForm.DraftConnection.ApiKey);
+  FForm.btnChangeKey.Click;
+  AssertTrue(FForm.leGlobalKey.Visible and FForm.leGlobalKey.Enabled);
+  AssertTrue(FForm.leGlobalKey.EditLabel.Visible);
+  AssertEquals('*', string(FForm.leGlobalKey.PasswordChar));
+  AssertFalse(FForm.lblGlobalKeyStatus.Visible);
+  AssertFalse(FForm.btnChangeKey.Visible);
+  FForm.leGlobalKey.Text := SyntheticScopedKey;
+  AssertTrue(FForm.leGlobalKey.Visible);
+  AssertEquals(SyntheticScopedKey, FForm.DraftConnection.ApiKey);
+  SelectProvider(FForm.cbGlobalProvider, 'DeepSeek');
+  AssertTrue(FForm.leGlobalKey.Visible);
+  AssertEquals('', FForm.leGlobalKey.Text);
+  SelectProvider(FForm.cbGlobalProvider, 'OpenAI');
+  AssertEquals(SyntheticScopedKey, FForm.DraftConnection.ApiKey);
+  FForm.btnCancel.Click;
+  AssertEquals(Saved, ReadFileText(FSettingsFile));
+  CreateOptionsForm;
+  AssertFalse(FForm.leGlobalKey.Visible);
+  AssertEquals(SyntheticGlobalKey, FForm.DraftConnection.ApiKey);
+end;
+
+procedure TLLMOptionsFormTests.GlobalAdvancedSettingsKeepDraftValues;
+  procedure CheckAdvanced(Control: TControl);
+  var Parent: TWinControl;
+  begin
+    Parent := Control.Parent;
+    while Assigned(Parent) and (Parent <> FForm.pnlGlobalAdvanced) do
+      Parent := Parent.Parent;
+    AssertTrue(Control.Name + ' must be inside the advanced panel', Assigned(Parent));
+  end;
+begin
+  CheckAdvanced(FForm.leGlobalMaxParallel);
+  CheckAdvanced(FForm.leGlobalMaxRetries);
+  CheckAdvanced(FForm.leGlobalRetryDelay);
+  CheckAdvanced(FForm.leGlobalAutoSave);
+  CheckAdvanced(FForm.btnNewProvider);
+  CheckAdvanced(FForm.btnEditProvider);
+  CheckAdvanced(FForm.btnRemoveProvider);
+  CheckAdvanced(FForm.btnRestoreConfirmations);
+  CheckAdvanced(FForm.btnModels);
+  CheckAdvanced(FForm.btnHistory);
+  CheckAdvanced(FForm.btnEvaluate);
+  FForm.btnAdvanced.Click;
+  AssertTrue(FForm.pnlGlobalAdvanced.Visible);
+  FForm.leGlobalMaxParallel.Text := '9';
+  FForm.leGlobalMaxRetries.Text := '6';
+  FForm.leGlobalRetryDelay.Text := '1550';
+  FForm.leGlobalAutoSave.Text := '21';
+  FForm.btnAdvanced.Click;
+  AssertFalse(FForm.pnlGlobalAdvanced.Visible);
+  FForm.btnAdvanced.Click;
+  AssertTrue(FForm.pnlGlobalAdvanced.Visible);
+  AssertEquals('9', FForm.leGlobalMaxParallel.Text);
+  AssertEquals('6', FForm.leGlobalMaxRetries.Text);
+  AssertEquals('1550', FForm.leGlobalRetryDelay.Text);
+  AssertEquals('21', FForm.leGlobalAutoSave.Text);
   AssertFalse(FileExists(FSettingsFile));
 end;
 
@@ -899,16 +1168,16 @@ end;
 procedure TLLMOptionsFormTests.BenchmarkUsesUnsavedMachineDefaults;
 var Connection: TAIResolvedConnection;
 begin
+  FForm.btnAdvanced.Click;
+  AssertTrue(FForm.pnlGlobalAdvanced.Visible);
   AssertTrue(FForm.btnEvaluate.Visible);
   AssertFalse(FForm.btnEvaluate.Enabled);
   AssertTrue(FForm.btnHistory.Visible);
   AssertTrue(FForm.btnHistory.Enabled);
   AssertTrue(Assigned(FForm.btnHistory.OnClick));
   AssertTrue(Assigned(FForm.btnEvaluate.OnClick));
-  AssertTrue(FForm.btnTest.Left + FForm.btnTest.Width < FForm.btnModels.Left);
-  AssertTrue(FForm.btnModels.Left + FForm.btnModels.Width < FForm.btnPortal.Left);
-  AssertTrue(FForm.btnPortal.Left + FForm.btnPortal.Width < FForm.btnEvaluate.Left);
-  AssertTrue(FForm.btnEvaluate.Left + FForm.btnEvaluate.Width < FForm.btnOK.Left);
+  AssertTrue(FForm.btnTest.Left + FForm.btnTest.Width < FForm.btnOK.Left);
+  AssertTrue(FForm.leGlobalKey.Left + FForm.leGlobalKey.Width < FForm.btnPortal.Left);
   AssertTrue(FForm.btnOK.Left + FForm.btnOK.Width < FForm.btnCancel.Left);
   FForm.cbGlobalModel.Text := 'gpt-6-luna';
   FForm.leGlobalKey.Text := SyntheticGlobalKey;
@@ -926,36 +1195,43 @@ var
   Provider, Model: TComboBox;
   Key: TLabeledEdit;
   Connection: TAIResolvedConnection;
-  procedure Activate(Tab: TTabSheet);
-  begin
-    FForm.pcFlows.ActivePage := Tab;
-    FForm.pcFlows.OnChange(FForm.pcFlows);
-  end;
 begin
   CreateTemporaryProject;
   FForm.SetProject(FProject, FSettingsFile, FStore);
-  Activate(FForm.tsGlobal);
+  AssertTrue(FForm.pcFlows.ShowTabs);
+  ActivatePage(FForm.tsGlobal);
+  AssertTrue(FForm.btnHistory.Parent = FForm.pnlGlobalAdvanced);
+  AssertTrue(FForm.btnEvaluate.Parent = FForm.pnlGlobalAdvanced);
+  AssertTrue(FForm.btnModels.Parent = FForm.pnlGlobalAdvanced);
   SelectProvider(FForm.cbGlobalProvider, 'DeepSeek');
   FForm.leGlobalKey.Text := 'synthetic-global-deepseek';
   SelectProvider(FForm.cbGlobalProvider, 'OpenAI');
   FForm.cbGlobalModel.Text := 'gpt-6-luna';
   FForm.leGlobalKey.Text := SyntheticGlobalKey;
-  Activate(FForm.tsProject);
+  ActivatePage(FForm.tsProject);
+  AssertTrue(FForm.btnHistory.Parent = FForm.pnlProjectTools);
+  AssertTrue(FForm.btnEvaluate.Parent = FForm.pnlProjectTools);
+  AssertTrue(FForm.btnModels.Parent = FForm.pnlProjectTools);
+  AssertTrue(FForm.btnPortal.Parent = FForm.pnlProjectTools);
+  AssertFalse(FForm.lblConnection.Visible or FForm.lblCatalog.Visible);
   FForm.chkInheritModel.Checked := False;
   FForm.cbModel.Text := 'gpt-6.1-terra';
   FForm.chkInheritKey.Checked := False;
   FForm.leApiKey.Text := 'synthetic-common';
-  Activate(FForm.tsGlobal);
+  ActivatePage(FForm.tsGlobal);
   AssertEquals('gpt-6-luna', FForm.DraftConnection(True).Model);
   AssertEquals(SyntheticGlobalKey, FForm.DraftConnection(True).ApiKey);
-  Activate(FForm.tsProject);
+  ActivatePage(FForm.tsProject);
   AssertEquals('gpt-6.1-terra', FForm.DraftConnection(True).Model);
   AssertEquals('synthetic-common', FForm.DraftConnection(True).ApiKey);
-  Activate(FForm.tsTranslation);
+  ActivatePage(FForm.tsTranslation);
+  AssertTrue(FForm.btnModels.Parent = FindFlowControl(FForm.tsTranslation, 'FlowTools'));
   AssertFalse(FForm.btnEvaluate.Visible);
   AssertFalse(FForm.btnHistory.Visible);
   AssertFalse(FForm.btnEvaluate.Enabled);
-  Activate(FForm.tsAssociation);
+  ActivatePage(FForm.tsAssociation);
+  AssertTrue(FForm.btnHistory.Parent = FindFlowControl(FForm.tsAssociation, 'FlowTools'));
+  AssertTrue(FForm.btnEvaluate.Parent = FForm.btnHistory.Parent);
   AssertTrue(FForm.btnEvaluate.Visible);
   AssertTrue(FForm.btnEvaluate.Enabled);
   AssertEquals('gpt-6.1-terra', FForm.DraftConnection(True).Model);
@@ -973,10 +1249,10 @@ begin
   Key.Text := SyntheticScopedKey;
   Connection := FForm.DraftConnection(True);
   AssertEquals(SyntheticScopedKey, Connection.ApiKey);
-  Activate(FForm.tsProject);
+  ActivatePage(FForm.tsProject);
   AssertEquals('Common connection still ignores flow overrides',
     'synthetic-common', FForm.DraftConnection(True).ApiKey);
-  Activate(FForm.tsAssociation);
+  ActivatePage(FForm.tsAssociation);
   AssertEquals(SyntheticScopedKey, FForm.DraftConnection(True).ApiKey);
   UseOverride.Checked := False;
   AssertEquals('synthetic-common', FForm.DraftConnection(True).ApiKey);
@@ -992,6 +1268,10 @@ var
   begin
     AssertFalse(FForm.btnEvaluate.Enabled);
     AssertFalse(FForm.btnTest.Enabled);
+    AssertTrue('Connection errors must remain visible in compact mode',
+      FForm.lblGlobalStatus.Visible and (FForm.lblGlobalStatus.Caption <> ''));
+    AssertEquals(0, Pos(SyntheticScopedKey, FForm.lblGlobalStatus.Caption));
+    AssertEquals(0, Pos('synthetic-edited-key', FForm.lblGlobalStatus.Caption));
     try
       FForm.DraftConnection(True);
       Fail('An association key must remain bound to its provider');
@@ -1087,6 +1367,7 @@ begin
   FForm.SetProject(FProject, FSettingsFile, FStore);
   FForm.pcFlows.ActivePage := FForm.tsProject;
   FForm.pcFlows.OnChange(FForm.pcFlows);
+  FForm.btnCustomizeProject.Click;
   CheckPreview(FForm.btnProjectRecommendations, FForm.cbModel);
   AssertTrue(FForm.chkInheritModel.Checked);
   AssertFalse(Assigned(FindFlowControl(FForm.tsTranslation, 'FlowRecommendations')));
@@ -1096,12 +1377,67 @@ begin
   FlowButton := FindFlowControl(FForm.tsAssociation, 'FlowRecommendations') as TButton;
   FlowModel := FindFlowControl(FForm.tsAssociation, 'FlowModel') as TComboBox;
   AssertFalse(FlowButton.Visible);
+  (FindFlowControl(FForm.tsAssociation, 'BtnChangeFlowConnection') as TButton).Click;
+  AssertFalse('Opening model settings must not enable the override', UseOverride.Checked);
   UseOverride.Checked := True;
   CheckPreview(FlowButton, FlowModel);
   AssertFalse(FProject.Modificado);
   CaptureIfRequested('association');
   UseOverride.Checked := False;
   AssertFalse(FlowButton.Visible);
+end;
+
+procedure TLLMOptionsFormTests.FirstRecommendationPreservesUserChoices;
+var
+  Plan: TAIProviderDefinition;
+  Sample: TCatalogRun;
+  Runs: TCatalogRuns;
+  I: Integer;
+begin
+  AssertTrue(TryBuiltinAIProvider(ChatGPTProviderId, Plan));
+  SetUpPlanCatalog;
+  try
+    SelectProvider(FForm.cbGlobalProvider, Plan.DisplayName);
+    AssertEquals('No automatic choice without evidence', '', FForm.cbGlobalModel.Text);
+    AssertEquals('', FForm.lblGlobalRecommendation.Caption);
+    Sample := Default(TCatalogRun);
+    Sample.Provider := ChatGPTProviderId;
+    Sample.Model := 'gpt-4o-mini';
+    Sample.Effort := 'default';
+    Sample.BenchmarkVersion := CurrentBenchmarkVersion;
+    Sample.PromptVersion := CurrentPromptVersion;
+    Sample.State := esApproved;
+    Sample.Points := 95;
+    Sample.Calls := Length(BuildEvaluationPlan(False)[False]);
+    Sample.MedianMS := 500;
+    Sample.DurationMS := 500 * Sample.Calls;
+    SetLength(Runs, RequiredCatalogRuns);
+    for I := 0 to High(Runs) do
+    begin
+      Sample.EvaluatedUTC := EncodeDate(2026, 7, I + 1);
+      Runs[I] := Sample;
+    end;
+    AssertTrue(SaveCatalog(TRankingOptionsAccess(FForm).CatalogFile, Runs));
+    SelectProvider(FForm.cbGlobalProvider, Plan.DisplayName);
+    AssertEquals(1, FForm.cbGlobalModel.ItemIndex);
+    AssertEquals(Sample.Model, FForm.DraftConnection.Model);
+    AssertEquals(rsGlobalRecommendedNew, FForm.lblGlobalRecommendation.Caption);
+    AssertFalse(FileExists(FSettingsFile));
+    CaptureIfRequested('plan-recommended');
+    FForm.cbGlobalModel.Text := '';
+    FForm.cbGlobalModel.OnChange(FForm.cbGlobalModel);
+    SelectProvider(FForm.cbGlobalProvider, Plan.DisplayName);
+    AssertEquals('Clearing a suggestion is intentional', '', FForm.cbGlobalModel.Text);
+    AssertTrue(Pos(Sample.Model, FForm.lblGlobalRecommendation.Caption) > 0);
+    FForm.cbGlobalModel.ItemIndex := 0;
+    FForm.cbGlobalModel.OnChange(FForm.cbGlobalModel);
+    FForm.btnOKClick(nil);
+    CreateOptionsForm;
+    AssertEquals('subscription-first', FForm.DraftConnection.Model);
+    AssertTrue(Pos(Sample.Model, FForm.lblGlobalRecommendation.Caption) > 0);
+  finally
+    ClearChatGPTSession;
+  end;
 end;
 
 procedure TLLMOptionsFormTests.RecommendationsRecheckCatalogAndCredentials;
@@ -1470,9 +1806,16 @@ begin
   AssertEquals('4', FForm.leMaxParallel.Text);
   AssertTrue(FForm.chkInheritModel.Checked);
   AssertTrue(FForm.chkInheritKey.Checked);
-  AssertFalse(FForm.cbModel.Enabled);
+  AssertFalse(FForm.gbCommonSettings.Visible);
+  AssertFalse(FForm.pnlProjectAdvanced.Visible);
+  FForm.btnProjectAdvanced.Click;
+  AssertTrue(FForm.pnlProjectAdvanced.Visible);
   FForm.chkInheritParallel.Checked := False;
   FForm.leMaxParallel.Text := '9';
+  FForm.btnProjectAdvanced.Click;
+  AssertFalse(FForm.pnlProjectAdvanced.Visible);
+  FForm.btnProjectAdvanced.Click;
+  AssertEquals('9', FForm.leMaxParallel.Text);
   FForm.leGlobalMaxRetries.Text := '11';
   FForm.btnCancel.Click;
   AssertFalse('Cancelling a project draft remains read-only', FProject.Modificado);
@@ -1483,6 +1826,123 @@ begin
   end;
   AssertFalse(FProject.AIConfig.HasKey(AI_KEY_INHERIT_CONFIG));
   AssertEquals(BeforeGlobal, ReadFileText(FSettingsFile));
+end;
+
+procedure TLLMOptionsFormTests.ProjectCustomizationOnlyOverridesEditedSettings;
+const Model = 'gpt-6.1-terra';
+var InheritedSummary, Saved: string;
+begin
+  SeedGlobalSettings;
+  Saved := ReadFileText(FSettingsFile);
+  CreateTemporaryProject;
+  FForm.SetProject(FProject, FSettingsFile, FStore);
+  InheritedSummary := FForm.lblProjectDescription.Caption;
+  AssertTrue(Pos('gpt-4o-mini', FForm.lblProjectConnection.Caption) > 0);
+  AssertEquals(0, Pos(SyntheticGlobalKey, FForm.lblProjectConnection.Caption));
+  FForm.btnCustomizeProject.Click;
+  AssertTrue(FForm.gbCommonSettings.Visible);
+  AssertTrue(FForm.cbProjectProvider.Enabled and FForm.cbModel.Enabled and FForm.leApiKey.Enabled);
+  AssertTrue('Opening customization alone must preserve inheritance',
+    FForm.chkInheritModel.Checked and FForm.chkInheritKey.Checked);
+  AssertEquals('', FForm.leApiKey.Text);
+  FForm.cbModel.Text := Model;
+  FForm.cbModel.OnChange(FForm.cbModel);
+  AssertFalse(FForm.chkInheritModel.Checked);
+  AssertTrue(FForm.chkInheritKey.Checked);
+  AssertEquals(SyntheticGlobalKey, FForm.DraftConnection.ApiKey);
+  FForm.leApiKey.Text := SyntheticScopedKey;
+  AssertFalse(FForm.chkInheritKey.Checked);
+  AssertTrue(FForm.chkInheritParallel.Checked and FForm.chkInheritRetries.Checked);
+  FForm.btnCustomizeProject.Click;
+  AssertFalse(FForm.gbCommonSettings.Visible);
+  AssertTrue(FForm.lblProjectDescription.Caption <> InheritedSummary);
+  AssertTrue(Pos(Model, FForm.lblProjectConnection.Caption) > 0);
+  AssertEquals(0, Pos(SyntheticScopedKey, FForm.lblProjectConnection.Caption));
+  AssertEquals(SyntheticScopedKey, FForm.DraftConnection.ApiKey);
+  FForm.btnProjectAdvanced.Click;
+  FForm.chkInheritKey.Checked := True;
+  AssertEquals(SyntheticGlobalKey, FForm.DraftConnection.ApiKey);
+  AssertEquals(Model, FForm.DraftConnection.Model);
+  FForm.chkInheritModel.Checked := True;
+  AssertEquals('gpt-4o-mini', FForm.DraftConnection.Model);
+  FForm.btnCustomizeProject.Click;
+  SelectProvider(FForm.cbProjectProvider, 'DeepSeek');
+  AssertFalse(FForm.chkInheritModel.Checked);
+  AssertTrue(FForm.chkInheritKey.Checked);
+  FForm.btnCancel.Click;
+  AssertFalse(FProject.Modificado);
+  AssertEquals(Saved, ReadFileText(FSettingsFile));
+  FForm.SetProject(FProject, FSettingsFile, FStore);
+  AssertEquals('OpenAI', FForm.DraftConnection.Provider);
+  AssertEquals('gpt-4o-mini', FForm.DraftConnection.Model);
+  AssertEquals(SyntheticGlobalKey, FForm.DraftConnection.ApiKey);
+end;
+
+procedure TLLMOptionsFormTests.CollapsedFlowsShowOverridesAndOverwriteWarning;
+const Rule = 'Keep original capitalization.';
+var Tab: TTabSheet; Advanced, EditInstructions: TButton; Memo: TMemo;
+  Overwrite, OverrideBox: TCheckBox; Warning, Custom: TLabel; Model: TComboBox;
+  Examples: TAIFlowExampleArray;
+begin
+  SeedGlobalSettings;
+  CreateTemporaryProject;
+  SetLength(Examples, 1);
+  Examples[0].ReferenceId := '40,1,1';
+  Examples[0].SourceText := 'Source';
+  Examples[0].ExpectedResponse := 'Destination';
+  FProject.SetFlowExamples('translation', Examples);
+  FForm.SetProject(FProject, FSettingsFile, FStore);
+  Tab := FForm.tsTranslation;
+  ActivatePage(Tab);
+  Advanced := FindFlowControl(Tab, 'BtnFlowAdvanced') as TButton;
+  EditInstructions := FindFlowControl(Tab, 'BtnInstructions') as TButton;
+  Memo := InstructionsMemo(Tab);
+  Custom := FindFlowControl(Tab, 'CustomInstructionsActive') as TLabel;
+  Overwrite := FindFlowControl(Tab, 'ChkForceOverwrite') as TCheckBox;
+  Warning := FindFlowControl(Tab, 'OverwriteWarning') as TLabel;
+  OverrideBox := FindFlowControl(Tab, 'UseFlowConnection') as TCheckBox;
+  Model := FindFlowControl(Tab, 'FlowModel') as TComboBox;
+  AssertFalse('Initially collapsed', Memo.Visible or Custom.Visible or Warning.Visible or OverrideBox.Visible);
+  AssertTrue('Example count', Pos('1', (FindFlowControl(Tab, 'ExamplesSummary') as TLabel).Caption) > 0);
+  EditInstructions.Click;
+  AssertTrue('Instruction editor opens', Memo.Visible);
+  Memo.Text := Rule;
+  EditInstructions.Click;
+  AssertFalse('Instruction editor closes', Memo.Visible);
+  AssertTrue('Custom instructions indicator', Custom.Visible);
+  Advanced.Click;
+  AssertTrue('Advanced translation options', Overwrite.Visible);
+  AssertFalse('Disabled flow override remains hidden', OverrideBox.Checked or Model.Parent.Visible);
+  Overwrite.Checked := True;
+  OverrideBox.Checked := True;
+  AssertTrue('Enabled flow override becomes visible', Model.Parent.Visible);
+  Model.Text := 'translation-model';
+  Model.OnChange(Model);
+  Advanced.Click;
+  AssertFalse('Advanced editor closes', Overwrite.Visible or Model.Parent.Visible);
+  AssertTrue('Overwrite warning remains visible', Warning.Visible);
+  AssertTrue('Summary includes selected translation model', Pos('translation-model',
+    (FindFlowControl(Tab, 'FlowConnectionSummary') as TLabel).Caption) > 0);
+  ActivatePage(FForm.tsAssociation);
+  AssertFalse('Other flow remains collapsed', InstructionsMemo(FForm.tsAssociation).Visible);
+  AssertEquals('gpt-4o-mini', FForm.DraftConnection.Model);
+  ActivatePage(Tab);
+  AssertEquals(Rule, Trim(Memo.Text));
+  AssertTrue('Indicators after switching tabs', Warning.Visible and Custom.Visible);
+  AssertEquals('', FProject.GetInfo(AI_TRANSLATION_CONFIG_KEY_FORCE_OVERWRITE));
+  FForm.btnOKClick(FForm.btnOK);
+  AssertEquals(Ord(mrOK), Ord(FForm.ModalResult));
+  FForm.SetProject(FProject, FSettingsFile, FStore);
+  ActivatePage(Tab);
+  AssertTrue('Indicators after saving and reopening', Warning.Visible and Custom.Visible);
+  AssertFalse('Details stay collapsed after reopening', Overwrite.Visible or Memo.Visible or Model.Parent.Visible);
+  AssertEquals('translation-model', FForm.DraftConnection.Model);
+  AssertEquals(1, Length(FProject.GetFlowExamples('translation')));
+  Advanced.Click;
+  Overwrite.Checked := False;
+  AssertFalse('Clearing overwrite hides warning', Warning.Visible);
+  FForm.btnCancel.Click;
+  AssertTrue('Cancelling keeps saved overwrite option', StrToBool(FProject.GetInfo(AI_TRANSLATION_CONFIG_KEY_FORCE_OVERWRITE)));
 end;
 
 procedure TLLMOptionsFormTests.OneProjectOverrideDoesNotCopyInheritedValues;
@@ -1720,7 +2180,31 @@ begin
 end;
 
 procedure TLLMOptionsFormTests.MachineDefaultLabelsFollowSelectedLanguage;
-var LanguagesDir: string;
+var LanguagesDir: string; Plan: TAIProviderDefinition;
+  procedure CheckAdvanced(const Lang, OpenCaption, CloseCaption: string);
+  var InitialHeight: Integer;
+  begin
+    ShowOffline;
+    try
+      InitialHeight := FForm.ClientHeight;
+      AssertEquals(OpenCaption, FForm.btnAdvanced.Caption);
+      CaptureIfRequested('global-' + Lang);
+      FForm.btnAdvanced.Click;
+      AssertTrue(FForm.pnlGlobalAdvanced.Visible);
+      AssertEquals(CloseCaption, FForm.btnAdvanced.Caption);
+      AssertTrue('Advanced fields must be visible or scrollable',
+        FForm.sbGlobal.VertScrollBar.IsScrollBarVisible or
+        (FForm.pnlGlobalAdvanced.BoundsRect.Bottom <= FForm.sbGlobal.ClientHeight));
+      AssertTrue('Advanced controls should stay above the footer',
+        FForm.pcFlows.BoundsRect.Bottom < FForm.btnOK.Top);
+      CaptureIfRequested('global-advanced-' + Lang);
+      FForm.btnAdvanced.Click;
+      AssertEquals(InitialHeight, FForm.ClientHeight);
+      AssertEquals(OpenCaption, FForm.btnAdvanced.Caption);
+    finally
+      FForm.Hide;
+    end;
+  end;
 begin
   LanguagesDir := ExpandFileName(ExtractFilePath(ParamStr(0)) + '..\languages');
   FreeAndNil(FForm);
@@ -1732,14 +2216,16 @@ begin
     AssertEquals('Configuração deste projeto', FForm.tsProject.Caption);
     AssertEquals('Testar conexão', FForm.btnTest.Caption);
     AssertEquals('OpenAI - Chave da API', FForm.leGlobalKey.EditLabel.Caption);
+    AssertTrue(Pos('assinatura', FForm.lblBilling.Caption) > 0);
     AssertTrue(FForm.cbGlobalProvider.Items.IndexOf('DeepSeek') >= 0);
     AssertTrue(FForm.cbGlobalProvider.Items.IndexOf('Google') >= 0);
+    AssertEquals(FForm.tsGlobal.Caption, FForm.lblGlobalDescription.Caption);
     AssertEquals('Padrões para este usuário do Windows neste computador. ' +
       'As chaves da API são guardadas no cofre local de credenciais. ' +
-      'As alterações são salvas ao clicar em OK.', FForm.lblGlobalDescription.Caption);
+      'As alterações são salvas ao clicar em OK.', FForm.lblGlobalDescription.Hint);
     AssertEquals('Salva para este usuário do Windows neste computador ao clicar em OK.',
       FForm.leGlobalKey.Hint);
-    AssertEquals('Avançado', FForm.gbGlobalAdvanced.Caption);
+    AssertEquals('Processamento', FForm.gbGlobalAdvanced.Caption);
     AssertEquals('Restaurar confirmações', FForm.btnRestoreConfirmations.Caption);
     AssertEquals('Intervalo entre tentativas (milissegundos)',
       FForm.leGlobalRetryDelay.EditLabel.Caption);
@@ -1749,9 +2235,10 @@ begin
       Pos('milissegundos', FForm.leGlobalRetryDelay.EditLabel.Caption) > 0);
     AssertTrue('Autosave label must be translated',
       Pos('conclu', FForm.leGlobalAutoSave.EditLabel.Caption) > 0);
-    CaptureIfRequested('global-pt');
+    CheckAdvanced('pt', 'Configurações avançadas', 'Ocultar configurações avançadas');
     SelectProvider(FForm.cbGlobalProvider,'ChatGPT - meu plano');
     AssertEquals('Continuar com ChatGPT',FForm.btnPlanLogin.Caption);
+    AssertTrue(Pos('plano ou créditos', FForm.lblPlanGlobal.Caption) > 0);
     AssertEquals('Gerenciar uso',FForm.btnPlanUsage.Caption);
     AssertEquals('Testar conexão',FForm.btnPlanTest.Caption);
     CaptureIfRequested('plan-pt');
@@ -1773,11 +2260,28 @@ begin
     AssertEquals('This project', FForm.tsProject.Caption);
     AssertEquals('Test connection', FForm.btnTest.Caption);
     AssertEquals('OpenAI - API key', FForm.leGlobalKey.EditLabel.Caption);
-    AssertEquals('Advanced', FForm.gbGlobalAdvanced.Caption);
+    AssertEquals(FForm.tsGlobal.Caption, FForm.lblGlobalDescription.Caption);
+    AssertEquals('Processing', FForm.gbGlobalAdvanced.Caption);
     AssertEquals('Retry delay (milliseconds)', FForm.leGlobalRetryDelay.EditLabel.Caption);
     AssertEquals('Autosave every N completed jobs (0 = off)',
       FForm.leGlobalAutoSave.EditLabel.Caption);
+    CheckAdvanced('en', 'Advanced settings', 'Hide advanced settings');
+    AssertTrue(TryBuiltinAIProvider(ChatGPTProviderId, Plan));
+    SelectProvider(FForm.cbGlobalProvider, Plan.DisplayName);
+    CaptureIfRequested('plan-en');
     AssertFalse(FileExists(FSettingsFile));
+    SeedGlobalSettings;
+    FForm.SetProject(nil, FSettingsFile, FStore);
+    AssertTrue(FForm.btnChangeKey.Visible);
+    AssertEquals('Change…', FForm.btnChangeKey.Caption);
+    AssertEquals('API key configured', FForm.lblGlobalKeyStatus.Caption);
+    CaptureIfRequested('global-saved-en');
+    SetDefaultLang('pt', LanguagesDir, 'iBiblia', True);
+    FForm.SetProject(nil, FSettingsFile, FStore);
+    AssertTrue(FForm.btnChangeKey.Visible);
+    AssertEquals('Alterar…', FForm.btnChangeKey.Caption);
+    AssertEquals('Chave da API configurada', FForm.lblGlobalKeyStatus.Caption);
+    CaptureIfRequested('global-saved-pt');
   finally
     FreeAndNil(FForm);
     SetDefaultLang('en', LanguagesDir, 'iBiblia', False);
@@ -1786,6 +2290,99 @@ end;
 
 procedure TLLMOptionsFormTests.ProjectInheritanceLabelsFollowSelectedLanguage;
 var LanguagesDir: string;
+  procedure CheckFlow(Tab: TTabSheet; const Name, Lang: string);
+  var Advanced, Instructions: TButton; Indices, Overwrite, OverrideBox: TCheckBox;
+    Target: TLabeledEdit; Box: TScrollBox; Model: TComboBox; BeforeWidth: Integer;
+  begin
+    ActivatePage(Tab);
+    CheckCompactPage(Tab);
+    AssertFalse(InstructionsMemo(Tab).Visible);
+    AssertFalse(FindFlowControl(Tab, 'FlowTools').Visible);
+    AssertFalse(FindFlowControl(Tab, 'UseFlowConnection').Visible);
+    AssertFalse(FindFlowControl(Tab, 'BtnReset').Visible);
+    Advanced := FindFlowControl(Tab, 'BtnFlowAdvanced') as TButton;
+    CaptureIfRequested(Name + '-' + Lang);
+    Advanced.Click;
+    AssertTrue(FindFlowControl(Tab, 'FlowTools').Visible);
+    AssertTrue(FindFlowControl(Tab, 'UseFlowConnection').Visible);
+    AssertTrue(FindFlowControl(Tab, 'BtnReset').Visible);
+    if Tab = FForm.tsAssociation then
+    begin
+      Indices := FindFlowControl(Tab, 'ChkUseIndices') as TCheckBox;
+      AssertTrue(Indices.Visible);
+      if Lang = 'pt' then
+        AssertEquals('Identificar palavras repetidas por posição (experimental)', Indices.Caption)
+      else AssertEquals('Identify repeated words by position (experimental)', Indices.Caption);
+    end
+    else
+    begin
+      Target := FindFlowControl(Tab, 'EditTargetLanguage') as TLabeledEdit;
+      if Lang = 'pt' then AssertEquals('Idioma de destino', Target.EditLabel.Caption)
+      else AssertEquals('Target Language', Target.EditLabel.Caption);
+      Overwrite := FindFlowControl(Tab, 'ChkForceOverwrite') as TCheckBox;
+      Overwrite.Checked := True;
+    end;
+    CaptureIfRequested(Name + '-advanced-' + Lang);
+    Box := Tab.Controls[0] as TScrollBox;
+    Instructions := FindFlowControl(Tab, 'BtnInstructions') as TButton;
+    OverrideBox := FindFlowControl(Tab, 'UseFlowConnection') as TCheckBox;
+    Model := FindFlowControl(Tab, 'FlowModel') as TComboBox;
+    Instructions.Click;
+    InstructionsMemo(Tab).Text := 'Test';
+    AssertTrue(FindFlowControl(Tab, 'CustomInstructionsActive').Visible);
+    OverrideBox.Checked := True;
+    BeforeWidth := FForm.ClientWidth;
+    Box.VertScrollBar.Position := Box.VertScrollBar.Range;
+    FForm.ClientWidth := BeforeWidth + UIScale(FForm, 96);
+    Application.ProcessMessages;
+    AssertTrue(Model.Parent.Visible and (Model.Left >= 0) and
+      (Model.BoundsRect.Right <= Model.Parent.ClientWidth));
+    if Tab = FForm.tsAssociation then
+      AssertTrue(Model.BoundsRect.Right < FindFlowControl(Tab, 'FlowRecommendations').Left);
+    FForm.ClientWidth := BeforeWidth;
+    Box.VertScrollBar.Position := Box.VertScrollBar.Range;
+    CaptureIfRequested(Name + '-override-' + Lang);
+    OverrideBox.Checked := False;
+    InstructionsMemo(Tab).Clear;
+    Instructions.Click;
+    Advanced.Click;
+    CheckCompactPage(Tab);
+    if Tab = FForm.tsTranslation then
+    begin
+      AssertTrue(FindFlowControl(Tab, 'OverwriteWarning').Visible);
+      CaptureIfRequested('translation-warning-' + Lang);
+    end;
+  end;
+
+  procedure CheckPages(const Lang: string);
+  begin
+    FForm.cbGlobalModel.Text := 'gpt-4o-mini';
+    FForm.leGlobalKey.Text := SyntheticGlobalKey;
+    FForm.chkInheritParallel.Checked := True;
+    ShowOffline;
+    try
+      CheckCompactPage(FForm.tsProject);
+      CaptureIfRequested('project-' + Lang);
+      FForm.btnCustomizeProject.Click;
+      FForm.cbModel.Text := 'gpt-6.1-terra';
+      FForm.cbModel.OnChange(FForm.cbModel);
+      CaptureIfRequested('project-custom-' + Lang);
+      FForm.btnCustomizeProject.Click;
+      CaptureIfRequested('project-summary-' + Lang);
+      FForm.btnProjectAdvanced.Click;
+      CaptureIfRequested('project-advanced-' + Lang);
+      AssertTrue(FForm.btnCopyGlobal.BoundsRect.Right <= FForm.pnlProjectAdvanced.ClientWidth);
+      FForm.btnCustomizeProject.Click;
+      FForm.sbProject.VertScrollBar.Position := FForm.sbProject.VertScrollBar.Range;
+      CaptureIfRequested('project-all-' + Lang);
+      FForm.btnCustomizeProject.Click;
+      FForm.btnProjectAdvanced.Click;
+      CheckFlow(FForm.tsAssociation, 'association', Lang);
+      CheckFlow(FForm.tsTranslation, 'translation', Lang);
+    finally
+      FForm.Hide;
+    end;
+  end;
 begin
   LanguagesDir := ExpandFileName(ExtractFilePath(ParamStr(0)) + '..\languages');
   CreateTemporaryProject;
@@ -1795,28 +2392,27 @@ begin
     SetDefaultLang('pt', LanguagesDir, 'iBiblia', False);
     CreateOptionsForm;
     FForm.SetProject(FProject, FSettingsFile, FStore);
-    AssertEquals('Usar padrão global', FForm.chkInheritModel.Caption);
-    AssertEquals('Usar padrão global', FForm.chkInheritKey.Caption);
+    AssertEquals('Usar o provedor e o modelo padrão', FForm.chkInheritModel.Caption);
+    AssertEquals('Usar a chave de API padrão', FForm.chkInheritKey.Caption);
     AssertEquals('Usar padrão global', FForm.chkInheritParallel.Caption);
     AssertEquals('Usar padrão global', FForm.chkInheritRetries.Caption);
     AssertEquals('Usar padrão global', FForm.chkInheritRetryDelay.Caption);
     AssertEquals('Usar padrão global', FForm.chkInheritAutoSave.Caption);
     AssertEquals('Origem: padrão do aplicativo', FForm.lblParallelSource.Caption);
     AssertEquals('Usar os padrões globais neste projeto', FForm.btnUseGlobal.Caption);
-    AssertEquals('Copiar configurações atuais para os padrões deste computador...',
+    AssertEquals('Copiar para os padrões deste computador…',
       FForm.btnCopyGlobal.Caption);
     AssertEquals('Testar conexão', FForm.btnTest.Caption);
     FForm.leGlobalMaxParallel.Text := '4';
     AssertEquals('Origem: padrões deste computador', FForm.lblParallelSource.Caption);
     FForm.chkInheritParallel.Checked := False;
     AssertEquals('Origem: este projeto', FForm.lblParallelSource.Caption);
-    FForm.cbGlobalModel.Text := 'gpt-4o-mini';
-    FForm.leGlobalKey.Text := SyntheticGlobalKey;
+    CheckPages('pt');
     AssertEquals('Origem: padrões deste computador (OpenAI)', FForm.lblKeySource.Caption);
-    CaptureIfRequested('project-pt');
     SetDefaultLang('en', LanguagesDir, 'iBiblia', True);
     FForm.SetProject(FProject, FSettingsFile, FStore);
-    AssertEquals('Use global', FForm.chkInheritModel.Caption);
+    AssertEquals('Use the default provider and model', FForm.chkInheritModel.Caption);
+    AssertEquals('Use the default API key', FForm.chkInheritKey.Caption);
     AssertEquals('Source: application default', FForm.lblParallelSource.Caption);
     AssertEquals('Use global settings for this project', FForm.btnUseGlobal.Caption);
     AssertEquals('Copy current settings to machine defaults...', FForm.btnCopyGlobal.Caption);
@@ -1825,6 +2421,7 @@ begin
     AssertEquals('Source: machine defaults', FForm.lblParallelSource.Caption);
     FForm.chkInheritParallel.Checked := False;
     AssertEquals('Source: this project', FForm.lblParallelSource.Caption);
+    CheckPages('en');
     AssertFalse('Changing the display language must not save the project',
       FProject.Modificado);
     AssertFalse(FileExists(FSettingsFile));

@@ -8,9 +8,15 @@ Na versão de teste para Windows, abra **Opções de IA**, selecione **ChatGPT -
 
 O Windows protege as sessões salvas para o usuário atual. Uma sessão temporária pode exigir nova entrada. Trocar a conta afeta imediatamente todos os projetos. Para remover a sessão local da conta selecionada, use **Sair**. Confira o provedor e o modelo nas configurações do projeto e da modalidade, que podem ter prioridade sobre os padrões do computador.
 
+### Personalizar um projeto
+
+Com um projeto aberto, **Configuração deste projeto** mostra a conexão em uso. Clique em **Personalizar para este projeto…** para editar o provedor e o modelo. Para voltar aos padrões do computador, abra **Configurações avançadas** e marque os ajustes que deseja herdar. Confirme com **OK** e salve o projeto.
+
+Em **Associação** e **Tradução**, use **Alterar…** para ver as opções de conexão específicas da modalidade. **Instruções adicionais…** abre o editor. Você pode recolhê-lo sem apagar o texto. Se a sobrescrita estiver ativa, a aba **Tradução** mantém um aviso visível mesmo com os controles avançados recolhidos.
+
 ### Comparar modelos de associação
 
-1. Clique em **Avaliação avançada…**. Comece com um modelo e uma modalidade. Para comparar dois modelos, marque ambos no mesmo teste. **Ver casos** mostra os exemplos antes do envio.
+1. Em **Padrões deste computador**, clique em **Configurações avançadas → Avaliação avançada…**. Comece com um modelo e uma modalidade. Para comparar dois modelos, marque ambos no mesmo teste. **Ver casos** mostra os exemplos antes do envio.
 2. Escolha **Associar do zero** ou **Completar associações faltantes**, ou marque as duas opções. Cada modalidade tem seu próprio ranking. **Iniciar comparação** mostra a conta, os modelos e o máximo de chamadas. A confirmação autoriza o uso da franquia ou dos créditos do plano apenas para essa execução.
 3. Em **Se um teste básico falhar**, o padrão é aumentar o esforço até o nível médio. O teste envia exemplos sintéticos à OpenAI. Cada aumento de esforço consome chamadas extras e começa pelo caso que falhou. Todos os casos básicos precisam passar no mesmo nível. Você também pode permitir o nível máximo, parar na primeira falha ou repetir uma vez no mesmo nível. Acertar só na repetição no mesmo nível indica instabilidade e deixa o modelo fora do ranking. A nota é a média das pontuações F1 dos casos adicionais no primeiro nível aprovado.
 4. Clique nos cabeçalhos para ordenar os aprovados por nota, tempo mediano por caso ou tokens. Um traço indica contagem incompleta. **Plano ChatGPT** identifica a origem do consumo. Para comparar preços de API, abra uma avaliação separada com o provedor por chave.
@@ -20,7 +26,7 @@ O Windows protege as sessões salvas para o usuário atual. Uma sessão temporá
 
 A janela de associação mostra quantos versículos serão enviados, a conta e o modelo. Ao clicar em **Processar**, você autoriza o consumo indicado para esse lote. Na revisão, confira as propostas e clique em **Aplicar**. A barra de status da janela principal informa quantos versículos foram alterados.
 
-Em lotes concluídos sem falhas que preservam as associações, marque **Não perguntar novamente** para dispensar a confirmação extra nas próximas aplicações. A escolha fica salva após a aplicação bem-sucedida e vale para seus projetos neste usuário do Windows. Para reativar o aviso, abra **Opções de IA → Padrões deste computador → Restaurar confirmações** e clique em **OK**.
+Em lotes concluídos sem falhas que preservam as associações, marque **Não perguntar novamente** para dispensar a confirmação extra nas próximas aplicações. A escolha fica salva após a aplicação bem-sucedida e vale para seus projetos neste usuário do Windows. Para reativar o aviso, abra **Padrões deste computador → Configurações avançadas → Restaurar confirmações** e clique em **OK**.
 
 O iBíblia continua pedindo confirmação para refazer associações, aplicar lotes incompletos, descartar resultados ou trocar o plano por uma API paga.
 
@@ -38,9 +44,15 @@ In the Windows test build, open **LLM Options**, choose the ChatGPT plan provide
 
 Windows protects saved sessions for the current user. Temporary sessions may require another sign-in. Switching accounts takes effect immediately across projects. **Sign out** removes the selected account's local session. Check the provider and model in the project and flow settings, which may override the machine defaults.
 
+### Customize a project
+
+With a project open, **This project** shows the active connection. Click **Customize for this project…** to edit the provider and model. To go back to the machine defaults, open **Advanced settings** and check the settings you want to inherit. Click **OK** and save the project.
+
+Under **Association** or **Translation**, click **Change…** to see the connection options for that flow. **Additional instructions…** opens an editor you can collapse without losing your text. When overwriting is enabled, **Translation** keeps a warning visible even when advanced settings are collapsed.
+
 ### Compare association models
 
-1. Select **Advanced evaluation…**. Start with one model and one mode. For a direct comparison, select both models in one test. **Review cases** previews the examples before sending.
+1. Under **Machine defaults**, select **Advanced settings → Advanced evaluation…**. Start with one model and one mode. For a direct comparison, select both models in one test. **Review cases** previews the examples before sending.
 2. Choose **Associate from scratch**, **Complete missing associations** or both. Each mode has a separate ranking. **Start comparison** lists the account, models and maximum calls. Confirm to use the plan allowance or credits for this run.
 3. **If a basic case fails** defaults to increasing reasoning effort up to medium. The test sends synthetic examples to OpenAI. Each increase uses extra calls and starts with the failed case. All basic cases must pass at the same effort. You can also allow maximum effort, stop at the first failure or retry once at the same effort. Passing only on a same-level retry marks the model unstable and excludes it from the ranking. The score is the mean F1 across the additional cases at the first qualifying level.
 4. Sort qualified models by score, median time per case or tokens. A dash means the token count is incomplete. **ChatGPT plan** identifies how the test is billed. To compare estimated API prices, start a separate evaluation with an API key provider.
@@ -50,7 +62,7 @@ Windows protects saved sessions for the current user. Temporary sessions may req
 
 The association window shows the verse count, account and model. **Process** authorizes the displayed usage for this batch. Review the proposals and click **Apply**. The main window's status bar shows how many verses changed.
 
-For completed batches without errors that preserve existing associations, check **Do not ask again** to skip the extra prompt on future applications. This choice is saved after a successful application and applies to all projects for this Windows user. To restore the prompt, choose **LLM Options → Machine defaults → Restore confirmations** and click **OK**.
+For completed batches without errors that preserve existing associations, check **Do not ask again** to skip the extra prompt on future applications. This choice is saved after a successful application and applies to all projects for this Windows user. To restore the prompt, choose **Machine defaults → Advanced settings → Restore confirmations** and click **OK**.
 
 iBiblia still asks before replacing associations, applying incomplete batches, discarding results or switching from the plan to a paid API.
 

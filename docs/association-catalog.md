@@ -1,6 +1,6 @@
 # Catálogo de avaliações de associação
 
-O iBíblia oferece três fontes em **Opções de IA → Resultados salvos**. Selecione o provedor nas opções e a origem dos resultados no alto da janela. A consulta funciona offline. Você pode alternar entre **Associar do zero** e **Completar associações faltantes**.
+Abra **Ferramentas → Configurações de IA…** e selecione o provedor em **Padrões deste computador**. Clique em **Configurações avançadas → Resultados salvos…** e escolha uma das três fontes no alto da janela. A consulta funciona offline. Você pode alternar entre **Associar do zero** e **Completar associações faltantes**.
 
 | Fonte | Conteúdo | Onde fica no Windows |
 |---|---|---|
@@ -26,7 +26,9 @@ O programa verifica formato, tamanho, conteúdo e versões do teste e do prompt 
 
 ## Escolher um modelo pelas recomendações
 
-1. Nas opções de IA, clique em **Recomendações…** ao lado do modelo do computador, do projeto ou da associação. Selecione **Associar do zero** ou **Completar associações faltantes**. A consulta funciona sem consumir créditos.
+Em **Padrões deste computador**, a indicação abaixo do modelo informa para qual modalidade de associação ele é recomendado. Se ainda não houver uma escolha salva ou digitada, o iBíblia pode preencher o campo com a opção **Equilibrado** para novas associações. Para isso, o modelo precisa constar na lista atual da conta e o esforço avaliado precisa corresponder ao padrão. A sugestão só é salva ao clicar em **OK**. Se o modelo precisar de outro esforço, use **Recomendações…** para conferir e aplicar a configuração.
+
+1. Clique em **Recomendações…** ao lado do modelo. Para escolher um modelo só para o projeto, abra **Configuração deste projeto → Personalizar para este projeto…**. Para usá-lo só na associação, abra **Associação → Alterar…** e ative a conexão específica desse fluxo. Nas recomendações, selecione **Associar do zero** ou **Completar associações faltantes**. A consulta funciona sem consumir créditos.
 2. A origem padrão combina o catálogo do iBíblia e suas avaliações. Para o mesmo modelo, modalidade e esforço, vale o resultado conclusivo mais recente. Em caso de empate na data, prevalece o pessoal. Uma reprovação ou instabilidade mais recente retira a configuração da lista. O catálogo importado só participa ao selecionar **Catálogo importado**. Provedores personalizados usam apenas o histórico pessoal.
 3. Confira os perfis ou clique em **Ver comparação** para ordenar todas as configurações aprovadas, inclusive as que ficaram abaixo do limite de recomendação. **Resultados salvos…** mostra a medição de origem e permite importar um catálogo.
 4. Clique em **Usar este modelo** e confirme com **OK** nas opções. A escolha atualiza o modelo da aba e aplica o esforço à modalidade selecionada. Se nenhum dos aprovados constar na lista de modelos da conexão, a janela permite apenas consulta. Confira a conexão e atualize os modelos nas opções antes de tentar novamente.

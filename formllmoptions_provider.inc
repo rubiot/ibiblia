@@ -33,6 +33,7 @@ resourcestring
   rsKeyBindingError = '%s: the entered API key does not belong to %s. Enter a key for this provider or use an inherited key.';
 
 {$I formllmoptions_chatgpt.inc}
+{$I formllmoptions_recommendation.inc}
 
 function ScopeCaption(Source: TAISettingSource): string;
 begin
@@ -118,6 +119,7 @@ begin
     leGlobalKey.Hint := ErrorMessage;
   end;
   leGlobalKey.Text := FShownGlobalKey;
+  FEditingGlobalKey := FShownGlobalKey = '';
   btnEditProvider.Enabled := leGlobalKey.Enabled and not D.IsBuiltin;
   btnRemoveProvider.Enabled := btnEditProvider.Enabled;
 end;
@@ -157,6 +159,7 @@ begin
   end
   else
   begin
+    EditProjectConnection(Sender);
     SwitchModelSource(cbModel, ProviderId(cbProjectProvider), FProjectAPIModel);
     CaptureProjectSettings;
   end;
@@ -400,6 +403,7 @@ begin
     else
     begin
       Source := asoGlobal;
+      FCanSuggestGlobalModel := False;
       cbGlobalModel.Text := ChosenModel;
       CaptureGlobalSettings;
     end;
@@ -446,12 +450,14 @@ var C: TAIResolvedConnection; D: TAIProviderDefinition; I: Integer;
 
 begin
   lblConnection.ShowHint := True;
+  FConnectionError := '';
   I := ActiveFlowIndex;
   if I >= 0 then btnTest.Caption := rsFlowTest
   else btnTest.Caption := rsConnectionTest;
   FPortal := '';
   if FGlobalSettings.TryGetProvider(CurrentProvider, D) then FPortal := D.KeyURL;
   btnPortal.Enabled := FPortal <> '';
+  btnPortal.Visible := btnPortal.Enabled and not UsesChatGPTPlan(CurrentProvider);
   btnEvaluate.Visible := (pcFlows.ActivePage <> tsTranslation) and
     (not UsesChatGPTPlan(CurrentProvider) or (ChatGPTAccount <> ''));
   btnEvaluate.Enabled := False;
@@ -511,6 +517,9 @@ begin
       btnTest.Enabled := False;
       lblConnection.Caption := ProviderName(CurrentProvider) + ' - ' + E.Message;
       lblConnection.Hint := lblConnection.Caption;
+      if not ((pcFlows.ActivePage = tsGlobal) and leGlobalKey.Enabled and (leGlobalKey.Text = '') and
+        (leGlobalKey.Hint = rsGlobalKeyHint) and D.IsBuiltin) then
+        FConnectionError := E.Message;
     end;
   end;
 end;
@@ -570,18 +579,39 @@ begin
   begin
     FCatalogTask := nil;
     FTestTask := nil;
+    // A first-use suggestion belongs to the account that supplied the list.
+    if (FContextPage = tsGlobal) and (pcFlows.ActivePage = tsGlobal) and
+      FCanSuggestGlobalModel and (FGlobalSuggestedModel <> '') and
+      (ModelID(cbGlobalModel) = FGlobalSuggestedModel) then
+    begin
+      FLoadingSettings := True;
+      try
+        cbGlobalModel.Text := '';
+        FGlobalSettings.SetValue(aisModel, '');
+        FGlobalSuggestedModel := '';
+        RefreshProjectSettings;
+      finally
+        FLoadingSettings := False;
+      end;
+      C.Model := '';
+      C.AssociationEfforts[False] := '';
+      C.AssociationEfforts[True] := '';
+    end;
     FCatalogContext := C;
     FContextPage := pcFlows.ActivePage;
     FHaveCatalogContext := True;
   end;
   btnModels.Enabled := Available and not Assigned(FCatalogTask);
   if not (ContextChanged or Force or FAutoPending) then Exit;
+  FCatalogError := '';
   Lists := TStringList.Create;
   try
     if UsesChatGPTPlan(C.Provider) then
     begin
       ChatGPTModelChoices(Lists);
       ShowModelNames(Lists);
+      RefreshGlobalRecommendation(Available and not Assigned(FPlanTask) and
+        (ChatGPTAccount <> '') and (C.ChatGPTVersion = ChatGPTSessionVersion));
       if ChatGPTAccount = '' then lblCatalog.Caption := rsPlanFirst
       else lblCatalog.Caption := rsPlanReady;
       FAutoPending := False;
@@ -598,6 +628,7 @@ begin
     end
     else FCatalogSource := rsListManual;
     ShowModelNames(Lists);
+    RefreshGlobalRecommendation(Cached and not Stale);
     if not Assigned(FCatalogTask) then lblCatalog.Caption := FCatalogSource;
     if Available and not Assigned(FCatalogTask) and (Force or (FDialogOpen and FAutoPending and Stale)) then
     begin
@@ -623,20 +654,28 @@ begin
       FCatalogTask.ReadResult(Names, Failure);
       FCatalogTask := nil;
       btnModels.Enabled := True;
-      if Failure <> '' then lblCatalog.Caption := Format(rsCatalogError, [Failure, FCatalogSource])
+      if Failure <> '' then
+      begin
+        FCatalogError := Trim(Format(rsCatalogError, [Failure, '']));
+        lblCatalog.Caption := Format(rsCatalogError, [Failure, FCatalogSource]);
+      end
       else begin
         ShowModelNames(Names);
+        RefreshGlobalRecommendation(True);
         if not Assigned(FTestTask) then ShowConnection;
-        lblCatalog.Caption := Format(rsCachedModels, [FCatalogContext.Definition.DisplayName, DateTimeToStr(Now)]);
+        FCatalogSource := Format(rsCachedModels, [FCatalogContext.Definition.DisplayName, DateTimeToStr(Now)]);
+        lblCatalog.Caption := FCatalogSource;
       end;
       lblCatalog.Hint := lblCatalog.Caption;
       lblCatalog.ShowHint := True;
+      ShowConnectionStatus;
     end;
     if Assigned(FTestTask) and FTestTask.Finished then
     begin
       FTestTask.ReadResult(Names, Failure);
       FTestTask := nil;
       ShowConnection;
+      ShowConnectionStatus;
       if Failure = '' then
         MessageDlg(rsTestResultTitle, Format(rsTestSuccess, [FTestContext.Definition.DisplayName,
           FTestContext.Model]), mtInformation, [mbOK], 0)
@@ -651,6 +690,7 @@ end;
 procedure TFrmLLMOptions.CheckModels(Sender: TObject);
 begin
   RefreshCatalog(True);
+  ShowConnectionStatus;
 end;
 
 procedure TFrmLLMOptions.OptionsShown(Sender: TObject);
@@ -677,6 +717,9 @@ begin
   FCatalogTask := nil;
   FContextPage := nil;
   FHaveCatalogContext := False;
+  FGlobalCatalogVerified := False;
+  FGlobalRecommendations[False] := nil;
+  FGlobalRecommendations[True] := nil;
   if Assigned(FCatalogNames) then FCatalogNames.Clear;
   FCatalogContext := Default(TAIResolvedConnection);
   FTestContext := Default(TAIResolvedConnection);
